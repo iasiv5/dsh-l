@@ -633,3 +633,24 @@ CI、上锁与本机闸门
 - 实施计划（K0 止血）：`docs/plans/2026-11-26-credential-exposure-stopgap-implementation-plan.md`。
 - 实施计划（A1 新清单与第一次点开始）：`docs/plans/2026-11-26-new-list-and-first-start-implementation-plan.md`。
 - A2 及之后的计划还没写，轮到时再写。
+
+**A1 落地注记（2026-11-28，commits 6537e0d / 824574a / 6c4ae91 / e4f6d61，执行方 lead）**
+
+- K0 止血（824574a）：12 任务全部先红后绿；全量 422 → 438；构建指纹 943dc95dbfa6；detector 十文件新增条目=0。
+  落点：`src/engine/gate.mjs`（命令放行表，mr-open 暂免、fail-closed）、`engine.blockByGate`（被拦一次全停）、
+  host `attachCommandGate`（inject 增 `tools`）、`makeTriage` setup 先 `restrict({allow:[]})` 再 guard 再选模型（D51 前半）、
+  `cleanEnv` / `needsCredential`（mr-open-check、deliver 沿用原环境；D62）、`cancel` 入参对象化（三处）。
+  词典 `errors.codes.blocked-by-gate`（zh/en）+ i18n 白名单。装机核验（K0 Task 11 Step 4 八步）未执行——按计划排在评审通过、
+  主人同意重启之后；重启前旧包仍在跑，闸门与摘工具尚未生效于线上。
+- A1 第一批（6c4ae91）：logic `nextGroups`/`nextCount`；`nextRows.mjs` 骨架 + 放行卡、失败区、在做的两种行、发版标记；
+  workbench 清单改按「下一步谁动」分组、角标改 `nextCount`。全量 438 → 449；指纹 0c0d113684b1。
+- A1 第二批（e4f6d61）：放行卡认 `upstream-gone`（只给取消执行）；`settings.autonomy`（null/me/ask）；
+  `releaseHeldWithReplies`（先放着遇新回复回已分诊，记 `replied:<n>`）；`sayLine` 行第二行人话（四枚 chip 下行，D9）；
+  `startWork` 抽成共用开工路径；等你定展开区三块 + 就地两问 + 目录行（D17）+ 登记 `DETAIL_RENDERERS.decide`。
+  全量 438 → 459；指纹 b085b5f9b22a；detector 八文件新增条目=0。
+- 与计划的计数差异：计划终点写 443（基线 ba3a784），实际 459——基线是 K0 之后的 438，按 A1 计划「K0 先落地时平移」条款，
+  438 + 21 = 459，逐任务增量（+21）与计划一致。
+- 实机核验（两批）**全部未执行**：指纹对不上（线上仍是旧包 c88f11c44c00）。待主人找评审、评审通过、同意重启后，
+  按「第一批落地后的实机核验」8 步与「两批落地后的实机核验」10 步逐条做；无样本的记「未实测」。
+- 未做（按划线）：D4 自动读、设置面板（D24）、删旧标签页/看板/管线/批量（A2）、失败卡新文案（C）、直接开草稿 PR 档（G）。
+  「等你定」行上旧的「自动执行」确认条仍在（等 C 一起改）。
