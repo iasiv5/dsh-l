@@ -1,0 +1,857 @@
+<!doctype html>
+<!-- DSH Loop Forge · 工作台概念稿（讨论用，未实现）
+     打开：浏览器直接打开本文件。?theme=dark 看深色；?section=<id> 只看一节（截图用）。
+     皮肤照 DESIGN.md「瓷面工作台」：canvas / canvastext 经 color-mix 派生，不写死底色。
+     界面里的候选、路径、数字均为演示数据；本文件不带本机绝对路径。 -->
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSH Loop Forge · 一条环，三档放手 · 概念稿</title>
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    if (q.get("theme") === "dark") document.documentElement.dataset.theme = "dark";
+    if (q.get("section")) document.documentElement.dataset.section = q.get("section");
+  })();
+</script>
+<style>
+  /* ───────── 评审板面（非产品界面） ───────── */
+  :root { color-scheme: light; --board: #f3f5f9; --wall: #e4e8f0; --hair: rgba(31, 35, 40, .12); --mark: #324de2; }
+  :root[data-theme="dark"] { color-scheme: dark; --board: #0d1117; --wall: #171c28; --hair: rgba(230, 237, 243, .14); --mark: #8fa4ff; }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html {
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px; line-height: 1.55; color: canvastext; background: var(--board);
+    scrollbar-color: color-mix(in srgb, canvastext 32%, transparent) transparent;
+  }
+  body { margin: 0; }
+  ::selection { background: color-mix(in srgb, var(--mark) 24%, transparent); }
+  :focus-visible { outline: 2px solid color-mix(in srgb, var(--mark) 65%, transparent); outline-offset: 2px; }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ic { display: inline-block; flex: none; vertical-align: -.16em; }
+
+  .bdh { max-width: 1080px; margin: 0 auto; padding: 28px 28px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+  .bdh h1 { font-size: 16px; font-weight: 650; letter-spacing: -.01em; margin: 0; }
+  .bdh p { margin: 0; font-size: 13px; color: color-mix(in srgb, canvastext 68%, transparent); flex: 1 1 340px; }
+  .bdtools { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--hair); border-radius: 999px; }
+  .bdtools button { font: inherit; font-size: 12.5px; color: color-mix(in srgb, canvastext 72%, transparent); background: transparent; border: 0; border-radius: 999px; padding: 2px 12px; cursor: pointer; }
+  .bdtools button[aria-pressed="true"] { background: canvastext; color: canvas; }
+
+  .bd { max-width: 1080px; margin: 0 auto; padding: 8px 28px 96px; }
+  .bd > section { padding: 36px 0 12px; border-top: 1px solid var(--hair); }
+  .bd > section:first-child { border-top: 0; }
+  html[data-section] .bd > section { display: none; }
+  html[data-section] .bd > section.on { display: block; }
+  .bd h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin: 0; }
+  .claim { margin: 6px 0 0; max-width: 70ch; color: color-mix(in srgb, canvastext 72%, transparent); }
+  .note { margin: 12px 0 0; max-width: 70ch; font-size: 12.5px; color: color-mix(in srgb, canvastext 68%, transparent); }
+  .note code, .bt code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+
+  .frame { container: panel / inline-size; margin-top: 18px; }
+  .frame[data-w="sidebar"] { max-width: 390px; }
+  .frame[data-w="mid"] { max-width: 660px; }
+  .wall { padding: 14px; border-radius: 16px; background: var(--wall); }
+  .duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 0 18px; align-items: start; }
+  .duo > .frame { margin-top: 18px; }
+  .cap { margin: 10px 0 0; font-size: 12.5px; color: color-mix(in srgb, canvastext 68%, transparent); }
+
+  .bt { width: 100%; border-collapse: collapse; margin-top: 18px; font-size: 13.5px; }
+  .bt th, .bt td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--hair); vertical-align: top; }
+  .bt thead th { font-size: 12px; font-weight: 600; color: color-mix(in srgb, canvastext 68%, transparent); }
+  .bt th.th { font-weight: 600; white-space: nowrap; }
+  .bt td { min-width: 7em; }
+  .bt .it { background: color-mix(in srgb, canvastext 6%, transparent); }
+  .bt .you { font-weight: 650; }
+  .bt .now { font-size: 12px; font-weight: 500; color: color-mix(in srgb, canvastext 68%, transparent); }
+  .bt .new { outline: 1.5px solid var(--mark); outline-offset: -1.5px; }
+  .tag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; font-size: 11px; font-weight: 600; line-height: 1.6; color: var(--board); background: var(--mark); vertical-align: .1em; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; font-size: 12.5px; color: color-mix(in srgb, canvastext 68%, transparent); }
+  .legend i { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -.1em; border-radius: 3px; font-style: normal; }
+  .legend .lit { background: color-mix(in srgb, canvastext 12%, transparent); }
+  .bt.vt td { font-size: 13px; }
+  .bt.vt td:first-child { color: color-mix(in srgb, canvastext 68%, transparent); white-space: nowrap; }
+  .bt.vt td:nth-child(2) { font-weight: 600; }
+
+  /* ───────── 产品界面：瓷面工作台 ───────── */
+  .ws {
+    --t-em: color-mix(in srgb, currentColor 75%, transparent);
+    --t-2: color-mix(in srgb, currentColor 72%, transparent);
+    --t-3: color-mix(in srgb, currentColor 68%, transparent);
+    --t-4: color-mix(in srgb, currentColor 65%, transparent);
+    --ok: #2da44e; --warn: #d29922; --err: #d1242f; --info: #4493f8; --ring: #324de2;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    position: relative; color: canvastext; font-size: 13px; line-height: 1.5;
+    background: color-mix(in srgb, canvas 90%, transparent); backdrop-filter: blur(12px);
+    border: 1px solid color-mix(in srgb, currentColor 10%, transparent); border-radius: 14px;
+    box-shadow: 0 18px 40px -20px rgb(0 0 0 / .35); overflow: hidden; accent-color: canvastext;
+    caret-color: canvastext;
+  }
+  .ws *, .ws *::before, .ws *::after { box-sizing: border-box; }
+  .ws :is(h2, h3, h4, p, dl, dd, dt, fieldset, legend) { margin: 0; }
+  .ws code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+  .ws ::selection { background: color-mix(in srgb, var(--ring) 22%, transparent); }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; font: inherit; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 6px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .btn.primary { font-weight: 600; border-color: color-mix(in srgb, currentColor 55%, transparent); background: color-mix(in srgb, currentColor 11%, transparent); }
+  .btn.primary:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+  .btn.quiet { border-color: color-mix(in srgb, currentColor 16%, transparent); color: var(--t-2); }
+  .btn.quiet:hover { color: inherit; }
+  .btn.quiet.danger:hover { color: color-mix(in srgb, var(--err) 85%, currentColor); border-color: color-mix(in srgb, var(--err) 45%, transparent); }
+  .btn.icon { padding: 3px 6px; }
+  .btn.sm { font-size: 12px; padding: 1px 8px; }
+  .btn.cta { height: 44px; padding: 0 18px; font-size: 14px; font-weight: 600; border: 0; border-radius: 10px; background: canvastext; color: canvas; }
+  .btn.cta:hover { background: color-mix(in srgb, canvastext 84%, canvas); }
+  .btn.aux { border: 0; background: transparent; color: var(--t-2); padding: 2px 6px; border-radius: 6px; font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); }
+  .btn.aux:hover { color: inherit; background: color-mix(in srgb, currentColor 6%, transparent); }
+  .ws :is(button, select, input, summary):focus-visible { outline: 2px solid color-mix(in srgb, var(--ring) 65%, transparent); outline-offset: 1px; }
+  @media (pointer: coarse) { .ws :is(button, select, summary) { min-height: 44px; } }
+
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: color-mix(in srgb, currentColor 22%, transparent); }
+  .dot.ok, .dot.running { background: var(--ok); }
+  .dot.gating { background: var(--warn); }
+  .dot.unread { background: var(--info); }
+  .dot.failed { background: var(--err); }
+  .dot.done { background: color-mix(in srgb, currentColor 45%, transparent); }
+
+  .wsHead { display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
+  .wsHead h2 { font-size: 15px; font-weight: 600; letter-spacing: -.01em; margin-right: 8px; }
+  .wsHead .meta { margin-left: auto; font-size: 12px; color: var(--t-3); font-variant-numeric: tabular-nums; }
+  .menu { position: relative; }
+  .ws summary.btn { list-style: none; display: inline-flex; }
+  .ws summary.btn::-webkit-details-marker { display: none; }
+  .mpop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 176px; padding: 4px; display: flex; flex-direction: column; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 10px; background: color-mix(in srgb, canvas 96%, transparent); box-shadow: 0 18px 40px -20px rgb(0 0 0 / .35); }
+  .mpop button { font: inherit; color: inherit; text-align: left; border: 0; background: transparent; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+  .mpop button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+
+  /* 开工准备条：常驻一行，说清设没设齐 */
+  .ready { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 8px 16px; text-align: left; font: inherit; color: inherit; border: 0; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); background: transparent; cursor: pointer; }
+  .ready:hover { background: color-mix(in srgb, currentColor 5%, transparent); }
+  .ready .txt { flex: 1; min-width: 0; }
+  .ready .txt b { font-weight: 600; }
+  .ready .go { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 12.5px; color: var(--t-2); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); }
+  .ready:hover .go { color: inherit; }
+
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 16px 2px; }
+  .chip { font: inherit; font-size: 12px; color: var(--t-2); padding: 1px 9px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 999px; background: transparent; cursor: pointer; font-variant-numeric: tabular-nums; }
+  .chip:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+  .chip[aria-pressed="true"] { color: inherit; border-color: currentColor; font-weight: 600; }
+  .sels { display: contents; }
+  .ws select { font: inherit; font-size: 12.5px; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 6px; padding: 2px 6px; max-width: 100%; cursor: pointer; }
+
+  /* 清单：分组名就是「下一步谁动」 */
+  .grp > h3 { display: flex; align-items: center; gap: 8px; padding: 0 16px; margin: 12px 0 2px; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--t-2); }
+  .grp > h3 .cnt { font-weight: 500; color: var(--t-3); font-variant-numeric: tabular-nums; }
+  .grp > h3 .btn { margin-left: auto; }
+  .row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 3px 16px; border-bottom: 1px solid color-mix(in srgb, currentColor 7%, transparent); }
+  .row:hover { background: color-mix(in srgb, currentColor 3%, transparent); }
+  .ttl { flex: 1; min-width: 0; display: block; padding: 3px 0; text-align: left; font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; }
+  .l1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .key { font-weight: 600; white-space: nowrap; }
+  .badge { flex: none; padding: 0 6px; font-size: 11px; font-weight: 600; line-height: 1.5; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 4px; }
+  .tt { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .l2 { display: block; margin-top: 1px; font-size: 12px; color: var(--t-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .l2 .m { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+  .d { margin: 0 5px; color: var(--t-4); }
+  .tj { color: var(--t-2); }
+  .tj .who { color: var(--t-4); margin-right: 2px; }
+  .tj b { font-weight: 600; color: inherit; }
+  .pill { display: inline-block; padding: 0 6px; font-size: 11.5px; font-weight: 600; line-height: 1.5; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 999px; }
+  .why { color: var(--t-2); }
+  .chev { color: var(--t-3); transition: transform 150ms cubic-bezier(.22, 1, .36, 1); }
+  .row.is-open .chev { transform: rotate(90deg); }
+  @media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
+
+  /* 展开区：标签列写明「谁的话 / 谁来定」 */
+  .det { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 12px; row-gap: 9px; padding: 10px 16px 12px 32px; }
+  .det > dt { padding-top: 2px; font-size: 12px; font-weight: 500; color: var(--t-3); }
+  .det > dd { min-width: 0; }
+  .reason { max-width: 72ch; color: var(--t-em); }
+  .lead { font-weight: 600; }
+  .facts { margin-top: 2px; color: var(--t-2); font-variant-numeric: tabular-nums; }
+  .det a { color: inherit; font-weight: 600; text-underline-offset: 3px; }
+  .pr { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .unset { color: var(--t-2); }
+
+  /* 在哪干活：单独一块，先于决定 */
+  .where { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: 10px; }
+  .where .fic { margin-top: 3px; color: var(--t-2); }
+  .wt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .w1 { font-weight: 600; }
+  .w2 { font-size: 12.5px; color: var(--t-2); }
+  .wt code { display: block; margin-top: 3px; }
+  .where .btn { margin-top: 2px; }
+  .where.is-unset { border-color: color-mix(in srgb, var(--warn) 55%, transparent); background: color-mix(in srgb, var(--warn) 8%, canvas); }
+  .where.is-unset .w1::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--warn); vertical-align: 1px; }
+
+  /* 你定 */
+  .decide { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .split { display: inline-flex; }
+  .split .btn.primary { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .split .caret { padding: 3px 6px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: color-mix(in srgb, currentColor 25%, transparent); }
+  .cap { font-size: 12.5px; color: var(--t-2); }
+  .opts { display: grid; grid-template-columns: 72px minmax(0, 1fr); column-gap: 10px; row-gap: 8px; align-items: center; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, currentColor 4%, transparent); }
+  .optl { font-size: 12px; color: var(--t-3); }
+  .radios { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .radio input { width: 14px; height: 14px; margin: 0; }
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 8px; }
+  .seg label { position: relative; display: inline-flex; cursor: pointer; }
+  .seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .seg span { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 6px; font-size: 12.5px; color: var(--t-2); }
+  .seg input:checked + span { color: inherit; font-weight: 600; background: color-mix(in srgb, currentColor 13%, transparent); }
+  .seg input:focus-visible + span { outline: 2px solid color-mix(in srgb, var(--ring) 65%, transparent); outline-offset: 1px; }
+  .oseq { grid-column: 1 / -1; font-size: 12.5px; color: var(--t-2); }
+  .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
+  .ask input { flex: 1 1 200px; min-width: 0; font: inherit; color: inherit; padding: 3px 8px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 6px; background: color-mix(in srgb, currentColor 4%, canvas); }
+  .ask input::placeholder { color: var(--t-4); }
+  .decided { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--t-2); }
+  .decided b { color: inherit; font-weight: 600; }
+  .more summary { display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; font-size: 12.5px; color: var(--t-2); list-style: none; cursor: pointer; }
+  .more summary::-webkit-details-marker { display: none; }
+  .more summary:hover { color: inherit; }
+  .more[open] summary { margin-bottom: 4px; }
+  .ml { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .ml button { font: inherit; font-size: 12.5px; color: var(--t-2); padding: 2px 0; border: 0; background: transparent; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); }
+  .ml button:hover { color: inherit; }
+
+  .arch { margin-top: 8px; padding: 6px 16px 8px; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
+  .arch summary { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--t-2); list-style: none; cursor: pointer; }
+  .arch summary::-webkit-details-marker { display: none; }
+  .arch .cnt { font-weight: 500; color: var(--t-3); font-variant-numeric: tabular-nums; }
+  .arch summary .chev { margin-left: 2px; }
+  .arch[open] summary .chev { transform: rotate(90deg); }
+  .archNote { padding: 6px 16px; font-size: 12.5px; color: var(--t-2); }
+
+  /* 开工准备面板 */
+  .pf { padding: 12px 16px 14px; border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent); background: color-mix(in srgb, canvas 96%, transparent); }
+  .pfTop { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+  .pfTop h3 { font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
+  .pfTop p { flex: 1 1 260px; min-width: 0; color: var(--t-2); }
+  .pfg { margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 8%, transparent); }
+  .pfg h4 { margin-bottom: 6px; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--t-2); }
+  .pfg > h4:first-child { margin-top: 0; }
+  .pfr { display: grid; grid-template-areas: "d q v a"; grid-template-columns: 8px 96px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; min-height: 32px; }
+  .pfr > .d { grid-area: d; }
+  .pfr > .q { grid-area: q; font-size: 12.5px; color: var(--t-3); }
+  .pfr > .v { grid-area: v; min-width: 0; overflow-wrap: anywhere; }
+  .pfr > .a { grid-area: a; display: flex; align-items: center; gap: 2px; }
+  .pfr > .v .seg { justify-self: start; }
+  .pn { margin: 0 0 6px 114px; max-width: 70ch; font-size: 12.5px; color: var(--t-2); }
+  .dirs { margin-left: 114px; width: calc(100% - 114px); border-collapse: collapse; font-size: 12.5px; }
+  .dirs th { padding: 2px 10px 4px 0; text-align: left; font-weight: 500; color: var(--t-3); }
+  .dirs td { padding: 3px 10px 3px 0; border-top: 1px solid color-mix(in srgb, currentColor 7%, transparent); vertical-align: middle; }
+  .dirs th:last-child, .dirs td:last-child { width: 1%; padding-right: 0; white-space: nowrap; text-align: right; }
+  .dirs .rn { white-space: nowrap; color: var(--t-2); }
+  .dirs tr.is-miss td { background: color-mix(in srgb, var(--warn) 8%, canvas); }
+  .dirs .miss { font-weight: 600; }
+  .dirs .def select { font-size: 12px; }
+  .sw { display: inline-flex; align-items: center; gap: 8px; font: inherit; color: inherit; padding: 2px 0; border: 0; background: transparent; cursor: pointer; }
+  .sw .tr { position: relative; width: 30px; height: 18px; border-radius: 999px; background: color-mix(in srgb, currentColor 24%, transparent); transition: background 150ms; }
+  .sw .tr::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: canvas; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: transform 150ms cubic-bezier(.22, 1, .36, 1); }
+  .sw[aria-checked="true"] .tr { background: var(--ok); }
+  .sw[aria-checked="true"] .tr::after { transform: translateX(12px); }
+  @media (prefers-reduced-motion: reduce) { .sw .tr, .sw .tr::after { transition: none; } }
+
+  /* 开启前确认：五句话说完它将怎么做 */
+  .conf { margin: 10px 0 2px 114px; padding: 12px 14px; border: 1px dashed color-mix(in srgb, currentColor 30%, transparent); border-radius: 10px; }
+  .confT { font-weight: 600; }
+  .conf dl { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 10px; row-gap: 4px; margin-top: 8px; }
+  .conf dt { font-weight: 600; color: var(--t-2); }
+  .confR { margin-top: 8px; font-weight: 600; }
+  .confB { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+  /* 窄面板（侧栏 / 对开框） */
+  @container panel (max-width: 560px) {
+    .wsHead .meta { display: none; }
+    .l1 { flex-wrap: wrap; row-gap: 0; }
+    .tt { flex-basis: 100%; }
+    .det { grid-template-columns: minmax(0, 1fr); row-gap: 3px; padding-left: 16px; }
+    .det > dt { padding-top: 7px; }
+    .det > dd { padding-bottom: 5px; }
+    .sels { display: flex; gap: 6px; width: 100%; }
+    .sels select { flex: 1 1 0; min-width: 0; }
+    .where { flex-wrap: wrap; }
+    .where .wt { flex-basis: calc(100% - 24px); }
+    .where .btn { order: 3; margin-left: 24px; }
+    .seg label { flex: 1 1 auto; }
+    .seg span { justify-content: center; }
+    .opts { grid-template-columns: minmax(0, 1fr); }
+    .oseq { grid-column: 1; }
+    .pfr { grid-template-areas: "d q a" "d v a"; grid-template-columns: 8px minmax(0, 1fr) auto; }
+    .pn, .dirs, .conf { margin-left: 18px; }
+    .dirs { width: calc(100% - 18px); }
+  }
+  @container panel (max-width: 380px) {
+    .pfr { grid-template-areas: "d q" "d v" "d a"; }
+    .pfr > .a { justify-content: flex-start; }
+  }
+
+  /* ───────── 现状复刻（线上版本的行内控件） ───────── */
+  .legacy button, .legacy select, .legacy input { font: inherit; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  .legacy button:disabled { opacity: .45; cursor: default; }
+  .legacy .row { min-height: 32px; }
+  .legacy .ttl { border: 0; padding: 3px 0; }
+  .legacy .rowchips { display: flex; gap: 6px; flex: none; }
+  .legacy .chip { font-size: 11px; padding: 0 7px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 999px; white-space: nowrap; }
+  .legacy .chip.u-P0, .legacy .chip.u-P1 { font-weight: 600; border-color: currentColor; }
+  .legacy .detl { display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 12px 44px; }
+  .legacy .detl > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .legacy .detl .reason { margin: 0; color: var(--t-em); }
+  .legacy .wtip { font-size: 12px; opacity: .75; }
+  .legacy .hint { font-size: 12px; }
+  .legacy summary { cursor: pointer; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chev-d" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g></symbol>
+  <symbol id="i-comment" viewBox="0 0 24 24"><path d="M21 11.5a8 8 0 0 1-8 8H7l-4 3V11.5a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="bdh">
+  <h1>DSH Loop Forge · 一条环，三档放手</h1>
+  <p>概念稿，用来讨论，尚未实现。界面里的候选、路径和数字都是演示数据。</p>
+  <div class="bdtools" role="group" aria-label="主题">
+    <button type="button" data-th="light" aria-pressed="true">浅色</button>
+    <button type="button" data-th="dark" aria-pressed="false">深色</button>
+  </div>
+</header>
+
+<main class="bd">
+
+  <section id="loop">
+    <h2>一条环：每个路口写明谁动</h2>
+    <p class="claim">分诊是它的意见，拍板是你的决定，开工是你把活交出去。现在的「做完问我」和以后的「直接出草稿」只差两格，引擎不用重写。</p>
+
+    <table class="bt">
+      <thead>
+        <tr><th scope="col">放手到哪一步</th><th scope="col">读</th><th scope="col">挑哪条做</th><th scope="col">动手做</th><th scope="col">交付</th><th scope="col">合并 · 发版</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row" class="th">我来做</th>
+          <td class="it">它读</td><td class="you">你</td><td class="you">你，开一个对话</td><td class="you">你自己推</td><td class="you">你</td>
+        </tr>
+        <tr>
+          <th scope="row" class="th">做完问我 <span class="now">今天已有</span></th>
+          <td class="it">它读</td><td class="you">你</td><td class="it">它</td><td class="you">停下问你</td><td class="you">你</td>
+        </tr>
+        <tr>
+          <th scope="row" class="th">直接出草稿</th>
+          <td class="it">它读</td><td>你，或<span class="new">它按你定的规则<span class="tag">新</span></span></td><td class="it">它</td><td><span class="new">不停，开草稿 PR，你有空再看<span class="tag">新</span></span></td><td class="you">你，永远</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="legend"><span><i class="lit"></i>它动</span><span><i style="font-weight:650">你</i>你动</span><span><i style="outline:1.5px solid var(--mark);outline-offset:-1.5px"></i>这次要补的</span></div>
+
+    <p class="note">引擎今天已经这样跑：读是它在读，两道闸之间也是它在做（<code>build</code> 节点的 <code>executionPolicy</code> 就是 <code>"auto"</code>）。要补的只有描边的两格。验收卡是同一张，只是出现的时机不同：</p>
+
+    <div class="duo">
+      <div class="frame">
+        <div class="wall" data-view="cardAsk"></div>
+        <p class="cap">做完问我：它停在推送前，你看完再放行。</p>
+      </div>
+      <div class="frame">
+        <div class="wall" data-view="cardDraft"></div>
+        <p class="cap">直接出草稿：它先开草稿 PR，你有空再看；不满意就关掉。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="row">
+    <h2>同一条候选：现状与提案</h2>
+    <p class="claim">展开一行，可见的可点元素从 15 个降到 6 个，常用路径只剩「开始」。目录从按钮下的小字，变成单独一块，排在决定前面。</p>
+
+    <div class="frame">
+      <p class="cap" style="margin-top:0">现状，按线上版本复刻</p>
+      <div class="wall"><div class="ws legacy" data-view="before"></div></div>
+    </div>
+    <div class="frame">
+      <p class="cap" style="margin-top:0">提案：同一条候选，同一条清单</p>
+      <div class="wall"><div class="ws" data-view="after"></div></div>
+    </div>
+
+    <div class="duo">
+      <div class="frame">
+        <p class="cap" style="margin-top:0">想换做法时，才展开这两个问题</p>
+        <div class="wall"><div class="ws" data-view="opts"></div></div>
+      </div>
+      <div class="frame">
+        <p class="cap" style="margin-top:0">和它的建议不一样时，才问一句为什么</p>
+        <div class="wall"><div class="ws" data-view="diff"></div></div>
+      </div>
+    </div>
+
+    <table class="bt vt">
+      <thead><tr><th scope="col">现在</th><th scope="col">提案</th><th scope="col">为什么</th></tr></thead>
+      <tbody>
+        <tr><td>待拍板 / 移到 待拍板</td><td>等你定</td><td>「拍板」在词表里已经停用；「移到 待拍板」是没有做决定的决定。</td></tr>
+        <tr><td>开工，作为它的建议</td><td>建议做</td><td>和「开工」按钮撞名。</td></tr>
+        <tr><td>开工 / 自动执行，两个按钮</td><td>开始，一个按钮</td><td>要做的决定只有一个：做。谁来做写在按钮旁边。</td></tr>
+        <tr><td>挂起 / 关闭 / 等反馈，作为建议</td><td>先放着 / 不做，作为你的决定</td><td>建议和去处不再共用一个词；等谁写进理由。</td></tr>
+        <tr><td>G1 / G2 / G3，放行 / 驳回</td><td>可以，推送 · 要改 · 不要了</td><td>讲后果，不讲编号。</td></tr>
+        <tr><td>托管克隆 / 执行目录</td><td>独立拷贝</td><td>说人话。</td></tr>
+        <tr><td>保存人工判断，五个控件</td><td>不同意时才问一句</td><td>反馈在分歧处采集，不摆在每一行。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="list">
+    <h2>清单：只讲下一步谁动</h2>
+    <p class="claim">分组名就是谁该动。顶部一条「开工准备」常驻：设齐了说它做完会怎么做，没齐就直接说差什么。</p>
+    <div class="frame">
+      <div class="wall"><div class="ws" data-view="list"></div></div>
+    </div>
+  </section>
+
+  <section id="preflight">
+    <h2>开工准备：放手之前，定一次</h2>
+    <p class="claim">连谁的活、在哪干活、谁来干活、放手到哪一步、怎么告诉你。每项一行，写明当前值，可以就地改。</p>
+    <div class="frame">
+      <div class="wall"><div class="ws" data-view="preflight"></div></div>
+    </div>
+    <div class="frame" data-w="mid">
+      <p class="cap" style="margin-top:0">打开「它自己挑活」的那一刻：五句话说完它将怎么做，再让你按下去</p>
+      <div class="wall"><div class="ws" data-view="confirm"></div></div>
+    </div>
+  </section>
+
+  <section id="night">
+    <h2>放开以后，你早上只看这一屏</h2>
+    <p class="claim">它夜里按规则挑活、做完、开草稿 PR。你只看「等你看」。规则外的候选留在「等你定」，并写明它为什么不会自己做。</p>
+    <div class="frame">
+      <div class="wall"><div class="ws" data-view="night"></div></div>
+    </div>
+    <p class="note">卡片上的「改了几个文件、测试几项、用了多久」是演示数据。今天的交付脚本还不产出这三项，要做的话是在交付节点多输出一行汇总。</p>
+  </section>
+
+  <section id="sidebar">
+    <h2>窄侧栏也站得住</h2>
+    <p class="claim">390 宽：标签折到内容上方，两个问题纵向排，目录块还是排在决定前面。</p>
+    <div class="frame" data-w="sidebar">
+      <div class="wall"><div class="ws" data-view="sidebar"></div></div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var ic = function (n, c) { return '<svg class="ic ' + (c || "") + '" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' + n + '"/></svg>'; };
+  var SEP = '<span class="d">·</span>';
+
+  // ── 行头 ──
+  function meta(age, comments, reactions) {
+    return '<span class="m">' + age + '</span>' + SEP
+      + '<span class="m" aria-label="' + comments + ' 条评论">' + ic("comment") + comments + '</span>' + SEP
+      + '<span class="m" aria-label="' + reactions + ' 个赞">' + ic("up") + reactions + '</span>';
+  }
+  function tj(validity, urgency, advice, confidence) {
+    var u = /^P[01]/.test(urgency) ? "<b>" + urgency + "</b>" : urgency;
+    return '<span class="tj"><span class="who">它判</span><b>' + validity + '</b>' + SEP + u + SEP + '<span class="pill">' + advice + '</span>' + SEP + confidence + '%</span>';
+  }
+  function rowHead(o) {
+    return '<div class="row' + (o.open ? " is-open" : "") + '"><span class="dot ' + (o.dot || "idle") + '"></span>'
+      + '<button type="button" class="ttl" aria-expanded="' + (o.open ? "true" : "false") + '">'
+      + '<span class="l1"><b class="key">' + o.key + '</b><span class="badge">' + o.type + '</span><span class="tt">' + o.title + '</span></span>'
+      + '<span class="l2">' + o.line2 + '</span></button>' + ic("chev-r", "chev") + '</div>';
+  }
+  function group(dot, label, n, body, action) {
+    return '<section class="grp"><h3><span class="dot ' + dot + '"></span>' + label + '<span class="cnt">' + n + '</span>' + (action || "") + '</h3>' + body + '</section>';
+  }
+  function archive(n) {
+    return '<details class="arch"><summary><span class="dot idle"></span>放着 / 不做的<span class="cnt">' + n + '</span>' + ic("chev-r", "chev") + '</summary>'
+      + '<p class="archNote">归档，随时能翻回来：每条都能「撤销」。</p></details>';
+  }
+
+  // ── 在哪干活 ──
+  function whereIt(sub) {
+    return '<div class="where">' + ic("folder", "fic") + '<div class="wt"><span class="w1">在一份独立拷贝里改</span>'
+      + '<span class="w2">你电脑上的目录不会被改动，保留 7 天</span><code>…/dsh-l/workspaces/' + sub + '</code></div>'
+      + '<button type="button" class="btn sm">打开目录</button></div>';
+  }
+  function whereYou(repo) {
+    return '<div class="where">' + ic("folder", "fic") + '<div class="wt"><span class="w1">在你的目录里改</span>'
+      + '<span class="w2">对话会出现在宿主侧栏的「工作区 › ' + repo + '」</span><code>~/workspace/' + repo + '</code></div>'
+      + '<button type="button" class="btn sm">换一个</button></div>';
+  }
+  function whereUnset() {
+    return '<div class="where is-unset">' + ic("folder", "fic") + '<div class="wt"><span class="w1">还没选目录</span>'
+      + '<span class="w2">选好后，这条的对话就在那里打开</span></div>'
+      + '<button type="button" class="btn sm">选目录</button></div>';
+  }
+
+  // ── 展开区 ──
+  // o.initial：{ me: 这次我来做, how: "ask" | "draft" }
+  function optsBlock(id, open, initial) {
+    var me = initial && initial.me;
+    var how = (initial && initial.how) || "ask";
+    return '<div class="opts"' + (open ? "" : " hidden") + '>'
+      + '<span class="optl">谁来做</span><span class="radios">'
+      + '<label class="radio"><input type="radio" name="who-' + id + '"' + (me ? "" : " checked") + '>它来做</label>'
+      + '<label class="radio"><input type="radio" name="who-' + id + '"' + (me ? " checked" : "") + '>我来做</label></span>'
+      + '<span class="optl">做到哪一步</span>'
+      + '<fieldset class="seg"><label><input type="radio" name="how-' + id + '" value="ask"' + (how === "ask" ? " checked" : "") + '><span>做完问我</span></label>'
+      + '<label><input type="radio" name="how-' + id + '" value="draft"' + (how === "draft" ? " checked" : "") + '><span>直接出草稿</span></label></fieldset>'
+      + '<p class="oseq" data-oseq></p></div>';
+  }
+  function more(items) {
+    return '<dt>更多</dt><dd><details class="more"><summary>' + items.join("、") + ic("chev-d") + '</summary><div class="ml">'
+      + items.map(function (x) { return '<button type="button">' + x + '</button>'; }).join("") + '</div></details></dd>';
+  }
+  function detDecide(o) {
+    return '<dl class="det"><dt>它的理由</dt><dd><p class="reason">' + o.reason + '</p></dd>'
+      + '<dt>在哪干活</dt><dd>' + o.where + '</dd>'
+      + '<dt>你定</dt><dd><div class="decide">'
+      + '<span class="split"><button type="button" class="btn primary">开始</button>'
+      + '<button type="button" class="btn primary caret" aria-expanded="' + (o.optsOpen ? "true" : "false") + '" aria-label="改这次的做法">' + ic("chev-d") + '</button></span>'
+      + '<button type="button" class="btn quiet" data-act="hold">先放着</button>'
+      + '<button type="button" class="btn quiet" data-act="drop"' + (o.diff ? ' data-diff="1"' : "") + '>不做</button>'
+      + '<span class="cap">' + o.caption + '</span></div>'
+      + (o.opts === false ? "" : optsBlock(o.id, o.optsOpen, o.initial)) + '</dd>'
+      + (o.more === false ? "" : more(["改它的判断", "复制任务包", "查看历史"])) + '</dl>';
+  }
+  function detReview(o) {
+    return '<dl class="det"><dt>它的结果</dt><dd><p class="lead">' + o.lead + '</p><p class="facts">' + o.facts + '</p></dd>'
+      + '<dt>它说</dt><dd><p class="reason">' + o.say + '</p></dd>'
+      + '<dt>你定</dt><dd><div class="decide">'
+      + '<button type="button" class="btn primary">' + o.ok + '</button>'
+      + '<button type="button" class="btn quiet" data-act="rework">要改</button>'
+      + '<button type="button" class="btn quiet' + (o.danger ? " danger" : "") + '">' + o.drop + '</button></div>'
+      + '<label class="ask" hidden>哪里要改？<input type="text" placeholder="例如：测试还没覆盖窄屏"><button type="button" class="btn">打回去改</button></label>'
+      + '</dd>' + more(["看它改了什么", "打开会话", "查看历史"]) + '</dl>';
+  }
+  function detRunning() {
+    return '<dl class="det"><dt>它做到哪</dt><dd><p>改代码，已完成 → 跑测试，第 1 次，已 4 分钟</p></dd>'
+      + '<dt>你定</dt><dd><div class="decide"><button type="button" class="btn">打开会话</button>'
+      + '<button type="button" class="btn quiet danger">让它停下</button></div></dd></dl>';
+  }
+
+  // ── 面板骨架 ──
+  function head() {
+    return '<div class="wsHead"><h2>DSH Loop Forge</h2>'
+      + '<button type="button" class="btn" data-refresh>刷新</button>'
+      + '<details class="menu"><summary class="btn icon" aria-label="更多：开工准备、监看仓库、设置、退出账号">' + ic("more") + '</summary>'
+      + '<div class="mpop"><button type="button">开工准备</button><button type="button">监看仓库</button><button type="button">设置</button><button type="button">退出账号</button></div></details>'
+      + '<span class="meta" data-meta>上次刷新 12:58</span></div>';
+  }
+  function ready(dot, text, go) {
+    return '<button type="button" class="ready" aria-expanded="false"><span class="dot ' + dot + '"></span>'
+      + '<span class="txt">' + text + '</span><span class="go">' + go + ic("chev-r") + '</span></button>';
+  }
+  var READY = {
+    supervised: ready("ok", "都设好了：<b>它做完会问你</b>，不会自己合并、发版。", "查看"),
+    missing: ready("gating", "还差 1 项：<b>没说它改代码前要不要问你</b>。", "去设置"),
+    auto: ready("running", "<b>自动开工中</b>：它按规则自己挑活。1 条在做，3 条等你看。", "停下 · 改规则")
+  };
+  function bar(all, issue, pull) {
+    return '<div class="bar">'
+      + '<button type="button" class="chip" aria-pressed="true">全部 ' + all + '</button>'
+      + '<button type="button" class="chip" aria-pressed="false">Issue ' + issue + '</button>'
+      + '<button type="button" class="chip" aria-pressed="false">PR ' + pull + '</button>'
+      + '<div class="sels"><select aria-label="仓库"><option>全部仓库</option><option>iasiv5/dsh-stock-kanban</option><option>iasiv5/dsh-skins</option></select>'
+      + '<select aria-label="紧急度"><option>全部紧急度</option><option>P0 立即</option><option>P1 高</option><option>P2 中</option><option>P3 低</option></select>'
+      + '<select aria-label="阶段"><option>全部阶段</option><option>等你定</option><option>它在做</option><option>等你看</option><option>做完了</option></select></div>'
+      + '</div>';
+  }
+  function panel(o) {
+    return head() + o.body;
+  }
+  // ── 开工准备面板 ──
+  function row2(q, v, a, dot) {
+    return '<div class="pfr"><span class="d">' + (dot ? '<span class="dot ' + dot + '"></span>' : "") + '</span><span class="q">' + q + '</span><span class="v">' + v + '</span><span class="a">' + (a || "") + '</span></div>';
+  }
+  var RULE = "只做 Issue、可信、P0 到 P1、置信 80 以上；同时最多 2 条";
+  var DIAL_NOTE = {
+    me: "开一个对话，你自己做。",
+    ask: "它做完会停下来，等你点头才推送。",
+    draft: "它做完直接开草稿 PR，你有空再看。合并和发版永远问你。"
+  };
+  // mode："on" 已开着；"confirming" 刚拨开、等你确认
+  function dialGroup(mode, ns) {
+    var on = mode === "on" || mode === "confirming";
+    var state = mode === "on" ? "<b>开着</b>" : mode === "confirming" ? "等你确认" : "<b>关着</b>。它只做你点过「开始」的";
+    return '<section class="pfg"><h4>放手到哪一步</h4>'
+      + '<div class="pfr"><span class="d"></span><span class="q">放手到</span>'
+      + '<fieldset class="seg"><legend class="vh">放手到哪一步</legend>'
+      + '<label><input type="radio" name="dial-' + ns + '" value="me"><span>我来做</span></label>'
+      + '<label><input type="radio" name="dial-' + ns + '" value="ask"><span>做完问我</span></label>'
+      + '<label><input type="radio" name="dial-' + ns + '" value="draft" checked><span>直接出草稿</span></label></fieldset><span class="a"></span></div>'
+      + '<p class="pn" data-dial-note>' + DIAL_NOTE.draft + '</p>'
+      + '<div class="pfr"><span class="d"></span><span class="q">它自己挑活</span>'
+      + '<span class="v" data-pick-state>' + state + '</span>'
+      + '<span class="a"><button type="button" class="sw" role="switch" aria-checked="' + on + '" aria-label="它自己挑活"><span class="tr"></span></button></span></div>'
+      + '<div class="pfr" data-rule-row' + (on ? "" : " hidden") + '><span class="d"></span><span class="q">挑活规则</span><span class="v">' + RULE + '</span><span class="a"><button type="button" class="btn aux">改规则</button></span></div>'
+      + '<div class="conf" data-conf' + (mode === "confirming" ? "" : " hidden") + '><p class="confT">开启后，它会这样做：</p>'
+      + '<dl><dt>读</dt><dd>每次刷新后，读新来的候选</dd><dt>挑</dt><dd>' + RULE + '</dd>'
+      + '<dt>做</dt><dd>glm-5.4，自己动手，不逐条问你</dd><dt>交</dt><dd>直接开草稿 PR，仓库里看得到；你有空再过目</dd></dl>'
+      + '<p class="confR">不会自己合并，不会自己发版，不动你的目录。</p>'
+      + '<div class="confB"><button type="button" class="btn cta" data-conf-yes>开启自动开工</button><button type="button" class="btn" data-conf-no>先不开</button></div></div>'
+      + '</section>';
+  }
+  function preflight() {
+    return '<div class="pf"><div class="pfTop"><h3>开工准备</h3><p>定一次。以后每条候选点「开始」，就照这里办。</p><button type="button" class="btn" data-pf-close>收起</button></div>'
+      + '<section class="pfg"><h4>连谁的活</h4>'
+      + row2("GitHub", "已连接 <b>iasiv5</b>，凭据 2 分钟前校验过", '<button type="button" class="btn aux">改</button>')
+      + row2("监看", "<b>12 个仓库</b>", '<button type="button" class="btn aux">改</button>')
+      + '</section>'
+      + '<section class="pfg"><h4>在哪干活</h4>'
+      + '<p class="pn">「我来做」在你的目录里改；「它来做」在一份独立拷贝里改，不动你的目录。</p>'
+      + '<table class="dirs"><thead><tr><th scope="col">仓库</th><th scope="col">你来做时的目录</th><th scope="col"><span class="vh">操作</span></th></tr></thead><tbody>'
+      + '<tr><td class="rn">dsh-stock-kanban</td><td><code>~/workspace/dsh-stock-kanban</code></td><td><button type="button" class="btn aux">改</button></td></tr>'
+      + '<tr><td class="rn">dsh-skins</td><td><span class="unset">还没选，等你说「我来做」时再选</span></td><td><button type="button" class="btn aux">选目录</button></td></tr>'
+      + '<tr><td class="rn">dsh-m</td><td><code>~/workspace/dsh-m</code></td><td><button type="button" class="btn aux">改</button></td></tr>'
+      + '<tr><td class="rn">其余 9 个仓库</td><td class="def">没选过的：<select aria-label="没选过的仓库用什么目录"><option>先问我</option><option>用 ~/workspace/&lt;仓名&gt;</option><option>用独立拷贝</option></select></td><td></td></tr>'
+      + '</tbody></table>'
+      + row2("它的独立拷贝", "<code>…/dsh-l/workspaces/</code>，保留 7 天后清理", '<button type="button" class="btn aux">改</button>')
+      + '</section>'
+      + '<section class="pfg"><h4>谁来干活</h4>'
+      + row2("模型", "跟随宿主默认，glm-5.4", '<button type="button" class="btn aux">改</button>')
+      + row2("它动手时", "<b>自己来</b>，不逐条问你", '<button type="button" class="btn aux">改</button>')
+      + '</section>'
+      + dialGroup("on", "a")
+      + '<section class="pfg"><h4>怎么告诉你</h4>'
+      + row2("通知", "做完或卡住时发飞书。还没设置，可不设", '<button type="button" class="btn aux">设置</button>')
+      + '</section></div>';
+  }
+
+  // ── 演示数据 ──
+  var K1 = "iasiv5/dsh-stock-kanban#1";
+  var T1 = "[兼容性] DSH 0.2.3 移除 connection.requestRejection 后全部路由 403（untrusted）";
+  var R1 = "版本配对与升级前后日志链完整：0.2.2 正常、升 0.2.3 后全部路由 403，可复现且非重复，属宿主 API 变更致插件全面失效，应尽快适配。";
+  var J1 = meta("1 天前", 0, 0) + SEP + tj("可信", "P1 高", "建议做", 92);
+  var SAY = "把侧栏次要文字从 65% 提到 72%，补了两条对比度测试。";
+  var FACTS = "改了 3 个文件，+48 −12 · 测试 42 项全过 · 用了 11 分钟";
+  var K2 = "iasiv5/dsh-skins#41";
+  var T2 = "深色主题下侧栏次要文字看不清";
+  var pr = function (n) { return '<span class="pr">PR ' + n + '</span>'; };
+
+  function rowDecide(id, o) {
+    return rowHead({ key: o.key || K1, type: o.type || "Issue", title: o.title || T1, line2: o.line2 || J1, open: true })
+      + detDecide({ id: id, reason: o.reason || R1, where: o.where || whereIt("dsh-stock-kanban_issue-1"), optsOpen: o.optsOpen, initial: o.initial });
+  }
+
+  // 现状复刻（保留线上的字符图标，只为对照）
+  var BEFORE = '<section class="grp"><h3>已分诊 · 5</h3>'
+    + '<div class="row is-open"><span class="dot idle"></span><button type="button" class="ttl" aria-expanded="true">'
+    + '<span class="l1"><b class="key">' + K1 + '</b><span class="badge">Issue</span><span class="tt">' + T1 + '</span></span>'
+    + '<span class="l2">1d · 💬0 · ▲0</span></button><span aria-hidden="true">▾</span>'
+    + '<span class="rowchips"><span class="chip u-P1">P1 高</span><span class="chip">可信</span><span class="chip">开工</span><span class="chip">置信 92</span></span></div>'
+    + '<div class="detl"><p class="reason">' + R1 + '</p>'
+    + '<div><button type="button">开工</button><span class="wtip">首次开工，先选目录</span><button type="button">自动执行</button></div>'
+    + '<details><summary>更多</summary></details>'
+    + '<div><select aria-label="真实性"><option>可信</option></select><select aria-label="紧急度"><option>P1 高</option></select><select aria-label="建议动作"><option>开工</option></select>'
+    + '<input type="text" aria-label="理由" value="版本配对与升级前后日志" style="width:12em"><button type="button">保存人工判断</button></div>'
+    + '<div><button type="button">移到 已分诊</button><button type="button">移到 待拍板</button><button type="button">移到 挂起</button><button type="button">移到 已关闭 / 挂起</button></div>'
+    + '<div><button type="button" disabled>G2 交付前 · 放行</button><button type="button" disabled>G2 · 驳回</button><button type="button" disabled>G3 发版前</button></div>'
+    + '<span class="hint">执行环 v2：G1/G2 人工放行；G3 发版闸于后续版本开放</span></div></section>';
+
+  var h3you = function (n) { return "<h3><span class=\"dot idle\"></span>等你定<span class=\"cnt\">" + n + "</span></h3>"; };
+  var AFTER = '<section class="grp">' + h3you(3) + rowDecide("a", {})
+    + rowHead({ key: "iasiv5/dsh-m#84", type: "PR", title: "chore(deps-dev): 把 esbuild 升到 0.25", line2: meta("2 天前", 1, 0) + SEP + tj("可信", "P2 中", "建议做", 84) })
+    + rowHead({ key: "iasiv5/dsh-quota-watch#19", type: "Issue", title: "五小时额度显示成百分比", line2: meta("4 天前", 3, 7) + SEP + tj("存疑", "P1 高", "建议先放着", 71) })
+    + '</section>';
+
+  var OPTS = '<section class="grp">' + h3you(1)
+    + rowHead({ key: K1, type: "Issue", title: T1, line2: J1, open: true })
+    + detDecide({ id: "o", reason: R1, where: whereYou("dsh-stock-kanban"), optsOpen: true, initial: { me: true } }) + '</section>';
+
+  var DIFF = '<section class="grp">' + h3you(1)
+    + rowHead({ key: K2, type: "Issue", title: T2, line2: meta("3 天前", 4, 12) + SEP + tj("可信", "P1 高", "建议做", 88), open: true })
+    + '<dl class="det"><dt>它的理由</dt><dd><p class="reason">截图可复现，对比度实测 4.1:1，低于正文要求的 4.5:1；改动范围只在主题变量，风险低。</p></dd>'
+    + '<dt>在哪干活</dt><dd>' + whereUnset() + '</dd>'
+    + '<dt>你定</dt><dd><div class="decided"><b>已定为：不做</b><span>和它的建议（做）不一样。</span><button type="button" class="btn aux" data-act="undo">撤销</button></div>'
+    + '<label class="ask">为什么？<input type="text" placeholder="可选。留一句，帮它下次判得准"><button type="button" class="btn" data-act="note">记下</button></label></dd>'
+    + more(["改它的判断", "复制任务包", "查看历史"]) + '</dl></section>';
+
+  var K2LINE = meta("2 天前", 4, 12) + SEP + '<span class="why">它做完了，停在推送前</span>';
+  var ASKCARD = '<section class="grp"><h3><span class="dot gating"></span>等你看<span class="cnt">1</span></h3>'
+    + rowHead({ key: K2, type: "Issue", title: T2, dot: "gating", line2: K2LINE, open: true })
+    + detReview({ lead: "它做完了，停在推送前。", facts: FACTS, say: SAY, ok: "可以，推送", drop: "不要了" }) + '</section>';
+
+  var DRAFTLINE = meta("今天 07:12", 4, 12) + SEP + pr("#43") + SEP + "等你看";
+  var DRAFTCARD = rowHead({ key: K2, type: "Issue", title: T2, dot: "gating", line2: DRAFTLINE, open: true })
+    + detReview({ lead: "草稿 PR #43 已开，等你过目。", facts: FACTS, say: SAY, ok: "可以，转为正式 PR", drop: "不要了，关掉 PR", danger: true });
+
+  var LIST = panel({ body: READY.supervised
+    + bar(18, 14, 4)
+    + group("unread", "它还没读", 2,
+      rowHead({ key: "iasiv5/dsh-send-later#7", type: "Issue", title: "定时消息到点后没有发出", dot: "unread", line2: meta("2 小时前", 1, 0) + SEP + '<span class="why">新来的，它还没读</span>' })
+      + rowHead({ key: "iasiv5/dsh-onetree-log#3", type: "PR", title: "fix: 日志轮转时丢最后一行", dot: "unread", line2: meta("3 小时前", 0, 0) + SEP + '<span class="why">新来的，它还没读</span>' }),
+      '<button type="button" class="btn sm">让它读 (2)</button>')
+    + AFTER
+    + group("running", "它在做", 1,
+      rowHead({ key: "iasiv5/dsh-surf#77", type: "Issue", title: "内嵌站点被 X-Frame-Options 拒嵌", dot: "running", line2: meta("5 天前", 8, 31) + SEP + '<span class="why">改代码，已完成 → 跑测试，第 1 次</span>' }))
+    + ASKCARD
+    + group("done", "做完了", 2,
+      rowHead({ key: "iasiv5/dsh-l#9", type: "Issue", title: "行内错误提示被滚动裁掉", dot: "done", line2: meta("4 天前", 2, 5) + SEP + pr("#31") + SEP + "待合并" })
+      + rowHead({ key: "iasiv5/dsh-send-later#4", type: "Issue", title: "时区选择器没有记住上次选择", dot: "done", line2: meta("6 天前", 0, 1) + SEP + pr("#28") + SEP + "已合并" }))
+    + archive(9) });
+
+  var NIGHT = panel({ body: READY.auto
+    + bar(15, 13, 2)
+    + '<section class="grp"><h3><span class="dot idle"></span>等你定<span class="cnt">2</span></h3>'
+    + rowHead({ key: "iasiv5/dsh-surf#80", type: "PR", title: "feat: 站点表支持通配符", line2: meta("1 天前", 6, 9) + SEP + tj("存疑", "P2 中", "建议先放着", 74) + SEP + '<span class="why">PR 只能你来做，不在自动范围</span>' })
+    + rowHead({ key: "iasiv5/dsh-stock-kanban#3", type: "Issue", title: "港股行情延迟 15 分钟", line2: meta("9 小时前", 2, 3) + SEP + tj("可信", "P2 中", "建议做", 86) + SEP + '<span class="why">P2 不在规则里，它不会自己做</span>' })
+    + '</section>'
+    + group("running", "它在做", 1,
+      rowHead({ key: "iasiv5/dsh-m#90", type: "Issue", title: "设置面板关掉后再打开，滚动位置丢了", dot: "running", line2: meta("今天 06:40", 0, 0) + SEP + tj("可信", "P1 高", "建议做", 91) + SEP + '<span class="why">改代码，第 1 次，已 9 分钟</span>' }))
+    + group("gating", "等你看", 3, DRAFTCARD
+      + rowHead({ key: "iasiv5/dsh-quota-watch#18", type: "Issue", title: "额度重置后胶囊不刷新", dot: "gating", line2: meta("今天 05:03", 3, 7) + SEP + pr("#52") + SEP + "等你看" })
+      + rowHead({ key: "iasiv5/dsh-l#12", type: "Issue", title: "「更多」里找不到换目录", dot: "gating", line2: meta("今天 03:27", 11, 24) + SEP + pr("#15") + SEP + "等你看" }))
+    + group("done", "做完了", 2,
+      rowHead({ key: "iasiv5/dsh-skins#39", type: "Issue", title: "图标衬底在浅色下偏灰", dot: "unread", line2: meta("昨天 23:10", 1, 4) + SEP + pr("#42") + SEP + "待合并" })
+      + rowHead({ key: "iasiv5/dsh-l#9", type: "Issue", title: "行内错误提示被滚动裁掉", dot: "done", line2: meta("4 天前", 2, 5) + SEP + pr("#31") + SEP + "待合并" }))
+    + archive(7) });
+
+  var PREFLIGHT = panel({ body: READY.auto + preflight() });
+  var CONFIRM = '<div class="pf">' + dialGroup("confirming", "b") + '</div>';
+  var SIDEBAR = panel({ body: READY.missing
+    + bar(16, 12, 4)
+    + '<section class="grp">' + h3you(1)
+    + rowHead({ key: K1, type: "Issue", title: T1, line2: J1, open: true })
+    + detDecide({ id: "s", reason: R1, where: whereIt("dsh-stock-kanban_issue-1"), optsOpen: true, initial: { how: "draft" } }) + '</section>' });
+
+  var VIEWS = { before: BEFORE, after: AFTER, opts: OPTS, diff: DIFF, cardAsk: ASKCARD,
+    cardDraft: '<section class="grp"><h3><span class="dot gating"></span>等你看<span class="cnt">3</span></h3>' + DRAFTCARD + '</section>',
+    list: LIST, night: NIGHT, preflight: PREFLIGHT, confirm: CONFIRM, sidebar: SIDEBAR };
+  Object.keys(VIEWS).forEach(function (k) {
+    var el = document.querySelector('[data-view="' + k + '"]');
+    if (!el) return;
+    el.innerHTML = VIEWS[k];
+    // 单选组按 name 在全文分组：每一帧各成一组，互不串选
+    el.querySelectorAll('input[type="radio"]').forEach(function (i) { i.name += "-" + k; });
+  });
+
+  // ── 交互（概念稿的最小接线） ──
+  var HOW = { ask: "它做完会停下来，等你点头才推送。", draft: "它做完直接开草稿 PR，你有空再看。" };
+  var ADVICE = { "建议做": "做", "建议先放着": "先放着", "建议不做": "不做" };
+
+  function syncOpts(box) {
+    var who = box.querySelector("input[name^=\"who-\"]:checked");
+    var how = box.querySelector("input[name^=\"how-\"]:checked");
+    var me = !who || /我来做/.test(who.parentElement.textContent);
+    box.querySelector(".seg").hidden = me;
+    box.querySelectorAll(".optl")[1].hidden = me;
+    var seq = box.querySelector("[data-oseq]");
+    seq.hidden = me;
+    seq.textContent = me ? "" : HOW[how.value];
+    var cap = box.closest("dd").querySelector(".cap");
+    if (cap) cap.textContent = me ? "我来做" : (how.value === "draft" ? "它来做，直接出草稿" : "它来做，做完问你");
+  }
+  function syncDial(field) {
+    var on = field.querySelector("input:checked");
+    var note = field.closest(".pfg").querySelector("[data-dial-note]");
+    if (on && note) note.textContent = DIAL_NOTE[on.value];
+  }
+  function setPick(pfg, on, asking) {
+    pfg.querySelector(".sw").setAttribute("aria-checked", String(on));
+    pfg.querySelector("[data-conf]").hidden = !(on && asking);
+    pfg.querySelector("[data-pick-state]").innerHTML = on
+      ? (asking ? "等你确认" : "<b>开着</b>")
+      : "<b>关着</b>。它只做你点过「开始」的";
+    pfg.querySelector("[data-rule-row]").hidden = !on;
+  }
+  function decide(btn) {
+    var dd = btn.closest("dd");
+    var label = btn.dataset.act === "hold" ? "先放着" : "不做";
+    var pill = btn.closest("dl.det").previousElementSibling.querySelector(".tj .pill");
+    var diff = pill && ADVICE[pill.textContent] !== label;
+    var html = '<div class="decided"><b>已定为：' + label + "</b>"
+      + (diff ? "<span>和它的建议（" + ADVICE[pill.textContent] + "）不一样。</span>" : "")
+      + '<button type="button" class="btn aux" data-act="undo">撤销</button></div>'
+      + (diff ? '<label class="ask">为什么？<input type="text" placeholder="可选。留一句，帮它下次判得准"><button type="button" class="btn" data-act="note">记下</button></label>' : "");
+    var wrap = document.createElement("div");
+    wrap.innerHTML = html;
+    var anchor = dd.querySelector(".decide");
+    while (wrap.firstChild) dd.insertBefore(wrap.firstChild, anchor.nextSibling);
+    anchor.hidden = true;
+    var box = dd.querySelector(".opts");
+    if (box) box.hidden = true;
+  }
+
+  document.querySelectorAll(".opts").forEach(syncOpts);
+  document.querySelectorAll(".pfg fieldset.seg").forEach(syncDial);
+
+  document.addEventListener("change", function (e) {
+    var i = e.target;
+    if (!i.name) return;
+    if (/^(who|how)-/.test(i.name)) syncOpts(i.closest(".opts"));
+    if (/^dial-/.test(i.name)) syncDial(i.closest("fieldset.seg"));
+  });
+
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest("button, summary");
+    if (!t) return;
+    var ws = t.closest(".ws");
+    if (t.dataset.th) { setTheme(t.dataset.th); return; }
+    if (t.hasAttribute("data-refresh")) {
+      var m = ws.querySelector("[data-meta]");
+      if (m) m.textContent = "上次刷新 刚刚";
+      return;
+    }
+    if (t.classList.contains("ready")) {
+      var pf = ws.querySelector(".pf");
+      if (pf) { pf.hidden = !pf.hidden; t.setAttribute("aria-expanded", String(!pf.hidden)); }
+      return;
+    }
+    if (t.hasAttribute("data-pf-close")) {
+      t.closest(".pf").hidden = true;
+      var r = ws.querySelector(".ready");
+      if (r) r.setAttribute("aria-expanded", "false");
+      return;
+    }
+    if (t.classList.contains("caret")) {
+      var o = t.closest("dd").querySelector(".opts");
+      if (o) { o.hidden = !o.hidden; t.setAttribute("aria-expanded", String(!o.hidden)); }
+      return;
+    }
+    if (t.classList.contains("sw")) { setPick(t.closest(".pfg"), t.getAttribute("aria-checked") !== "true", true); return; }
+    if (t.hasAttribute("data-conf-no")) { setPick(t.closest(".pfg"), false, false); return; }
+    if (t.hasAttribute("data-conf-yes")) { setPick(t.closest(".pfg"), true, false); return; }
+    if (t.dataset.act === "rework") {
+      var ask = t.closest("dd").querySelector(".ask");
+      ask.hidden = false;
+      ask.querySelector("input").focus();
+      t.hidden = true;
+      return;
+    }
+    if (t.dataset.act === "note") {
+      t.closest(".ask").textContent = "已记下，会留给它下次参考。";
+      return;
+    }
+    if (t.dataset.act === "hold" || t.dataset.act === "drop") { decide(t); return; }
+    if (t.dataset.act === "undo") {
+      var dd = t.closest("dd");
+      var ask2 = dd.querySelector(".ask");
+      if (ask2) ask2.remove();
+      dd.querySelector(".decided").remove();
+      dd.querySelector(".decide").hidden = false;
+      return;
+    }
+  });
+
+  function setTheme(th) {
+    document.documentElement.dataset.theme = th;
+    document.querySelectorAll("[data-th]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.th === th)); });
+    var q = new URLSearchParams(location.search);
+    if (th === "dark") q.set("theme", "dark"); else q.delete("theme");
+    history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "") + location.hash);
+  }
+  setTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+  var sec = document.documentElement.dataset.section;
+  if (sec) { var s = document.getElementById(sec); if (s) s.classList.add("on"); }
+})();
+</script>
+</body>
+</html>
