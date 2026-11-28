@@ -346,11 +346,13 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
         }
         const partial = Boolean(budget.exhausted);
         store.upsertCandidates(merged);
+        // 先放着的候选有了新回复 → 回已分诊（design-v2 §21 D14）。放在摄取之后：评论数是这一刻才更新的。
+        const reopened = store.releaseHeldWithReplies();
         store.setSnapshots(perRepo);
         const failedRepos = Object.entries(perRepo).filter(([, r]) => r.error).map(([repo]) => repo);
         store.appendIngestLog({ total: merged.length, authenticated: tk !== null, failedRepos, closed: sweep.closed.length, flagged: sweep.flagged.length, partial });
         if (credentialBroke) return { ...fail("credential-unhealthy", 409), perRepo, total: merged.length, partial };
-        return { perRepo, total: merged.length, authenticated: tk !== null, sweep, partial };
+        return { perRepo, total: merged.length, authenticated: tk !== null, sweep, partial, reopened };
       } finally { refreshInFlight = false; }
     },
     async getModels() {
@@ -776,6 +778,12 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
         const pol = body.workSessionApprovalPolicy;
         if (pol !== null && pol !== "ask" && pol !== "never") return fail("invalid settings");
         patch.workSessionApprovalPolicy = pol;
+      }
+      // 放手到哪一步（design-v2 §21 D20、D22）：逐键校验，这一批只有 null（还没选）、"me"（我来做）、"ask"（做完问我）；别的值拒绝。
+      if (body && "autonomy" in body) {
+        const v = body.autonomy;
+        if (v !== null && v !== "me" && v !== "ask") return fail("invalid settings");
+        patch.autonomy = v;
       }
       if (Object.keys(patch).length === 0) return fail("invalid settings");
       store.setSettings(patch);

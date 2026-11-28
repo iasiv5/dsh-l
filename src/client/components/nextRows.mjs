@@ -1,4 +1,4 @@
-import { errorText, formatDuration, formatRelative, gateWaitInfo } from "../logic.mjs";
+import { errorText, formatDuration, formatRelative, gateWaitInfo, runDirName, upstreamGone } from "../logic.mjs";
 import { stateDotEl } from "./stateDot.mjs";
 import { renderRow } from "./candidateRow.mjs";
 import { withPending } from "./uiFeedback.mjs";
@@ -113,10 +113,10 @@ const rowAct = (detail, ctx) => {
   const errLine = el("small", "rowerr");
   errLine.style.cssText = "color:color-mix(in srgb,#d1242f 85%,currentColor);font-size:12px;display:none";
   detail.prepend(errLine);
-  return async (fn) => {
+  return async (fn, { reload = true } = {}) => {   // reload:false 留给「结果就地一句」的动作（先放着、不做、记下）
     try {
       await fn();
-      await ctx.view.reload();
+      if (reload) await ctx.view.reload();
     } catch (e) {
       errLine.textContent = errorText(e, ctx.t) ?? (ctx.t("errors.actionFailed") + " (" + (e?.message ?? e) + ")");
       errLine.style.display = "block";
@@ -128,6 +128,14 @@ function renderGateDetail(detail, item, ctx) {
   const { t, api, templates = [], nowMs = null } = ctx;
   const r = item.run;
   const go = rowAct(detail, ctx);
+  if (upstreamGone(item.candidate)) {
+    // 上游已关闭：这次执行没有放行的意义，只给取消执行——引擎把执行标成已取消、候选回已分诊，下次刷新被回收进先不做的。
+    detail.append(el("span", "chip nxgone", t("sessions.badgeGone")));
+    const only = el("div", "nxacts");
+    only.append(btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"))));
+    detail.append(only);
+    return;
+  }
   const tpl = templates.find((x) => x.id === r.templateId) ?? null;
   const info = gateWaitInfo({ run: r, template: tpl });
   const gateLabel = t("gates." + (r.waitingGateId ?? (r.waitingGate ?? "").toUpperCase()));
@@ -181,6 +189,7 @@ const appendStatus = (rowEl, text) => {
   if (text) rowEl.append(el("span", "chip nxstatus", text));
 };
 ROW_DECORATORS.gate = (rowEl, item, ctx) => {
+  if (upstreamGone(item.candidate)) { appendStatus(rowEl, ctx.t("sessions.badgeGone")); return; }   // 上游已关闭：行尾不写「待你放行」
   const waited = formatDuration(item.run.waitingSince && ctx.nowMs ? ctx.nowMs - Date.parse(item.run.waitingSince) : NaN);
   appendStatus(rowEl, ctx.t("run.status.waiting") + (waited ? " · " + ctx.t("review.waited").replace("{d}", waited) : ""));
 };
@@ -275,3 +284,293 @@ ROW_DECORATORS.done = (rowEl, item, ctx) => {
   mark.className = "nxrelease";
   rowEl.append(mark);
 };
+
+
+// ── 等你定：展开区三块——它的理由、你定、更多（design-v2 §21 D11、D18） ──
+// Task 13 立起函数但不登记；Task 14 补上「开始 │ … ▾」与目录行之后才登记进 DETAIL_RENDERERS.decide（先立后破）。
+// 这里的 api 是 workbench.mjs 注入的那个 seam；lang 给人工推翻用。
+
+const sel = (pairs, value) => {
+  const s = el("select");
+  for (const [v, text] of pairs) { const o = el("option", null, text); o.value = v; s.append(o); }
+  s.value = value;
+  return s;
+};
+const copy = (obj) => navigator.clipboard?.writeText(JSON.stringify(obj, null, 2)).catch(() => {});
+
+// 建议对应的那个决定词（与行上那句人话同一套词）：start 该做、hold 与等反馈 先放着、close 不用做。
+// 键都写成静态字面量：i18n 守护只认括号里直接一个字面量的写法，条件表达式里的键它查不到，写错了也不红。
+const decisionWords = (verb, t) => (verb === "hold"
+  ? { label: t("next.card.held"), word: t("next.say.hold") }
+  : { label: t("next.card.dropped"), word: t("next.say.close") });
+const adviceWord = (triage, t) => (triage?.action === "start" ? t("next.say.start") : triage?.action === "close" ? t("next.say.close") : t("next.say.hold"));
+
+export function renderDecideDetail(detail, item, ctx) {
+  const { t, api, lang } = ctx;
+  const c = item.candidate;
+  const go = rowAct(detail, ctx);
+  // ① 它的理由：理由在左，「在 GitHub 上看原帖」在右（地址是 candidate.url）
+  const reason = el("div", "nxreason");
+  reason.append(el("p", "reason", c.triage?.reason ?? t("next.say.unread")));
+  if (c.url) {
+    const origin = el("a", "nxorigin", t("next.card.viewOrigin"));
+    origin.href = c.url;
+    origin.target = "_blank";
+    origin.rel = "noopener";
+    reason.append(origin);
+  }
+  detail.append(reason);
+  // ② 你定：先放着、不做。一键、无确认；结果就地一句、可撤销（D13）；与建议不同才问一句可选的为什么（D16）。
+  //   先放着走现有的阶段接口，备注记下当时的评论数（watch:<n>）——之后刷新评论数变多，这条回已分诊（D14）。不做不记，不回来。
+  const decideHere = (verb) => go(async () => {
+    const stage = verb === "hold" ? "held" : "closed";
+    const note = verb === "hold" ? "watch:" + (c.meta?.comments ?? 0) : "";
+    await api.stage(c.key, stage, note);
+    const outcome = el("div", "nxoutcome");
+    const words = decisionWords(verb, t);
+    outcome.append(el("b", null, words.label));
+    outcome.append(btn(t("next.card.undo"), () => go(async () => { await api.stage(c.key, c.stage, ""); })));   // 撤销把阶段改回去
+    if (adviceWord(c.triage, t) !== words.word) {   // 与建议不同才问（D16）
+      const why = el("div", "nxwhy nxacts");
+      const input = el("input");
+      input.type = "text";
+      input.placeholder = t("next.card.whyPlaceholder");
+      why.append(el("span", null, t("next.card.why")), input, btn(t("next.card.noteWhy"), () => go(async () => {
+        await api.stage(c.key, stage, [note, "why:" + input.value].filter(Boolean).join(" | "));   // 理由走同一个阶段备注留痕
+        outcome.insertBefore(el("span", null, t("next.card.noted")), why);
+        why.remove();
+      }, { reload: false })));
+      outcome.append(why);
+    }
+    detail.insertBefore(outcome, decide);
+    decide.remove();
+    // 判据 8（键盘走完「展开、先放着、撤销」焦点不丢）：focus 必须在插入文档之后调用——未连接的元素上 focus() 是 no-op，
+    // 焦点会丢在 body 上。FakeElement 桩不查连接性，这一条靠真 DOM 才验得出，写实现时不要把这两行挪回插入之前。
+    // 系统性焦点管理归 A2（D44），这里只保这一处不丢。
+    [...outcome.children].filter((n) => String(n.tagName).toUpperCase() === "BUTTON").at(-1).focus();
+  }, { reload: false });
+  const decide = el("div", "nxdecide nxacts");
+  // 「开始 │ … ▾」与就地两问（D12、D20–D23）：开工之后这一块换成一句结果。
+  const startCtl = renderStartControl(decide, { c, ctx, go, onStarted: (node) => { detail.insertBefore(node, decide); decide.remove(); } });
+  decide.append(
+    startCtl.split,
+    btn(t("next.card.holdBtn"), () => decideHere("hold")),
+    btn(t("next.card.dropBtn"), () => decideHere("drop")),
+  );
+  detail.append(decide, startCtl.dir, startCtl.ask);
+  // ③ 更多：标题只写「更多」，里面是旧 rowActions 的三样——改它的判断、复制任务包、查看历史（D18）
+  const more = el("details", "override-box nxmore");
+  more.append(el("summary", null, t("actions.more")));
+  const tr = c.triage ?? { validity: "medium", urgency: "P2", action: "hold", reason: "" };
+  const v = sel(["high", "medium", "low"].map((x) => [x, t("validity." + x)]), tr.validity);
+  const u = sel(["P0", "P1", "P2", "P3"].map((x) => [x, t("urgency." + x)]), tr.urgency);
+  const actSel = sel(["start", "feedback", "close", "hold"].map((x) => [x, t("recommendedActions." + x)]), tr.action);
+  const reasonInput = el("input");
+  reasonInput.value = tr.reason ?? "";
+  reasonInput.placeholder = t("actions.reason");
+  const override = el("div", "nxacts nxoverride");
+  override.append(v, u, actSel, reasonInput, btn(t("actions.override"), () => go(() => api.override({ key: c.key, validity: v.value, urgency: u.value, action: actSel.value, reason: reasonInput.value, lang }))));
+  more.append(override);
+  if (c.taskPackage) {
+    const pack = el("div", "nxacts");
+    pack.append(btn(t("actions.copyPackage"), () => copy(c.taskPackage)));
+    more.append(pack);
+  }
+  const hist = el("details", "nxhist");
+  hist.append(el("summary", null, t("next.card.history")));
+  const events = [...(c.history ?? [])].slice(-8).reverse();   // 照 peek 的「最近动态」：最近 8 条，新的在前
+  if (events.length === 0) hist.append(el("div", "nxline", "—"));
+  for (const h of events) {
+    const one = el("div", "nxhistrow");
+    one.append(el("span", "nxhistat", h.at ?? ""), el("span", "chip", h.event ?? ""));
+    if (h.detail) one.append(el("span", "nxhistdetail", h.detail));
+    hist.append(one);
+  }
+  more.append(hist);
+  detail.append(more);
+}
+
+
+// ── 「开始 │ … ▾」与就地两问（design-v2 §21 D12、D20–D23） ──
+// 第一格是这一条的动作，第二格是这一次谁来做，▾ 只改这一次。全局档位是 settings.autonomy：null 还没选、me 我来做、ask 做完问我
+//（这一批只有这三档）。没选时第二格写「还没选：它来做，还是你来做」，不替人默认；点「开始」就地问两个问题，答完点「开始」即开工，
+// 并写「记住了，以后都这样 · 改」；「改」清掉记住的值并重新问。PR 行只有我来做（D23），不出现它来做。
+// 我来做走的 startWork 是 installActions 的钩子（Task 12）：按仓库记住的目录、首次弹选择器、托管克隆、重试态 another、
+// workspace-not-found 回落，全在那条路径里；这里不另写。它做完问我走 /dsh-l/run/start，建完执行重载，这一行进「在做的」。
+function renderStartControl(host, { c, ctx, go, onStarted }) {
+  const { t, api, lang } = ctx;
+  const isPr = c.type === "pull";
+  let who = null;                 // 这一次谁来做（▾ 改的）
+  let asking = false;             // 就地两问开着
+  let remember = false;           // 这一回答完要不要顺手记住全局档位
+  let outcome = null;
+  let pick;                      // 这一次的目录去向：换了目录才有（D17）
+  let dirOpen = false;           // 目录行点开没有
+  let dirToken = 0;              // 目录探测的回合：晚到的结果不覆盖新状态
+  const dir = el("div", "nxdirline");   // 目录行：开始按钮正下方一行
+  const probeCache = new Map();  // 目录探测的结果（这一次展开期间有效）：点开目录行不重复探测
+  const mode = () => (isPr ? "me" : who ?? ctx.settings?.autonomy ?? null);
+  const second = el("button", "nxsplit2");
+  second.type = "button";
+  second.disabled = isPr;         // PR 没有可改的：第二格只是一句说明
+  second.onclick = () => { remember = remember || mode() === null; asking = !asking; draw(); };
+  const split = el("span", "split nxsplit");
+  split.append(btn(t("next.start.go"), () => begin()), second);
+  const ask = el("div", "nxask");
+  const begin = () => {
+    if (mode() === null) { remember = true; asking = true; draw(); return; }   // 没选档位：先问
+    if (asking) { asking = false; draw(); return; }                            // 问着的时候再点「开始」：收起
+    return startNow(mode());
+  };
+  const startNow = async (m) => {
+    if (m === "ask") return go(async () => { await api.runStart(c.key, ""); await finish(m); });   // 建完执行重载
+    const r = await ctx.startWork(c, { t, view: ctx.view, lang, pick });                            // 选择器被取消返回 undefined：什么都不做
+    if (r === undefined) return;
+    if (r?.ok && r.sessionId) {
+      if (!r.reused && !ctx.openWorkSession?.(r.sessionId)) chip(host, t("work.openPending"));
+      await finish(m);
+    } else if (r?.error) {
+      const human = errorText(r.error, t);
+      chip(host, t("work.startFailed") + (human ? "：" + human : " (" + r.error + ")"), true);
+    }
+  };
+  // 开工之后：这一块换成一句结果。没选过档位的，顺手把档位记住并写「记住了，以后都这样 · 改」。
+  const finish = async (m) => {
+    asking = false;
+    const done = el("div", "nxoutcome nxacts");
+    done.append(el("b", null, t("next.start.started")));
+    if (remember && !isPr) {
+      remember = false;
+      try {
+        await api.putSettings({ autonomy: m });
+        done.append(el("span", null, t("next.start.remembered")), btn(t("next.start.change"), forget));
+      } catch (e) {
+        chip(done, errorText(e, t) ?? (t("errors.actionFailed") + " (" + (e?.message ?? e) + ")"), true);
+      }
+    }
+    outcome = done;
+    onStarted(done);
+    draw();
+  };
+  const forget = async () => {   // 改：清掉记住的值，重新问
+    try {
+      await api.putSettings({ autonomy: null });
+    } catch (e) {
+      chip(outcome ?? ask, errorText(e, t) ?? (t("errors.actionFailed") + " (" + (e?.message ?? e) + ")"), true);
+      return;
+    }
+    who = null;
+    outcome?.remove();
+    outcome = null;
+    remember = true;
+    asking = true;
+    draw();
+  };
+  // 目录行（D17）：开始按钮正下方一行，可点。它做完问我 → 独立拷贝，点开才出完整路径；我来做 → 你的目录，目录名加重，
+  // 重名（两个监看仓的仓名一样）时直接出完整路径，点开是完整路径加「换个目录」。还没选、找不到了升级成带底色的块，
+  // 点了沿用现有的选目录流程；不管它就点「开始」，仍由 startWork 那条路径兜底（首次弹选择器、目录没了回落）。
+  const drawDir = () => {
+    dir.innerHTML = "";
+    const m = mode();
+    if (outcome || m === null) return;
+    if (m === "ask") {
+      dir.append(dirLine([el("span", null, t("next.dir.copy"))], () => { dirOpen = !dirOpen; drawDir(); }));
+      if (dirOpen) dir.append(el("code", "nxdirfull", (ctx.paths?.workspacesDir ?? "…/workspaces") + "/" + runDirName(c.key)));
+      return;
+    }
+    const where = pick !== undefined ? pick : ctx.settings?.workDirs?.[c.repo];
+    if (where === undefined) { dir.append(warnBox(t("next.dir.unset"), t("next.dir.unsetNote"))); return; }
+    if (where === "managed") { dir.append(dirLine([el("span", null, t("next.dir.managed"))], () => {})); return; }
+    if (where === null) { dir.append(dirLine([el("span", null, t("next.dir.local"))], () => {})); return; }
+    if (probeCache.has(where)) { drawPlace(probeCache.get(where)); return; }
+    const token = ++dirToken;
+    api.workspaceStatus(where)
+      .then((st) => { if (token !== dirToken) return; probeCache.set(where, st?.exists === true); dir.innerHTML = ""; drawPlace(probeCache.get(where)); })
+      .catch(() => { if (token !== dirToken) return; probeCache.set(where, false); dir.innerHTML = ""; drawPlace(false); });
+  };
+  const drawPlace = (exists) => {
+    if (outcome || mode() === null) return;
+    const where = pick !== undefined ? pick : ctx.settings?.workDirs?.[c.repo];
+    const sameName = (ctx.repos ?? []).filter((r) => r.split("/").pop() === c.repo.split("/").pop()).length > 1;
+    if (typeof where !== "string" || !exists) { dir.append(warnBox(t("next.dir.gone"), t("next.dir.goneNote"))); return; }
+    const full = where.replace(/\/+$/, "");
+    const name = sameName ? full : full.split("/").pop();
+    const [pre, post] = t("next.dir.in").split("{name}");
+    dir.append(dirLine([el("span", null, pre), el("b", null, name), el("span", null, post)], () => { dirOpen = !dirOpen; drawDir(); }));
+    if (dirOpen) {
+      const opened = el("div", "nxdiropen");
+      opened.append(el("code", "nxdirfull", full), btn(t("next.dir.change"), choose));
+      dir.append(opened);
+    }
+  };
+  const dirLine = (parts, onClick) => {
+    const b = el("button", "nxdir");
+    b.type = "button";
+    b.append(...parts);
+    b.onclick = onClick;
+    return b;
+  };
+  const warnBox = (title, note) => {
+    const b = el("button", "nxdirbox is-warn");
+    b.type = "button";
+    b.append(el("b", null, title), el("span", null, note));
+    b.onclick = choose;
+    return b;
+  };
+  const choose = async () => {   // 换目录：沿用现有的选目录流程；取消不改
+    const chosen = await ctx.pickDir(c, { t, view: ctx.view });
+    if (chosen === undefined) return;
+    pick = chosen;
+    dirOpen = false;
+    drawDir();
+  };
+  const draw = () => {
+    const m = mode();
+    second.textContent = isPr ? t("next.start.prOnly")
+      : (m === "me" ? t("next.start.meShort") : m === "ask" ? t("next.start.askShort") : t("next.start.unset")) + (m === null ? "" : " ▾");   // 没选的那句自带 ›，不再叠 ▾
+    second.setAttribute("aria-expanded", String(asking));
+    ask.innerHTML = "";
+    drawDir();
+    if (!asking) return;
+    const q1 = el("div", "nxq");
+    q1.append(el("span", "optl", t("next.start.who")));
+    const radios = el("span", "radios");
+    if (!isPr) radios.append(radioFor("ask"));
+    radios.append(radioFor("me"));
+    q1.append(radios);
+    ask.append(q1);
+    if (!isPr) {   // 做到哪一步：只有它来做时出现；这一批只有「做完问我」
+      const q2 = el("div", "nxq");
+      q2.append(el("span", "optl", t("next.start.howFar")));
+      const seg = el("fieldset", "seg");
+      const one = el("label");
+      const input = el("input");
+      input.type = "radio";
+      input.name = "how-" + c.key;
+      input.checked = true;
+      one.append(input, el("span", null, t("next.start.ask")));
+      seg.append(one);
+      q2.append(seg);
+      ask.append(q2, el("p", "oseq", t("next.start.askNote")));
+    }
+    ask.append(btn(t("next.start.go"), () => startNow(mode())));   // 答完在这里点开始
+  };
+  const radioFor = (value) => {
+    const label = el("label", "radio");
+    const input = el("input");
+    input.type = "radio";
+    input.name = "who-" + c.key;
+    input.value = value;
+    input.onchange = () => {
+      who = value;
+      if (!remember) asking = false;   // ▾ 改的：选完就收起；没选档位那一路要等人点开始
+      draw();
+    };
+    label.append(input, el("span", null, value === "ask" ? t("next.start.it") : t("next.start.me")));
+    return label;
+  };
+  draw();
+  return { split, ask, dir };
+}
+
+DETAIL_RENDERERS.decide = renderDecideDetail;   // 登记：等你定的行从此走新的展开区，不再走旧 rowActions

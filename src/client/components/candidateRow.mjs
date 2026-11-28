@@ -23,7 +23,8 @@ export function metaFootnote(candidate, t) {
   const d = candidate?.delivery;
   const hasPr = Boolean(d?.prNumber);
   if (segs.length === 0 && !hasPr) return null;
-  const foot = el("span", "rowmeta", segs.join(" · "));
+  const foot = el("span", "rowmeta");
+  if (segs.length > 0) foot.append(el("span", null, segs.join(" · ")));   // 文本放进子节点：第二行后面还要接一句人话（D9），行元素保持纯子节点
   if (hasPr) {
     const link = document.createElement("a");   // 变量名避开 a（design-lint 的 seam 遮蔽规则）
     link.href = String(d.prUrl ?? "#");
@@ -57,24 +58,15 @@ export function renderRow(container, candidate, t, { expanded = false, onToggle,
   title.type = "button";
   title.setAttribute("aria-expanded", String(expanded));
   title.dataset.navKey = "row-title:" + candidate.key;   // P2 Task 1（S1）：候选键派生 navKey（assignNavKeys ??= 保留）
-  const meta = metaFootnote(candidate, t);
-  if (meta) title.append(meta);   // P0-6：脚注为标题按钮内第二行（display:block）
+  const foot = metaFootnote(candidate, t) ?? el("span", "rowmeta");
+  if (foot.children.length > 0) foot.append(el("span", null, " · "));
+  foot.append(el("span", "says", sayLine(candidate, t)));   // 行第二行是一句人话（design-v2 §21 D9、D15）；脚注为标题按钮内第二行（display:block）
+  title.append(foot);
   title.onclick = () => onToggle?.(candidate.key);
   row.append(title);
   // P5 展开可见性：chevron 仅 coarse 层显示（桌面红线；▾/▸ 字面量，无新 locale 键）
   row.append(el("span", "ux-chev", expanded ? "▾" : "▸"));
-  if (candidate.triage) {
-    row.append(
-      el("span", "chip u-" + candidate.triage.urgency, t("urgency." + candidate.triage.urgency)),
-      el("span", "chip v-" + candidate.triage.validity, t("validity." + candidate.triage.validity)),
-      el("span", "chip", t("recommendedActions." + candidate.triage.action)),
-    );
-  } else {
-    row.append(el("span", "chip muted", t("validity.none")));
-  }
-  if (Number.isInteger(candidate?.triage?.confidence)) {
-    row.append(el("span", "chip", t("triage.confidence").replace("{n}", String(candidate.triage.confidence))));   // P2 Task 8：置信 chip（advisory）
-  }
+  // 分诊结论并进第二行的那句话（sayLine）：不再另出紧急度、可信度、建议动作、置信四枚 chip（design-v2 §21 D9：百分比不上行）。
   container.append(row);
   if (expanded) {
     const detail = el("div", "detail");
@@ -87,4 +79,41 @@ export function renderRow(container, candidate, t, { expanded = false, onToggle,
     container.append(detail);
   }
   return row;
+}
+
+
+// 行第二行的人话（design-v2 §21 D9、D15）：「它说该做 · 真问题 · 很急」。
+// 映射：可信度 high 真问题、medium 拿不准、low 对 Issue 是像是假的、对 PR 是有问题；
+// 紧急度 P0 与 P1 很急、P2 一般、P3 不急；建议 start 该做、hold 与等反馈（feedback）都是先放着、close 不用做（O7）。
+// 建议先放着、而理由里看不出在等谁时，固定补「等对方回复」——不改分诊提示词，只在界面上补。
+// 没读过的候选写「它还没读」（D4 落地前的过渡）；最近一条阶段留痕是 replied（Task 10）的，最前面写「有新回复了」（D14）。
+const WAITING_WORDS = ["等", "回复", "反馈", "回应", "wait", "await", "reply", "respons", "feedback", "maintainer"];
+const validityWord = (validity, type, t) => {
+  switch (validity) {
+    case "high": return t("next.say.high");
+    case "medium": return t("next.say.medium");
+    case "low": return type === "pull" ? t("next.say.lowPr") : t("next.say.lowIssue");
+    default: return "";
+  }
+};
+const urgencyWord = (urgency, t) => {
+  switch (urgency) {
+    case "P0":
+    case "P1": return t("next.say.urgent");
+    case "P2": return t("next.say.normal");
+    case "P3": return t("next.say.canWait");
+    default: return "";
+  }
+};
+
+export function sayLine(candidate, t) {
+  const last = [...(candidate?.history ?? [])].reverse().find((h) => h.event === "stage");
+  const replied = /^triaged \| replied:/.test(last?.detail ?? "") ? t("next.say.replied") : "";
+  const tri = candidate?.triage;
+  if (!tri) return replied ? replied + " · " + t("next.say.unread") : t("next.say.unread");
+  let line = t("next.say.prefix") + (tri.action === "start" ? t("next.say.start") : tri.action === "close" ? t("next.say.close") : t("next.say.hold"));
+  if (tri.action === "feedback" || (tri.action === "hold" && !WAITING_WORDS.some((w) => String(tri.reason ?? "").toLowerCase().includes(w)))) {
+    line += " · " + t("next.say.waiting");
+  }
+  return (replied ? replied + " · " : "") + line + " · " + validityWord(tri.validity, candidate?.type, t) + " · " + urgencyWord(tri.urgency, t);
 }

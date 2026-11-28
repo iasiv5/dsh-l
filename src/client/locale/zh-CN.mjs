@@ -186,7 +186,14 @@ export const zhCN = {
   feishu: { url: "飞书 Webhook URL", save: "保存 Webhook", saveOk: "Webhook 已保存", test: "发送测试消息", testOk: "测试消息已发送", testFail: "测试发送失败" },
   badge: { pending: "待确认 ({n})" },
   delivery: { pending: "待合并", merged: "已合并", closed: "已关闭" },
-  next: { check: "等你看", decide: "等你定", working: "在做的", done: "做完了", shelved: "先不做的", progress: "正在做：{nodes}", stop: "让它停下", openTalk: "打开对话", openedAgo: "上次打开 {t}", deliver: "交付了", wontDo: "不做了", released: "已发版" },
+  next: {
+    check: "等你看", decide: "等你定", working: "在做的", done: "做完了", shelved: "先不做的",
+    progress: "正在做：{nodes}", stop: "让它停下", openTalk: "打开对话", openedAgo: "上次打开 {t}", deliver: "交付了", wontDo: "不做了", released: "已发版",
+    say: { prefix: "它说", start: "该做", hold: "先放着", close: "不用做", high: "真问题", medium: "拿不准", lowIssue: "像是假的", lowPr: "有问题", urgent: "很急", normal: "一般", canWait: "不急", waiting: "等对方回复", unread: "它还没读", replied: "有新回复了" },
+    card: { viewOrigin: "在 GitHub 上看原帖", history: "查看历史", holdBtn: "先放着", dropBtn: "不做", held: "已先放着", dropped: "已定为不做", undo: "撤销", why: "为什么？", whyPlaceholder: "可选。留一句，帮它下次判得准", noteWhy: "记下", noted: "记下了" },
+    start: { go: "开始", unset: "还没选：它来做，还是你来做 ›", meShort: "我来做", askShort: "它做完问我", prOnly: "PR 只能你自己做", who: "谁来做", it: "它来做", me: "我来做", howFar: "做到哪一步", ask: "做完问我", askNote: "它做完会停下来，等你点头才推送。", started: "已开工，对话在侧栏打开", remembered: "记住了，以后都这样", change: "改" },
+    dir: { copy: "在一份独立拷贝里改，不动你的目录 ›", managed: "在一份托管克隆里改", local: "在本地默认检出里改", in: "在你的 {name} 里改 ›", change: "换个目录", unset: "还没选目录", unsetNote: "点一下选一个；不选的话，点「开始」时会请你选", gone: "目录找不到了", goneNote: "重新选一个；不管它的话，点「开始」时会再请你选" },
+  },
   batch: { selected: "已选 {n}", close: "关闭所选", override: "批量推翻（统一理由）", reasonPlaceholder: "统一理由（by:human 留痕）", done: "完成 {ok}，失败 {fail}", formValidity: "真实性", formUrgency: "紧急度", formAction: "建议动作" },
   actions: { more: "更多", triageBatch: "分诊待分诊", override: "保存人工判断", overrideGroup: "人工推翻（诚实留痕 by:human）", reason: "理由", moveTo: "移到", pass: "放行", reject: "驳回", copyPackage: "复制任务包", cancelRun: "取消执行", retryRun: "重试该节点" },
   run: {

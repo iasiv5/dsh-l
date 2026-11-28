@@ -384,3 +384,41 @@ test("endWorkSession：给当前活跃行标 endedAt，不追加行；getWorkSes
   assert.equal(s.getWorkSession(key).sessionId, "dsh-l:work-c");
   assert.throws(() => s.endWorkSession("o/r#issue#404"), /not found/);
 });
+
+test("settings.autonomy：新档缺省 null，旧档读入回填 null、旧值不动，可写回（design-v2 §21 D20、D22）", () => {
+  const fresh = open();
+  assert.equal(fresh.getSettings().autonomy, null, "新档缺省 null");
+  fresh.setSettings({ autonomy: "ask" });
+  assert.equal(fresh.getSettings().autonomy, "ask");
+  const filePath = join(mkdtempSync(join(tmpdir(), "dsh-l-")), "store.json");
+  writeFileSync(filePath, JSON.stringify({ version: 3, watch: { repos: [] }, candidates: {}, settings: { intervalMinutes: 5 } }));   // 旧档：settings 里没有 autonomy
+  const old = createStore({ filePath });
+  assert.equal(old.getSettings().autonomy, null, "旧档回填 null");
+  assert.equal(old.getSettings().intervalMinutes, 5, "旧值不动");
+});
+
+test("releaseHeldWithReplies：先放着时记着评论数的候选，评论数变多回已分诊并记 replied；没涨、不做、没记评论数、之后又手动挪过阶段的都不动（design-v2 §21 D14）", () => {
+  const filePath = join(mkdtempSync(join(tmpdir(), "dsh-l-")), "store.json");
+  const s = createStore({ filePath });
+  s.upsertCandidates([raw(1), raw(2), raw(3), raw(4), raw(5), raw(6)]);
+  const key = (n) => candidateKey("iasiv5/dsh-skins", "issue", n);
+  s.setStage(key(1), "held", "watch:3");                 // 先放着，当时 3 条评论
+  s.setStage(key(2), "held", "watch:3");                 // 评论数没涨
+  s.setStage(key(3), "closed", "");                      // 不做：不回来
+  s.setStage(key(4), "held", "");                        // 旧的挂起：没记评论数
+  s.setStage(key(5), "held", "watch:1");
+  s.setStage(key(5), "triaged", "");
+  s.setStage(key(5), "held", "manual");                  // 最近一次进先不做的没记评论数
+  s.setStage(key(6), "held", "watch:2 | why:等维护者回");  // 理由接在后面也认得
+  const withComments = (n) => ({ ...raw(n), meta: { comments: 5, reactionsTotal: 0 } });
+  s.upsertCandidates([withComments(1), { ...raw(2), meta: { comments: 3, reactionsTotal: 0 } }, withComments(3), withComments(4), withComments(5), withComments(6)]);   // 2 号停在 3 条评论
+  assert.deepEqual(s.releaseHeldWithReplies(), [key(1), key(6)]);
+  for (const n of [1, 6]) {
+    assert.equal(s.getCandidate(key(n)).stage, "triaged", key(n) + " 回已分诊");
+    assert.equal(s.getCandidate(key(n)).history.at(-1).event, "stage");
+    assert.equal(s.getCandidate(key(n)).history.at(-1).detail, "triaged | replied:5", key(n) + " 留痕带新评论数");
+  }
+  for (const [n, stage] of [[2, "held"], [3, "closed"], [4, "held"], [5, "held"]]) assert.equal(s.getCandidate(key(n)).stage, stage, key(n) + " 不动");
+  assert.deepEqual(s.releaseHeldWithReplies(), [], "再跑一次：没有新的可放回");
+  assert.equal(createStore({ filePath }).getCandidate(key(1)).stage, "triaged", "落盘可读回");
+});

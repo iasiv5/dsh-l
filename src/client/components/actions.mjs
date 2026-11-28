@@ -269,6 +269,32 @@ export function pickWorkspace(shadow, { t, candidate, ui = {}, status = async ()
     }).catch(() => { if (!done) localLine.textContent = t("work.pickLocalFailed"); });
   });
 }
+// 「我来做」的一条开工路径（收敛 M2 Task 13/14；A1 第二批抽成共用件：rowActions 的「开工」「更多 › 换个目录开工」与新清单的
+// 「开始 │ 我来做」同走这里，逻辑一行没改）。pick 是明确去向（"managed" 托管克隆 / 选好的目录 / null 本地默认检出）→ 直接去；
+// 没给 pick → 按仓库记住的目录：记住托管 → 托管；记住目录 → 直接去，目录没了（workspace-not-found）回落选择器并说明；都没记 → 弹选择器。
+// 选择器被取消返回 undefined（调用方什么都不做）。重试态靠 another 过阶段守卫。返回 workStart 的原始结果。
+export async function startWork(candidate, { t, view, lang, api, pickDirectory, state, pick }) {
+  const opts = { t, candidate, ui: { pickDirectory }, status: (cwd) => api.workspaceStatus(cwd), defaultDir: (repo) => api.workDefaultDir(repo) };
+  const another = candidate.gates?.G1?.decision === "pass" && candidate.stage === "building";
+  const fire = (where) => (where === "managed"
+    ? api.workStart(candidate.key, null, another, lang, "managed")
+    : api.workStart(candidate.key, where, another, lang));
+  if (pick !== undefined) return fire(pick);
+  const remembered = state?.settings?.workDirs?.[candidate.repo];
+  if (remembered === "managed") return fire("managed");
+  if (typeof remembered === "string" && remembered) {
+    try {
+      return await fire(remembered);
+    } catch (e) {
+      if (String(e?.message ?? e) !== "workspace-not-found") throw e;   // 记住的目录已不存在 → 回落选择器并说明
+      const again = await pickWorkspace(view.shadow, { ...opts, note: t("work.dirGone") });
+      return again === undefined ? undefined : fire(again);
+    }
+  }
+  const chosen = await pickWorkspace(view.shadow, opts);
+  return chosen === undefined ? undefined : fire(chosen);
+}
+
 export function installActions({ getLang, openWorkSession = () => false, pickDirectory = null, sessionsFeed = null, deps = {} } = {}) {
   const a = deps.api ?? api;   // deps seam（计划 §3-10）：覆盖受测路径（rowActions/bar/startAnother），openSettings 等未受测路径维持模块 api
   let lastRuns = [];   // strip 钩子先于行渲染被调（workbench 组装顺序），行内 run 区块由此取 runs 摘要
@@ -277,6 +303,10 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
     // Task 12：会话板块 hooks——openWorkSession（导航）、sessionsFeed（sessions.list 投影）、startAnother（另开）。
     openWorkSession,
     sessionsFeed: () => (sessionsFeed ? sessionsFeed() : []),
+    // 新清单「开始 │ 我来做」的入口（A1 第二批）：与 rowActions 的「开工」同一条路径；api 与目录记忆取这里的 seam 与 strip 钩子记下的 state。
+    startWork: (candidate, opts) => startWork(candidate, { api: a, pickDirectory, state: lastState, ...opts }),
+    // 新清单目录行的「换个目录」（A1 第二批）：直接弹选择器，无视记忆。
+    pickDir: (candidate, opts) => pickWorkspace(opts.view.shadow, { t: opts.t, candidate, ui: { pickDirectory }, status: (cwd) => api.workspaceStatus(cwd), defaultDir: (repo) => a.workDefaultDir(repo) }),
     // 无目录不发起（不得回退到本地检出）；有目录照常另开。
     startAnother: async (key, cwd, t) => {
       if (!cwd) return null;   // 无目录不发起（不得回退到本地检出）
@@ -358,34 +388,19 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
         if (!openWorkSession(c.work.sessionId)) workChip(target, t("work.openPending"));
       });
       // 收敛 M2 Task 13（design-v2 §20 第 13、28 条）：按仓库记住的目录一键直达；首次或目录失效才弹选择器。
-      // 选择器返回值：undefined＝取消；null＝本地默认检出（服务端解析目录并写记忆）；"managed"＝托管克隆；字符串＝所选目录。
+      // 开工路径本身在 startWork（文件头，A1 第二批抽出，与新清单的「开始 │ 我来做」共用）；这里只管结果怎么显示。
       const pickOpts = (extra = {}) => ({ t, candidate: c, ui: { pickDirectory }, status: (cwd) => api.workspaceStatus(cwd), defaultDir: (repo) => a.workDefaultDir(repo), ...extra });
-      // startIn：按选择器返回值分流发起开工（mkStart 的三条路径与「更多 › 换个目录开工」共用）。
+      // startIn：pick 是明确去向就去那里（undefined＝没给，照记忆走）；选择器返回值：null＝本地默认检出；"managed"＝托管克隆；字符串＝所选目录。
       const startIn = (target, pick) => async () => {
-        if (pick === undefined) return;
-        const anotherFlag = c.gates?.G1?.decision === "pass" && c.stage === "building";   // 重试态：靠 another 过 stage 守卫
-        const r = pick === "managed"
-          ? await a.workStart(c.key, null, anotherFlag, lang, "managed")
-          : await a.workStart(c.key, pick, anotherFlag, lang);
+        const r = await startWork(c, { t, view, lang, api: a, pickDirectory, state: lastState, pick });
         if (r?.ok && r.sessionId) {
           if (!r.reused && !openWorkSession(r.sessionId)) workChip(target, t("work.openPending"));
         } else if (r?.error) {
-            const failedOpen = errorText(r.error, t);
-            workChip(target, failedOpen ? t("work.startFailed") + "：" + failedOpen : t("work.startFailed") + " (" + r.error + ")", true);
+          const failedOpen = errorText(r.error, t);
+          workChip(target, failedOpen ? t("work.startFailed") + "：" + failedOpen : t("work.startFailed") + " (" + r.error + ")", true);
         }
       };
-      const mkStart = (target) => btn(t("work.startBtn"), () => go(async () => {
-        const remembered = lastState?.settings?.workDirs?.[c.repo];
-        if (remembered === "managed") return startIn(target, "managed")();
-        if (typeof remembered === "string" && remembered) {
-          try { return await startIn(target, remembered)(); }
-          catch (e) {
-            if (String(e?.message ?? e) !== "workspace-not-found") throw e;   // 记住的目录已不存在 → 回落选择器并说明
-            return startIn(target, await pickWorkspace(view.shadow, pickOpts({ note: t("work.dirGone") })))();
-          }
-        }
-        return startIn(target, await pickWorkspace(view.shadow, pickOpts()))();
-      }));
+      const mkStart = (target) => btn(t("work.startBtn"), () => go(() => startIn(target)()));
       // 「开工」按钮下的小字：记住的目录 / 托管克隆 / 首次提示。
       const startDirTip = () => {
         const remembered = lastState?.settings?.workDirs?.[c.repo];
@@ -448,7 +463,10 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
         const moreSum = document.createElement("summary");
         moreSum.textContent = t("actions.more");
         more.append(moreSum);
-        if (canStart) more.append(btn(t("work.changeDir"), () => go(async () => startIn(more, await pickWorkspace(view.shadow, pickOpts()))())));
+        if (canStart) more.append(btn(t("work.changeDir"), () => go(async () => {
+          const chosen = await pickWorkspace(view.shadow, pickOpts());   // 换个目录开工：无视记忆，直接弹选择器
+          if (chosen !== undefined) await startIn(more, chosen)();        // 取消就什么都不做
+        })));
         if (c.work?.sessionId) {
           more.append(btn(t("work.endSession"), () => go(async () => { await a.workEnd(c.key); })));
         }

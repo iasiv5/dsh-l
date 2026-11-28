@@ -186,7 +186,14 @@ export const en = {
   feishu: { url: "Feishu webhook URL", save: "Save webhook", saveOk: "Webhook saved", test: "Send test message", testOk: "Test message sent", testFail: "Test send failed" },
   badge: { pending: "Pending ({n})" },
   delivery: { pending: "Awaiting merge", merged: "Merged", closed: "Closed" },
-  next: { check: "Check", decide: "Decide", working: "Working", done: "Done", shelved: "Shelved", progress: "Working on: {nodes}", stop: "Stop it", openTalk: "Open the conversation", openedAgo: "Last opened {t}", deliver: "Mark as delivered", wontDo: "Won't do", released: "Released" },
+  next: {
+    check: "Check", decide: "Decide", working: "Working", done: "Done", shelved: "Shelved",
+    progress: "Working on: {nodes}", stop: "Stop it", openTalk: "Open the conversation", openedAgo: "Last opened {t}", deliver: "Mark as delivered", wontDo: "Won't do", released: "Released",
+    say: { prefix: "It says ", start: "do it", hold: "later", close: "skip", high: "real", medium: "unsure", lowIssue: "looks fake", lowPr: "has problems", urgent: "urgent", normal: "normal", canWait: "can wait", waiting: "waiting on them", unread: "Not read yet", replied: "New replies" },
+    card: { viewOrigin: "View the original on GitHub", history: "History", holdBtn: "Later", dropBtn: "Won't do", held: "Shelved for now", dropped: "Marked as won't do", undo: "Undo", why: "Why?", whyPlaceholder: "Optional. One line helps it judge better next time", noteWhy: "Save", noted: "Saved" },
+    start: { go: "Start", unset: "Not chosen yet: it does it, or you do ›", meShort: "I'll do it", askShort: "Ask me first", prOnly: "PRs are yours to do", who: "Who does it", it: "It does", me: "I'll do it", howFar: "How far", ask: "Ask me first", askNote: "It stops after building and testing, and waits for your OK before pushing.", started: "Started — the conversation opens in the sidebar", remembered: "Remembered — it will do this from now on", change: "Change" },
+    dir: { copy: "It works in a separate copy and leaves your directories alone ›", managed: "It works in a managed clone", local: "It works in the default local checkout", in: "It works in your {name} ›", change: "Pick a different directory", unset: "No directory chosen yet", unsetNote: "Click to pick one; otherwise you'll be asked when you press Start", gone: "Directory not found", goneNote: "Pick another one; otherwise you'll be asked again when you press Start" },
+  },
   batch: { selected: "Selected {n}", close: "Close selected", override: "Bulk override (shared reason)", reasonPlaceholder: "Shared reason (recorded as by:human)", done: "{ok} done, {fail} failed", formValidity: "Validity", formUrgency: "Urgency", formAction: "Action" },
   actions: { more: "More", triageBatch: "Triage inbox", override: "Save my judgment", overrideGroup: "Manual override (recorded as by:human)", reason: "Reason", moveTo: "Move to", pass: "Pass", reject: "Reject", copyPackage: "Copy task package", cancelRun: "Cancel run", retryRun: "Retry node" },
   run: {

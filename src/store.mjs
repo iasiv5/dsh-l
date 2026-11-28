@@ -42,7 +42,7 @@ const emptyDoc = (now) => ({
   snapshots: { lastIngestAt: null, perRepo: {} },
   repos: {},          // "owner/repo" → { defaultBranch, cloneUrl, fetchedAt }，任务包 repo 块数据源
   ingestLog: [],      // 每次摄取一条（上限 50，FIFO）——「刷新有历史可回溯」的载体
-  settings: { intervalMinutes: 0, triageModel: null, engineConcurrency: 2, workspaceRetentionDays: 7, workSessionModel: null, workSessionPreset: null, workSessionApprovalPolicy: null },
+  settings: { intervalMinutes: 0, triageModel: null, engineConcurrency: 2, workspaceRetentionDays: 7, workSessionModel: null, workSessionPreset: null, workSessionApprovalPolicy: null, autonomy: null },
   auth: { account: null, login: null, verifiedAt: null },  // 收活绑定：工作台级 GitHub 账号连接；退出=清空（不动本机 gh 登录态）
   credential: { ...EMPTY_CREDENTIAL },  // 凭据元数据（GLOSSARY「凭据」，gh-as-source）：来源/权限/校验健康；token 只存 gh 凭据库
 });
@@ -84,6 +84,7 @@ export function createStore({ filePath, now = () => new Date() }) {
   doc.settings.workSessionPreset ??= null;          // 开工会话 agent preset，null=部署默认
   doc.settings.workDirs ??= {};                    // 收敛 M2 Task 13：按仓库记住的开工目录（repo → 目录 | "managed"）
   doc.settings.workSessionApprovalPolicy ??= null;  // 开工会话初始审批策略，null=宿主部署默认（零 setPolicy）
+  doc.settings.autonomy ??= null;                   // 放手到哪一步（design-v2 §21 D20）：null=还没选；这一批只有 "me" / "ask"
   doc.workSessions ??= {};                          // 开工会话索引：candidateKey → 行数组（活跃行 = 自末位向前最近一条无 endedAt 的行）
   const need = (key) => {
     const c = doc.candidates[key];
@@ -241,6 +242,25 @@ export function createStore({ filePath, now = () => new Date() }) {
     // 仓库事实（任务包 repo 块数据源）。
     setRepoFacts(repo, facts) { doc.repos[repo] = { ...facts, fetchedAt: now().toISOString() }; persist(); },
     getRepoFacts: (repo) => doc.repos[repo] ?? null,
+    // 「先放着」的候选有了新回复 → 回已分诊（design-v2 §21 D14）：先放着时阶段备注记着当时的评论数（watch:<n>，不改存储结构），
+    // 摄取后评论数变多就挪回去，备注记 replied:<n>，行上据此写「有新回复了」。「不做」（closed）不走这里，不回来。
+    releaseHeldWithReplies() {
+      const reopened = [];
+      for (const c of Object.values(doc.candidates)) {
+        if (c.stage !== "held") continue;
+        const last = [...c.history].reverse().find((h) => h.event === "stage");
+        const m = /^held \| watch:(\d+)/.exec(last?.detail ?? "");
+        if (!m) continue;
+        const seen = Number(c.meta?.comments ?? 0);
+        if (Number.isInteger(seen) && seen > Number(m[1])) {
+          c.stage = "triaged";
+          touch(c, "stage", "triaged | replied:" + seen);
+          reopened.push(c.key);
+        }
+      }
+      if (reopened.length > 0) persist();
+      return reopened;
+    },
     // 上游回收（design.md §8）：某仓摄取成功后，该仓已不在 open 集合里的候选——
     // 未拍板阶段（inbox/triaged）自动移入 closed（event=upstream-closed）；
     // 拍板后仍在途的阶段（gating/held/building/verifying）不代作主，只追加一次 upstream-gone 提示（去重）；

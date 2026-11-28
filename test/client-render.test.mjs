@@ -851,7 +851,8 @@ test("candidateRow：六态状态点 + 元数据脚注（P0-2/P0-6）", async ()
   assert.ok(find(root4, (n) => n.className === "rowmeta")[0].textContent.includes(t("candidate.draft")), "PR 草稿段");
   const root5 = new FakeElement("div");
   renderRow(root5, mk(), t, { expanded: false, onToggle: () => {} });
-  assert.equal(find(root5, (n) => n.className === "rowmeta").length, 0, "无 meta 不渲染脚注");
+  const foot5 = find(root5, (n) => n.className === "rowmeta")[0];   // D9 之后第二行恒在：没有 meta 时只有那句话，前面不带分隔点
+  assert.equal(foot5.textContent, "它说该做 · 真问题 · 很急");
   const root6 = new FakeElement("div");
   renderRow(root6, mk({ stage: "shipped" }), t, { expanded: false, onToggle: () => {} });
   assert.ok(String(dotOf(root6).className).includes("st-gating"), "shipped 未确认发版 → st-gating");
@@ -1870,15 +1871,24 @@ test("角色创建向导：三步/预设起步/预填/保存/取消不落库（P
   assert.equal(dlg(), undefined, "向导已关闭");
 });
 
-test("清单行置信 chip（P2 Task 8）", async () => {
-  const { renderRow } = await import("../src/client/components/candidateRow.mjs");
-  const base = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "triaged", triage: { urgency: "P1", validity: "high", action: "start", reason: "r" } };
+test("candidateRow 行第二行：一句人话「它说该做 · 真问题 · 很急」，百分比不上行；等反馈并进先放着，理由里看不出在等谁时补「等对方回复」；没读过的写「它还没读」，有新回复的写在最前（design-v2 §21 D9、D14、D15；原「置信 chip」用例按 D9 作废）", async () => {
+  const { renderRow, sayLine } = await import("../src/client/components/candidateRow.mjs");
+  const mk = (over = {}) => ({ key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "triaged", triage: null, history: [], ...over });
+  assert.equal(sayLine(mk({ triage: { validity: "high", urgency: "P1", action: "start", reason: "", confidence: 92 } }), t), "它说该做 · 真问题 · 很急");
+  assert.equal(sayLine(mk({ triage: { validity: "medium", urgency: "P2", action: "hold", reason: "改动面太大" } }), t), "它说先放着 · 等对方回复 · 拿不准 · 一般", "建议先放着而理由里看不出在等谁：补一句");
+  assert.equal(sayLine(mk({ triage: { validity: "high", urgency: "P2", action: "hold", reason: "等维护者回复" } }), t), "它说先放着 · 真问题 · 一般", "理由里看得出在等谁：不补");
+  assert.equal(sayLine(mk({ triage: { validity: "high", urgency: "P2", action: "feedback", reason: "需要更多日志" } }), t), "它说先放着 · 等对方回复 · 真问题 · 一般", "等反馈并进先放着，一定是在等谁");
+  assert.equal(sayLine(mk({ triage: { validity: "low", urgency: "P3", action: "close", reason: "重复了" } }), t), "它说不用做 · 像是假的 · 不急");
+  assert.equal(sayLine(mk({ type: "pull", triage: { validity: "low", urgency: "P0", action: "start", reason: "" } }), t), "它说该做 · 有问题 · 很急", "PR 的 low 是有问题");
+  assert.equal(sayLine(mk(), t), "它还没读");
+  assert.equal(sayLine(mk({ history: [{ event: "stage", detail: "triaged | replied:5" }] }), t), "有新回复了 · 它还没读", "没读过的候选也可以有新回复");
+  assert.equal(sayLine(mk({ triage: { validity: "high", urgency: "P1", action: "start", reason: "" }, history: [{ event: "stage", detail: "triaged | replied:5" }] }), t), "有新回复了 · 它说该做 · 真问题 · 很急");
   const root = new FakeElement("div");
-  renderRow(root, { ...base, triage: { ...base.triage, confidence: 87 } }, t, { expanded: false, onToggle: () => {} });
-  assert.ok(root.textContent.includes(t("triage.confidence").replace("{n}", "87")), "置信 chip 在场");
-  const root2 = new FakeElement("div");
-  renderRow(root2, base, t, { expanded: false, onToggle: () => {} });
-  assert.ok(!root2.textContent.includes(t("triage.confidence").replace("{n}", "")), "无置信不渲染");
+  renderRow(root, mk({ triage: { validity: "high", urgency: "P1", action: "start", reason: "", confidence: 87 } }), t, { expanded: false, onToggle: () => {} });
+  assert.ok(root.textContent.includes("它说该做 · 真问题 · 很急"), "行上是一句人话");
+  assert.ok(!root.textContent.includes("87") && !root.textContent.includes(t("triage.confidence").replace("{n}", "")), "百分比不上行");
+  assert.equal(find(root, (n) => typeof n.className === "string" && /^chip (u-|v-|muted)/.test(n.className)).length, 0, "旧的紧急度、可信度、建议动作、未评 chip 不再出现在行上");
+  assert.equal(byClass(root, "says")[0].textContent, "它说该做 · 真问题 · 很急");
 });
 
 test("FakeElement 写读一致：cssText 解析与 placeholder getter（P2 retro #3）", () => {
@@ -2266,18 +2276,18 @@ test("nextRows renderNextList：次序 等你看→在做的（空的等你定�
   assert.equal(decorated[0][0], rows[0], "decorate 收到行元素");
 });
 
-test("nextRows nextDetail / decorateNextRow：没登记的 kind（等你定 / 做完了 / 先不做的）走旧 rowActions；没有 rowActions 时什么都不画（给第二批的接缝）", async () => {
+test("nextRows nextDetail / decorateNextRow：没登记的 kind（做完了 / 先不做的）走旧 rowActions；没有 rowActions 时什么都不画（登记后的接缝）", async () => {
   const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
   const calls = [];
   const detail = new FakeElement("div");
   const cand = { key: "o/r#issue#1" };
-  nextDetail(detail, { kind: "decide", candidate: cand }, { rowActions: (d, c) => calls.push([d, c]) });
-  assert.deepEqual(calls, [[detail, cand]], "等你定走旧 rowActions（第二批换成新的三块展开区）");
+  nextDetail(detail, { kind: "shelved", candidate: cand }, { rowActions: (d, c) => calls.push([d, c]) });
+  assert.deepEqual(calls, [[detail, cand]], "先不走的走旧 rowActions（等你定已在 Task 14 登记新展开区）");
   const bare = new FakeElement("div");
   nextDetail(bare, { kind: "done", candidate: cand }, {});
   assert.equal(bare.children.length, 0, "没有 rowActions 时展开区为空");
   const row = new FakeElement("div");
-  decorateNextRow(row, { kind: "decide", candidate: cand }, {});
+  decorateNextRow(row, { kind: "shelved", candidate: cand }, {});
   assert.equal(row.children.length, 0, "没登记的 kind 不往行上追加东西");
 });
 
@@ -2533,8 +2543,9 @@ test("workbench 清单改按「下一步谁动」分组：等你看→等你定�
   open("o/r#issue#2");
   assert.deepEqual(buttons(detailOf("o/r#issue#2")), [t("actions.retryRun") + " verify", t("actions.cancelRun")], "失败区在等你看");
   open("o/r#issue#3");
-  assert.deepEqual(legacy, ["o/r#issue#3"], "只有等你定的行调旧 rowActions");
-  assert.equal(byClass(detailOf("o/r#issue#3"), "legacy").length, 1);
+  assert.deepEqual(buttons(detailOf("o/r#issue#3")).filter((x) => ["开始", "先放着", "不做"].includes(x)), ["开始", "先放着", "不做"], "等你定出开始、先放着、不做（新展开区）");
+  assert.deepEqual(legacy, [], "没有哪一行再调旧 rowActions（等你定也已登记新展开区）");
+  assert.equal(byClass(detailOf("o/r#issue#3"), "legacy").length, 0, "等你定的行走新展开区");
   open("o/r#issue#4");
   assert.deepEqual(buttons(detailOf("o/r#issue#4")), ["让它停下"], "它在做");
   open("o/r#issue#5");
@@ -2545,7 +2556,7 @@ test("workbench 清单改按「下一步谁动」分组：等你看→等你定�
   assert.ok(rowText("o/r#issue#5").includes("上次打开 "), "你在做行尾有「上次打开」");
   assert.equal(byClass(rows().find((r) => r.dataset.key === "o/r#issue#6"), "nxrelease")[0]?.textContent, t("review.confirm"), "做完了行上有发版标记");
   assert.equal(byClass(rows().find((r) => r.dataset.key === "o/r#issue#7"), "nxrelease").length, 0, "先不做的行上没有");
-  assert.deepEqual([...new Set(legacy)], ["o/r#issue#3"], "其余新分组的行都没走旧 rowActions（展开着的行每次全量重绘都会再调一次 rowActions，属既有行为，所以按去重后的集合比）");
+  assert.deepEqual([...new Set(legacy)], [], "没有任何行走旧 rowActions（登记之后）；展开着的行每次全量重绘会再调 rowActions，按去重后的集合比");
 });
 
 test("workbench 折叠行：展开「做完了」后经过两次全量重绘，开合不丢；没有候选的组连标题都不画（design-v2 §21 D2，A1 第一批）", async () => {
@@ -2573,4 +2584,297 @@ test("workbench 折叠行：展开「做完了」后经过两次全量重绘，�
   chip(t("filters.all")).onclick();            // 再一次
   assert.equal(fold().open, true, "两次重绘后仍是展开的");
   assert.deepEqual(find(shadow, (n) => n.className === "group nxgroup").map((s) => s.dataset.group), ["decide"], "只有等你定有候选：等你看、在做的连标题都不画");
+});
+
+test("nextRows 放行卡遇上游已关闭：卡上带「上游已关闭」标记，只给「取消执行」；行尾也写上游已关闭，不写待你放行；没有这条留痕的卡照旧（A1 第一批补钉）", async () => {
+  const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
+  const calls = [];
+  const ctx = { t, api: { runCancel: async (...args) => { calls.push(["runCancel", ...args]); return { ok: true }; } }, templates: [], runs: [], nowMs: 0, view: { reload: async () => {} } };
+  const run = { id: "run-g", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: null, failedNodeIds: [], nodeStatuses: [] };
+  const cand = { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t", history: [{ at: "2026-11-20T00:00:00Z", event: "upstream-gone", detail: "" }] };   // 上游回收的留痕：只提示、不代作主
+  const detail = new FakeElement("div");
+  nextDetail(detail, { kind: "gate", candidate: cand, run }, ctx);
+  assert.deepEqual(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent), [t("actions.cancelRun")], "上游已关，放行没有意义：只给取消执行");
+  assert.equal(byClass(detail, "nxgone")[0].textContent, t("sessions.badgeGone"), "带出现有的「上游已关闭」标记");
+  click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON")[0]);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls, [["runCancel", "run-g", "user"]]);
+  const row = new FakeElement("div");
+  decorateNextRow(row, { kind: "gate", candidate: cand, run }, ctx);
+  assert.equal(byClass(row, "nxstatus")[0].textContent, t("sessions.badgeGone"), "行尾写上游已关闭");
+  const plain = new FakeElement("div");
+  nextDetail(plain, { kind: "gate", candidate: { ...cand, history: [] }, run }, ctx);
+  assert.equal(byClass(plain, "nxgone").length, 0, "没有这条留痕的卡不带标记");
+  assert.deepEqual(find(plain, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent), [t("review.passBtn"), t("review.rejectBtn"), t("actions.cancelRun")], "三个按钮照旧");
+});
+
+
+test("nextRows 等你定展开区三块：它的理由（带「在 GitHub 上看原帖」）、你定（先放着记下评论数、不做；结果就地一句、可撤销、与建议不同才问为什么）、更多（改它的判断、复制任务包、查看历史）；这一步还不登记（design-v2 §21 D11、D13、D16、D18）", async () => {
+  const { renderDecideDetail, nextDetail } = await import("../src/client/components/nextRows.mjs");
+  const calls = [];
+  const reloads = [];
+  const api = {
+    stage: async (...args) => { calls.push(["stage", ...args]); return { ok: true }; },
+    override: async (...args) => { calls.push(["override", ...args]); return { ok: true }; },
+  };
+  const ctx = { t, api, lang: "zh-CN", runs: [], nowMs: 0, view: { reload: async () => { reloads.push(1); } } };
+  const cand = { key: "o/r#issue#3", repo: "o/r", number: 3, title: "t", url: "https://github.com/o/r/issues/3", stage: "triaged", meta: { comments: 4 }, triage: { validity: "high", urgency: "P1", action: "start", reason: "日志齐全" }, taskPackage: { v: 1 }, history: [{ at: "2026-11-20T00:00:00Z", event: "ingested", detail: "" }] };
+  const detail = new FakeElement("div");
+  renderDecideDetail(detail, { kind: "decide", candidate: cand, run: null }, ctx);
+  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  assert.ok(detail.textContent.includes("日志齐全"), "它的理由");
+  assert.equal(byClass(detail, "nxorigin")[0].textContent, "在 GitHub 上看原帖");
+  assert.equal(byClass(detail, "nxorigin")[0].href, cand.url, "原帖地址用 candidate.url");
+  const more = byClass(detail, "nxmore")[0];
+  assert.equal(more.children[0].textContent, t("actions.more"), "「更多」标题只写「更多」");
+  assert.ok(button(more, t("actions.copyPackage")) && button(more, t("actions.override")), "复制任务包、改它的判断都在更多里");
+  assert.equal(byClass(more, "nxhist")[0].children[0].textContent, "查看历史");
+  assert.equal(byClass(more, "nxhistrow").length, 1, "历史照 peek 的最近动态：最近 8 条，新的在前");
+  find(more, (n) => String(n.tagName).toUpperCase() === "SELECT")[0].value = "low";
+  click(button(more, t("actions.override")));
+  await settle();
+  assert.deepEqual(calls[0], ["override", { key: "o/r#issue#3", validity: "low", urgency: "P1", action: "start", reason: "日志齐全", lang: "zh-CN" }], "改它的判断照旧走人工推翻");
+  assert.equal(reloads.length, 1, "人工判断成功后重载");
+  click(button(detail, "先放着"));
+  await settle();
+  assert.deepEqual(calls[1], ["stage", "o/r#issue#3", "held", "watch:4"], "先放着：阶段备注记下当时的评论数（D14）");
+  assert.equal(reloads.length, 1, "先放着后不重载，结果就地一句");
+  const outcome = byClass(detail, "nxoutcome")[0];
+  assert.ok(outcome.textContent.includes("已先放着") && button(outcome, "撤销"), "结果就地一句 + 撤销");
+  assert.equal(byClass(detail, "nxwhy").length, 1, "与建议（该做）不同：出现可选的「为什么」");
+  assert.ok((outcome.children.find((n) => String(n.tagName).toUpperCase() === "BUTTON") ?? {}).focusCalls >= 1, "焦点交给撤销按钮（§21 A1 判据 8：焦点不丢）");
+  assert.equal(outcome._parent, detail, "撤销按钮已插入文档；钉住插入行为本身——focus 的时机（插入之后）桩验不出，靠实现处注释与本计划实机核验第 8 步的键盘走查守护");
+  find(outcome, (n) => String(n.tagName).toUpperCase() === "INPUT")[0].value = "我先忙别的";
+  click(button(outcome, "记下"));
+  await settle();
+  assert.deepEqual(calls[2], ["stage", "o/r#issue#3", "held", "watch:4 | why:我先忙别的"], "理由走同一个阶段备注留痕");
+  assert.ok(byClass(detail, "nxoutcome")[0].textContent.includes("记下了"), "点完写「记下了」");
+  assert.equal(reloads.length, 1, "记下后也不重载");
+  click(button(byClass(detail, "nxoutcome")[0], "撤销"));
+  await settle();
+  assert.deepEqual(calls[3], ["stage", "o/r#issue#3", "triaged", ""], "撤销把阶段改回去");
+  assert.equal(reloads.length, 2, "撤销后重载");
+  const detail2 = new FakeElement("div");
+  const cand2 = { ...cand, key: "o/r#issue#4", triage: { validity: "low", urgency: "P3", action: "close", reason: "重复了" }, taskPackage: null };
+  renderDecideDetail(detail2, { kind: "decide", candidate: cand2, run: null }, ctx);
+  assert.equal(button(detail2, "复制任务包"), undefined, "没有任务包就不出复制");
+  click(button(detail2, "不做"));
+  await settle();
+  assert.deepEqual(calls[4], ["stage", "o/r#issue#4", "closed", ""], "不做：不记评论数，不回来");
+  assert.equal(byClass(detail2, "nxwhy").length, 0, "与建议一致：不问为什么");
+  assert.ok(byClass(detail2, "nxoutcome")[0].textContent.includes("撤销"), "不做也能撤销");
+  const legacy = [];
+  nextDetail(new FakeElement("div"), { kind: "decide", candidate: cand, run: null }, { ...ctx, rowActions: (d, c2) => legacy.push(c2.key) });
+  assert.deepEqual(legacy, [], "Task 14 已登记：等你定的行走新的展开区，不再调旧 rowActions");
+});
+
+
+test("installActions.startWork：与新清单共用的一条开工路径——没给去向照记忆（托管 / 记住的目录 / 目录没了回落选择器 / 都没记弹选择器），给了去向直接去；取消返回 undefined；重试态带 another（design-v2 §21 D17：搬而不是写）", async () => {
+  const { installActions } = await import("../src/client/components/actions.mjs");
+  const calls = [];
+  const api = {
+    workStart: async (key, cwd, another, lang, workspace) => {
+      calls.push({ key, cwd, another, lang, workspace });
+      if (cwd === "/gone") throw new Error("workspace-not-found");   // api.json 的错误形态：Error(body.error)
+      if (cwd === "/busy") return { ok: false, error: "work-cwd-conflict" };
+      return { ok: true, sessionId: "dsh-l:work-n", reused: false };
+    },
+    workDefaultDir: async () => ({ exists: false }),
+  };
+  const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api } });
+  const view = { reload: async () => {}, shadow: new FakeElement("shadow") };
+  const settle = () => new Promise((r) => setTimeout(r, 10));
+  const mk = (repo, over = {}) => ({ key: repo + "#issue#1", repo, type: "issue", number: 1, title: "t", stage: "triaged", gates: {}, ...over });
+  hooks.strip(new FakeElement("div"), { t, state: { candidates: [], runs: [], workflow: { templates: [] }, settings: { workDirs: { "o/managed": "managed", "o/gone": "/gone" } } } });
+  const button = (label) => find(view.shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
+  assert.equal((await hooks.startWork(mk("o/managed"), { t, view, lang: "zh-CN" })).ok, true);
+  assert.deepEqual(calls[0], { key: "o/managed#issue#1", cwd: null, another: false, lang: "zh-CN", workspace: "managed" }, "记住托管 → 托管克隆");
+  const gone = hooks.startWork(mk("o/gone"), { t, view, lang: "zh-CN" });   // 不 await：它要等人点选择器
+  await settle();
+  assert.deepEqual(calls[1], { key: "o/gone#issue#1", cwd: "/gone", another: false, lang: "zh-CN", workspace: undefined }, "记住目录 → 直接去");
+  assert.equal(view.shadow.children.length, 1, "目录没了 → 回落并弹了选择器");
+  click(button(t("work.pickCancel")));
+  assert.equal(await gone, undefined, "取消：返回 undefined");
+  assert.equal(calls.length, 2, "取消后不再发起");
+  assert.equal((await hooks.startWork(mk("o/none"), { t, view, lang: "zh-CN", pick: "/picked" })).ok, true);
+  assert.deepEqual(calls[2], { key: "o/none#issue#1", cwd: "/picked", another: false, lang: "zh-CN", workspace: undefined }, "给了去向：直接去，不看记忆、不弹选择器");
+  assert.equal(view.shadow.children.length, 0, "给去向时不弹选择器");
+  const none = hooks.startWork(mk("o/none"), { t, view, lang: "zh-CN" });   // 同样不 await
+  await settle();
+  assert.equal(view.shadow.children.length, 1, "都没记 → 弹选择器");
+  click(button(t("work.pickLocal")));
+  assert.equal((await none).ok, true);
+  assert.deepEqual(calls[3], { key: "o/none#issue#1", cwd: null, another: false, lang: "zh-CN", workspace: undefined }, "选本地默认检出 → cwd 为空、不是托管");
+  await hooks.startWork(mk("o/retry", { stage: "building", gates: { G1: { decision: "pass" } } }), { t, view, lang: "zh-CN", pick: "/picked" });
+  assert.equal(calls[4].another, true, "重试态：靠 another 过阶段守卫");
+  assert.deepEqual(await hooks.startWork(mk("o/busy"), { t, view, lang: "zh-CN", pick: "/busy" }), { ok: false, error: "work-cwd-conflict" }, "失败结果原样交回调用方显示");
+});
+
+
+test("nextRows「开始 │ … ▾」：没选档位时第二格写「还没选…」，点开始就地问两个问题，答完点开始即开工并写「记住了…· 改」，改清掉重问；选了档位第二格写明这次谁做，▾ 只改这一次；PR 行只有我来做；登记进 DETAIL_RENDERERS（design-v2 §21 D12、D20–D23）", async () => {
+  const { renderDecideDetail, nextDetail } = await import("../src/client/components/nextRows.mjs");
+  const calls = [];
+  const reloads = [];
+  const api = {
+    stage: async () => ({ ok: true }),
+    putSettings: async (patch) => { calls.push(["putSettings", patch]); return {}; },
+    runStart: async (...args) => { calls.push(["runStart", ...args]); return { runId: "run-1" }; },
+  };
+  const started = [];
+  const mkCtx = (autonomy) => ({ t, api, lang: "zh-CN", runs: [], nowMs: 0, settings: { autonomy }, view: { reload: async () => { reloads.push(1); } }, openWorkSession: () => true, startWork: async (c, o) => { started.push([c.key, o.lang, o.pick]); return { ok: true, sessionId: "dsh-l:work-1", reused: false }; } });
+  const mk = (over = {}) => ({ key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t", url: "u", stage: "triaged", triage: { validity: "high", urgency: "P1", action: "start", reason: "r" }, history: [], ...over });
+  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
+  const radio = (root, value) => find(root, (n) => n.type === "radio" && n.value === value)[0];
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  // 还没选档位（settings.autonomy 为 null）
+  const d1 = new FakeElement("div");
+  renderDecideDetail(d1, { kind: "decide", candidate: mk(), run: null }, mkCtx(null));
+  assert.equal(byClass(d1, "nxsplit2")[0].textContent, "还没选：它来做，还是你来做 ›", "第二格写「还没选…」，不替人默认");
+  click(button(d1, "开始"));
+  assert.equal(byClass(d1, "nxq").length, 2, "点开始就地问两个问题");
+  assert.equal(byClass(d1, "nxsplit2")[0].getAttribute("aria-expanded"), "true");
+  assert.equal(find(d1, (n) => n.type === "radio")[0].checked, false, "谁来做不预选");
+  radio(d1, "me").onchange();
+  assert.equal(byClass(d1, "nxsplit2")[0].textContent, "我来做 ▾", "答了谁来做，第二格跟着写明");
+  assert.deepEqual(started, [], "只答了问题还没开工");
+  click(button(byClass(d1, "nxask")[0], "开始"));
+  await settle();
+  assert.deepEqual(started, [["o/r#issue#3", "zh-CN", undefined]], "答完点开始即开工：我来做走 startWork");
+  assert.deepEqual(calls[0], ["putSettings", { autonomy: "me" }], "没选过档位的，答完顺手记住");
+  assert.ok(byClass(d1, "nxoutcome")[0].textContent.includes("记住了，以后都这样") && button(byClass(d1, "nxoutcome")[0], "改"), "写「记住了，以后都这样 · 改」");
+  assert.equal(button(d1, "先放着"), undefined, "开工后这一行不再有先放着");
+  assert.equal(button(d1, "开始"), undefined, "也不再有开始");
+  click(button(byClass(d1, "nxoutcome")[0], "改"));
+  await settle();
+  assert.deepEqual(calls[1], ["putSettings", { autonomy: null }], "改：清掉记住的值");
+  assert.equal(byClass(d1, "nxq").length, 2, "重新问");
+  radio(d1, "ask").onchange();
+  click(button(byClass(d1, "nxask")[0], "开始"));
+  await settle();
+  assert.deepEqual(calls[2], ["runStart", "o/r#issue#3", ""], "它来做：建执行");
+  assert.deepEqual(calls[3], ["putSettings", { autonomy: "ask" }], "也记住");
+  assert.equal(reloads.length, 1, "它做完问我：建完执行重载，这一行进「在做的」");
+  // 选了档位：第二格写明这次谁做；▾ 只改这一次
+  const d2 = new FakeElement("div");
+  renderDecideDetail(d2, { kind: "decide", candidate: mk(), run: null }, mkCtx("ask"));
+  assert.equal(byClass(d2, "nxsplit2")[0].textContent, "它做完问我 ▾");
+  click(byClass(d2, "nxsplit2")[0]);
+  assert.equal(byClass(d2, "nxq").length, 2, "▾ 点开就地问");
+  radio(d2, "me").onchange();
+  assert.equal(byClass(d2, "nxsplit2")[0].textContent, "我来做 ▾", "▾ 只改这一次");
+  assert.equal(byClass(d2, "nxq").length, 0, "选完收起");
+  click(button(d2, "开始"));
+  await settle();
+  assert.deepEqual(started.at(-1), ["o/r#issue#3", "zh-CN", undefined], "按改过的这一次开工");
+  assert.equal(calls.length, 4, "选过档位的，▾ 只改这一次，不动全局");
+  // PR 行只有我来做
+  const d3 = new FakeElement("div");
+  renderDecideDetail(d3, { kind: "decide", candidate: mk({ key: "o/r#pull#5", type: "pull" }), run: null }, mkCtx("ask"));
+  assert.equal(byClass(d3, "nxsplit2")[0].textContent, "PR 只能你自己做", "第二格写 PR 只能你自己做");
+  assert.equal(find(d3, (n) => n.type === "radio" && n.value === "ask").length, 0, "不出现它来做");
+  click(button(d3, "开始"));
+  await settle();
+  assert.equal(started.at(-1)[0], "o/r#pull#5", "PR 也走我来做");
+  assert.equal(calls.length, 4, "PR 不写全局档位");
+  // 登记：nextDetail 对 decide 不再走旧 rowActions
+  const legacy = [];
+  const mounted = new FakeElement("div");
+  nextDetail(mounted, { kind: "decide", candidate: mk(), run: null }, { ...mkCtx("me"), rowActions: (d, c2) => legacy.push(c2.key) });
+  assert.deepEqual(legacy, [], "登记之后等你定的行不再走旧 rowActions");
+  assert.ok(byClass(mounted, "nxsplit")[0], "走的是新的展开区");
+});
+
+
+test("nextRows 目录行（design-v2 §21 D17）：它做完问我写「在一份独立拷贝里改，不动你的目录 ›」，点开才出完整路径；我来做写「在你的 <仓名> 里改 ›」且目录名加重，重名时直接出完整路径，点开是完整路径加「换个目录」；还没选、找不到了升级成带底色的块，点了沿用选目录流程；换的目录只对这一次生效", async () => {
+  const { renderDecideDetail } = await import("../src/client/components/nextRows.mjs");
+  const started = [];
+  const picks = [];
+  const mk = (over = {}) => ({ key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t", url: "u", stage: "triaged", triage: null, history: [], ...over });
+  const mkCtx = (over = {}) => ({ t, api: { stage: async () => ({ ok: true }), putSettings: async () => ({}), runStart: async () => ({ runId: "r" }), workspaceStatus: async (cwd) => ({ exists: cwd !== "/gone" }) }, lang: "zh-CN", runs: [], nowMs: 0, view: { reload: async () => {} }, openWorkSession: () => true, paths: { workspacesDir: "/w" }, repos: ["o/r"],
+    settings: { autonomy: "ask", workDirs: {} }, startWork: async (c, o) => { started.push(o.pick); return { ok: true, sessionId: "s", reused: false }; }, pickDir: async (c) => { picks.push(c.key); return "/picked"; }, ...over });
+  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(label))[0];
+  const dirText = (root) => byClass(root, "nxdir")[0].textContent;
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  // 它做完问我：独立拷贝
+  const d1 = new FakeElement("div");
+  renderDecideDetail(d1, { kind: "decide", candidate: mk(), run: null }, mkCtx());
+  assert.equal(dirText(d1), "在一份独立拷贝里改，不动你的目录 ›");
+  assert.equal(byClass(d1, "nxdirfull").length, 0, "完整路径不直接出现");
+  click(byClass(d1, "nxdir")[0]);
+  assert.equal(byClass(d1, "nxdirfull")[0].textContent, "/w/o_r_issue_3", "点开才出完整路径");
+  assert.equal(picks.length, 0, "独立拷贝不用选");
+  // 我来做：记住的目录在
+  const d2 = new FakeElement("div");
+  renderDecideDetail(d2, { kind: "decide", candidate: mk(), run: null }, mkCtx({ settings: { autonomy: "me", workDirs: { "o/r": "/home/u/proj/dsh-m" } } }));
+  await settle();
+  assert.equal(dirText(d2), "在你的 dsh-m 里改 ›");
+  assert.equal(find(byClass(d2, "nxdir")[0], (n) => n.tagName === "b")[0].textContent, "dsh-m", "目录名加重");
+  click(byClass(d2, "nxdir")[0]);
+  assert.equal(byClass(d2, "nxdirfull")[0].textContent, "/home/u/proj/dsh-m");
+  assert.ok(button(d2, "换个目录"), "点开有「换个目录」");
+  click(button(d2, "换个目录"));
+  await settle();
+  assert.equal(dirText(d2), "在你的 picked 里改 ›", "换的目录马上显示出来");
+  click(button(d2, "开始"));
+  await settle();
+  assert.deepEqual(started, ["/picked"], "换的目录只对这一次生效：开工时带上去");
+  // 重名：两个监看仓的仓名一样，直接出完整路径
+  const d3 = new FakeElement("div");
+  renderDecideDetail(d3, { kind: "decide", candidate: mk(), run: null }, mkCtx({ repos: ["o/r", "x/r"], settings: { autonomy: "me", workDirs: { "o/r": "/home/u/proj/dsh-m" } } }));
+  await settle();
+  assert.equal(dirText(d3), "在你的 /home/u/proj/dsh-m 里改 ›", "重名时直接出完整路径");
+  // 找不到了：带底色的块，点了沿用选目录
+  const d4 = new FakeElement("div");
+  renderDecideDetail(d4, { kind: "decide", candidate: mk(), run: null }, mkCtx({ settings: { autonomy: "me", workDirs: { "o/r": "/gone" } } }));
+  await settle();
+  assert.ok(byClass(d4, "is-warn")[0].textContent.includes("目录找不到了"), "找不到了升级成带底色的块");
+  assert.equal(byClass(d4, "nxdir").length, 0);
+  click(byClass(d4, "is-warn")[0]);
+  await settle();
+  assert.equal(dirText(d4), "在你的 picked 里改 ›");
+  // 还没选
+  const d5 = new FakeElement("div");
+  renderDecideDetail(d5, { kind: "decide", candidate: mk(), run: null }, mkCtx({ settings: { autonomy: "me", workDirs: {} } }));
+  assert.ok(byClass(d5, "is-warn")[0].textContent.includes("还没选目录"));
+  click(byClass(d5, "is-warn")[0]);
+  await settle();
+  assert.equal(picks.length, 3, "换个目录与两个带底色的块，三次都走了现有的选目录流程");
+});
+
+
+test("workbench 等你定的行走新展开区：行第二行是一句人话；展开后是理由、「开始 │ 它做完问我 ▾」、先放着、不做、目录行、更多；点开始调 run/start；旧 rowActions 不再被调（design-v2 §21 D9、D11、D12、D17，A1 第二批接线）", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const { installActions } = await import("../src/client/components/actions.mjs");
+  const calls = [];
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0, autonomy: "ask", workDirs: {} }, paths: { workspacesDir: "/w" }, candidates: [
+      { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t1", url: "https://github.com/o/r/issues/1", stage: "triaged", triage: { validity: "high", urgency: "P1", action: "start", reason: "日志齐全", confidence: 90 }, currentRunId: null, gates: {}, history: [], meta: { comments: 2 } },
+    ], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+    runStart: async (...args) => { calls.push(["runStart", ...args]); return { runId: "run-1" }; },
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub }, extend: installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api: apiStub } }) });
+  await settle();
+  const title = () => find(shadow, (n) => n.dataset.navKey === "row-title:o/r#issue#1")[0];
+  assert.ok(title().textContent.includes("它说该做 · 真问题 · 很急"), "行第二行是一句人话：" + title().textContent);
+  assert.ok(!title().textContent.includes("90"), "百分比不上行");
+  click(title());   // 展开
+  const row = find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("row") && n.dataset.key === "o/r#issue#1")[0];
+  const detail = row._parent.children[row._parent.children.indexOf(row) + 1];
+  assert.equal(detail.className, "detail");
+  const buttons = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent);
+  assert.deepEqual(buttons.slice(0, 4), ["开始", "它做完问我 ▾", "先放着", "不做"], "分开的按钮读的是全局档位 settings.autonomy");
+  assert.ok(detail.textContent.includes("日志齐全"), "它的理由");
+  assert.equal(byClass(detail, "nxorigin")[0].href, "https://github.com/o/r/issues/1", "在 GitHub 上看原帖");
+  assert.equal(byClass(detail, "nxdir")[0].textContent, "在一份独立拷贝里改，不动你的目录 ›", "目录行读的是 state.paths");
+  assert.equal(byClass(detail, "nxmore")[0].children[0].textContent, "更多");
+  click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "开始")[0]);
+  await settle();
+  assert.deepEqual(calls, [["runStart", "o/r#issue#1", ""]], "它做完问我：点开始调 run/start");
 });

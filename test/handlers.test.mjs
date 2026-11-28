@@ -1316,3 +1316,39 @@ test("postWorkEnd：有存活执行时不改阶段——用户动作不得成为
   assert.equal(store.getWorkSession("o/r#issue#1"), null);
   assert.equal(store.getCandidate("o/r#issue#1").stage, "building", "有存活执行 → 阶段不动，留给引擎");
 });
+
+test("putSettings autonomy：null / me / ask 接受、其它拒绝；state 里带出来（design-v2 §21 D20、D22：这一批只有这三个值）", async () => {
+  const store = openStore(); login(store);
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
+  assert.equal((await wsSettings(h, { autonomy: "me" })).error, undefined);
+  assert.equal(store.getSettings().autonomy, "me");
+  assert.equal((await wsSettings(h, { autonomy: "ask" })).error, undefined);
+  assert.equal(store.getSettings().autonomy, "ask");
+  assert.equal((await wsSettings(h, { autonomy: null })).error, undefined);
+  assert.equal(store.getSettings().autonomy, null, "改回没选");
+  assert.equal((await wsSettings(h, { autonomy: "draft" })).error, "invalid settings", "没做出来的档位不接受");
+  assert.equal((await wsSettings(h, { autonomy: "" })).error, "invalid settings");
+  assert.equal((await h.getState()).settings.autonomy, null, "拒绝之后没被写坏，state 里带出来");
+});
+
+test("postRefresh：先放着的候选有了新回复 → 回已分诊并记 replied，响应带 reopened；评论数没涨不动（design-v2 §21 D14）", async () => {
+  const store = openStore();
+  login(store);
+  store.setWatch(["o/good"]);
+  const issue = (comments) => ({ repo: "o/good", type: "issue", number: 1, title: "t", author: "a", labels: [], createdAt: "2026-11-01T00:00:00Z", updatedAt: "T", url: "U", meta: { comments }, pull: null, bodyExcerpt: "" });
+  store.upsertCandidates([issue(3)]);
+  store.setStage("o/good#issue#1", "held", "watch:3");   // 界面上点了「先放着」
+  const h = makeHandlers({ store, provider: { ...PROVIDER(), listOpenIssues: async () => [issue(3)] }, triage: noTriage });
+  const same = await h.postRefresh();
+  assert.deepEqual(same.reopened, [], "评论数没涨：不动");
+  assert.equal(store.getCandidate("o/good#issue#1").stage, "held");
+  const h2 = makeHandlers({ store, provider: { ...PROVIDER(), listOpenIssues: async () => [issue(5)] }, triage: noTriage });
+  const more = await h2.postRefresh();
+  assert.deepEqual(more.reopened, ["o/good#issue#1"]);
+  const c = store.getCandidate("o/good#issue#1");
+  assert.equal(c.stage, "triaged", "回到等你定");
+  assert.equal(c.meta.comments, 5, "评论数随摄取更新");
+  assert.equal(c.history.at(-1).detail, "triaged | replied:5", "行上据此写「有新回复了」");
+  const log = (await h2.getState()).ingestLog;
+  assert.deepEqual(Object.keys(log.at(-1)).sort(), ["at", "authenticated", "closed", "failedRepos", "flagged", "partial", "total"], "ingestLog 的字段没变（不改存储结构）");
+});

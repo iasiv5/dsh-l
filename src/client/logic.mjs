@@ -353,3 +353,7 @@ export function nextCount({ candidates, runs = [] } = {}) {
   const decide = n("decide");
   return { check, decide, count: check + decide };
 }
+
+// 上游关闭的留痕（GLOSSARY「上游关闭」）：sweepUpstream 对已拍板、在途的候选不代作主，只在 history 追加一次 upstream-gone。
+// 放行卡据此带出「上游已关闭」标记并只给取消执行（A1 第一批补钉）。
+export const upstreamGone = (candidate) => (candidate?.history ?? []).some((h) => h.event === "upstream-gone");
