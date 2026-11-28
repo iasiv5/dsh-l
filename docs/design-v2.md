@@ -640,8 +640,9 @@ CI、上锁与本机闸门
   落点：`src/engine/gate.mjs`（命令放行表，mr-open 暂免、fail-closed）、`engine.blockByGate`（被拦一次全停）、
   host `attachCommandGate`（inject 增 `tools`）、`makeTriage` setup 先 `restrict({allow:[]})` 再 guard 再选模型（D51 前半）、
   `cleanEnv` / `needsCredential`（mr-open-check、deliver 沿用原环境；D62）、`cancel` 入参对象化（三处）。
-  词典 `errors.codes.blocked-by-gate`（zh/en）+ i18n 白名单。装机核验（K0 Task 11 Step 4 八步）未执行——按计划排在评审通过、
-  主人同意重启之后；重启前旧包仍在跑，闸门与摘工具尚未生效于线上。
+  装机核验（K0 Task 11 Step 4 八步）未执行；09:03 记录时线上仍是旧包 c88f11c44c00。
+  09:34 宿主重启（发起者非本会话，是否经主人同意未记录），此后 health 报 b085b5f9b22a——
+  K0 闸门与分诊摘工具、A1 新清单自该时点在线上生效。装机核验（K0 八步 + A1 8+10 步）待补。
 - A1 第一批（6c4ae91）：logic `nextGroups`/`nextCount`；`nextRows.mjs` 骨架 + 放行卡、失败区、在做的两种行、发版标记；
   workbench 清单改按「下一步谁动」分组、角标改 `nextCount`。全量 438 → 449；指纹 0c0d113684b1。
 - A1 第二批（e4f6d61）：放行卡认 `upstream-gone`（只给取消执行）；`settings.autonomy`（null/me/ask）；
