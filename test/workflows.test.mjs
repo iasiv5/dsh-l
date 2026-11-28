@@ -174,3 +174,13 @@ test("F3：success 边成环报 cycle detected", () => {
   assert.equal(r.ok, false);
   assert.ok(r.errors.some((e) => e.includes("cycle")));
 });
+
+// ---- K0 止血：验证脚本的环境（design-v2 §21 D62）----
+test("needsCredential：只有 mr-open-check 与 deliver 两个固定脚本标 true（要用 gh pr view）；其余节点不带该字段", () => {
+  for (const tpl of [LOOP_V1, DEVFLOW_LITE]) {
+    assert.deepEqual(tpl.nodes.filter((n) => n.needsCredential === true).map((n) => n.id).sort(), ["deliver", "mr-open-check"], tpl.id);
+    for (const n of tpl.nodes.filter((x) => x.type !== "script")) assert.equal("needsCredential" in n, false, tpl.id + " 非脚本节点不得标 needsCredential：" + n.id);
+    for (const n of tpl.nodes.filter((x) => x.type === "script" && !["deliver", "mr-open-check"].includes(x.id))) assert.equal("needsCredential" in n, false, tpl.id + " 脚本节点不得带该字段：" + n.id);
+    assert.match(tpl.revision, /^[0-9a-f]{40}$/, "加字段后修订值仍是 40 位十六进制（内容指纹会变；没有测试锁旧值）");
+  }
+});

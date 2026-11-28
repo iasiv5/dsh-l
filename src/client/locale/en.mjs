@@ -155,6 +155,7 @@ export const en = {
       "retry-requires-failed-or-cancelled": "Only a failed or cancelled node can be retried",
       "retry-requires-failed": "Only a failed or cancelled node can be retried",
       "attempt-exhausted": "No retries left",
+      "blocked-by-gate": "It tried to run a command that is not allowed; that command was blocked and every other run was stopped too",
     },
   },
   meta: { lastRefreshAt: "Last refresh" },

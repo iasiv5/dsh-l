@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { mkdirSync } from "node:fs";
 
 const TAIL = 2048;
 const tail = (buf) => buf.slice(-TAIL);   // 评审 R2-1：恰 2048，无省略号前缀
@@ -35,8 +37,16 @@ export function composeAgentPrompt({ rolePrompt, taskPackage, upstream = [] }) {
 
 // 节点执行器（design-v2 §5）。makeExecutor 产物：runScriptNode / runAgentNode（T5 增）。
 // 两者均返回 { promise, cancel }：promise 决议 { ok, error, artifacts }；cancel 立即以 cancelled 决议。
-export function makeExecutor({ spawn: sp = spawn, world = null, ghBin = null, agentTimeoutMs = 1800000, scriptTimeoutMs = 600000, onSessionBound = null } = {}) {
+export function makeExecutor({ spawn: sp = spawn, world = null, ghBin = null, agentTimeoutMs = 1800000, scriptTimeoutMs = 600000, onSessionBound = null, mkdir = mkdirSync } = {}) {
   const env = () => ghEnv(ghBin);
+  // 脚本节点的环境（design-v2 §21 D62）：默认干净环境；标了 needsCredential 的固定脚本（mr-open-check / deliver 要用 gh pr view）沿用今天的环境。
+  // 三个空目录建在执行目录里；建不出来不拦脚本（缺目录由脚本自己暴露）。测试经 mkdir 注入。
+  const scriptEnv = (node, cwd) => {
+    if (node?.needsCredential === true) return env();
+    const clean = cleanEnv(env(), cwd);
+    for (const dir of [clean.HOME, clean.GH_CONFIG_DIR, clean.npm_config_cache]) { try { mkdir(dir, { recursive: true, mode: 0o700 }); } catch {} }
+    return clean;
+  };
   return {
     // agent 节点（design-v2 §5 / §12.4）：ctx.agents 短会话（triage 同款等待机制）。
     // 差异点（api-mapping §4 判例）：成功不 dispose（dispose 会删 session store 记录）；
@@ -68,12 +78,12 @@ export function makeExecutor({ spawn: sp = spawn, world = null, ghBin = null, ag
             const deadline = Date.now() + agentTimeoutMs;
             while (endKind === null && !cancelledFlag && Date.now() < deadline) await world.sleep(500);
             if (cancelledFlag) {
-              try { await handle.agent.cancel?.("dsh-l run cancelled"); } catch {}
+              try { await handle.agent.cancel?.({ kind: "hook", reason: "dsh-l run cancelled" }); } catch {}
               try { await handle.dispose?.(); } catch {}
               return resolve({ ok: false, error: "cancelled", artifacts: [] });
             }
             if (endKind === null) {
-              try { await handle.agent.cancel?.("dsh-l agent timeout"); } catch {}
+              try { await handle.agent.cancel?.({ kind: "hook", reason: "dsh-l agent timeout" }); } catch {}
               try { await handle.dispose?.(); } catch {}
               return resolve({ ok: false, error: "timeout", artifacts: [] });
             }
@@ -99,7 +109,7 @@ export function makeExecutor({ spawn: sp = spawn, world = null, ghBin = null, ag
       const promise = new Promise((resolve) => {
         resolveRef = resolve;
         const finish = (r) => { if (!settled) { settled = true; clearTimeout(timeoutTimer); clearTimeout(killTimer); resolve(r); } };
-        child = sp(node.script, { shell: true, cwd, env: env() });
+        child = sp(node.script, { shell: true, cwd, env: scriptEnv(node, cwd) });
         child.stdout?.on?.("data", (b) => outBuf.push(b));
         child.stderr?.on?.("data", (b) => errBuf.push(b));
         child.on("close", (code) => {
@@ -118,5 +128,30 @@ export function makeExecutor({ spawn: sp = spawn, world = null, ghBin = null, ag
         resolveRef({ ok: false, error: "script cancelled", artifacts: [] });   // 评审 R3-4：经提升后的 resolveRef
       } };
     },
+  };
+}
+
+// 验证脚本的环境（design-v2 §21 D62）。默认给「顺手拿不到钥匙」的干净环境：不是拿不到（同一用户的 gh 凭据库还在盘上），
+// 是不递到手上。变量名含 KEY / PASSWORD / SECRET / TOKEN 的一律不传，DSH_* 不传，SSH_AUTH_SOCK 不传；
+// home、gh 配置目录、npm 缓存都指到执行目录里的空目录；全局与系统 git 配置禁用。
+// 目录放在执行目录的 .git/ 下：mr-push-check 用 `git status --porcelain` 查工作树是否干净，放在工作树里会被它判成未提交改动。
+export const SECRETISH = /(KEY|PASSWORD|SECRET|TOKEN)/;
+export const ENV_ROOT = ".git/dsh-l-env";
+
+export function cleanEnv(base, cwd) {
+  const env = {};
+  for (const [k, v] of Object.entries(base ?? {})) {
+    if (SECRETISH.test(k) || k.startsWith("DSH_") || k === "SSH_AUTH_SOCK") continue;
+    env[k] = v;
+  }
+  const home = join(cwd, ENV_ROOT, "home");
+  return {
+    ...env,
+    HOME: home,
+    GH_CONFIG_DIR: join(home, "gh"),
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    npm_config_cache: join(home, "npm-cache"),
   };
 }

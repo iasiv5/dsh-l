@@ -140,10 +140,9 @@ test("composeAgentPrompt：rolePrompt 空则 throw；非空拼接上游", () => 
   assert.ok(p.includes("x"));
   assert.ok(p.includes("review"));
 });
-test("脱密守护（M6 T5/评审 R8-②）：script env 注入面 = 基线 env + {PATH, GIT_TERMINAL_PROMPT}，无敏感后缀键", async () => {
-  const before = new Set(Object.keys(process.env));
-  let capturedEnv = null;
-  const ex = makeExecutor({ spawn: (script, opts) => {
+test("脱密守护（M6 T5/评审 R8-②；K0 D62 改写默认口径）：脚本节点默认拿干净环境，三个空目录建在执行目录的 .git 下", async () => {
+  let capturedEnv = null; const made = [];
+  const ex = makeExecutor({ mkdir: (dir, opts) => { made.push([dir, opts]); }, spawn: (script, opts) => {
     capturedEnv = opts.env;
     const child = { stdout: { on: () => {} }, stderr: { on: () => {} }, on: (ev, cb) => { if (ev === "close") setImmediate(() => cb(0)); } };
     return child;
@@ -151,11 +150,14 @@ test("脱密守护（M6 T5/评审 R8-②）：script env 注入面 = 基线 env 
   const r = await ex.runScriptNode({ node: { id: "verify", script: "true" }, cwd: "/ws" }).promise;
   assert.equal(r.ok, true);
   assert.ok(capturedEnv, "env 未捕获");
-  const injected = Object.keys(capturedEnv).filter((k) => !before.has(k));
-  // 注入面契约（D6/R8-②）：新增键 ⊆ {PATH, GIT_TERMINAL_PROMPT}（PATH 经 process.env spread 继承，通常不在差集）
-  assert.ok(injected.every((k) => ["PATH", "GIT_TERMINAL_PROMPT"].includes(k)), "注入面外键: " + injected.join(","));
-  // 差集与敏感后缀双断言：基线 env 中的敏感键不因 executor 扩散（若有也在 captured 内原样——断言差集即可）
-  assert.ok(injected.every((k) => !/(_TOKEN|_KEY|_SECRET|_PASSWORD)$/.test(k)));
+  const keys = Object.keys(capturedEnv);
+  assert.equal(keys.some((k) => /(KEY|PASSWORD|SECRET|TOKEN)/.test(k) || k.startsWith("DSH_") || k === "SSH_AUTH_SOCK"), false, "不该出现的键: " + keys.join(","));
+  const home = join("/ws", ".git", "dsh-l-env", "home");
+  assert.deepEqual([capturedEnv.HOME, capturedEnv.GH_CONFIG_DIR, capturedEnv.npm_config_cache], [home, join(home, "gh"), join(home, "npm-cache")]);
+  assert.deepEqual([capturedEnv.GIT_CONFIG_GLOBAL, capturedEnv.GIT_CONFIG_NOSYSTEM, capturedEnv.GIT_TERMINAL_PROMPT], ["/dev/null", "1", "0"]);
+  assert.deepEqual(made.map((m) => m[0]), [home, join(home, "gh"), join(home, "npm-cache")], "三个目录都建");
+  assert.deepEqual(made[0][1], { recursive: true, mode: 0o700 });
+  assert.equal(typeof capturedEnv.PATH, "string", "PATH 保留");
 });
 
 // ---- 开工会话（Work Session）Task 10：onSessionBound 持久化回调（R1-8） ----
@@ -242,4 +244,53 @@ test("nodeSessionTitle：仓库名#号 · 节点名 圈号；runAgentNode 创建
   w.finish("completed");
   assert.equal((await promise).ok, true);
   assert.deepEqual(head.slice(0, 3), ["attach:dsh-l:run:r1:build:2", "title:r#1 · build ①", "send"]);
+});
+
+// ---- K0 止血：验证脚本的环境（design-v2 §21 D62）----
+import { join } from "node:path";
+const { cleanEnv } = await import("../src/engine/executor.mjs");
+
+test("cleanEnv：不带凭据变量、DSH_*、SSH_AUTH_SOCK；home / gh 配置 / npm 缓存指到执行目录里的空目录；全局 git 配置禁用；其余变量原样", () => {
+  const base = { PATH: "/usr/bin:/bin", HOME: "/home/u", LANG: "C", GH_TOKEN: "t", GITHUB_TOKEN: "t2", MY_API_KEY: "k", DATABASE_PASSWORD: "p", CLIENT_SECRET: "s", DSH_WEB_URL: "http://x", DSH_L_DATA: "/d", SSH_AUTH_SOCK: "/run/s.sock", GIT_CONFIG_GLOBAL: "/home/u/.gitconfig" };
+  const env = cleanEnv(base, "/ws");
+  for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "MY_API_KEY", "DATABASE_PASSWORD", "CLIENT_SECRET", "DSH_WEB_URL", "DSH_L_DATA", "SSH_AUTH_SOCK"]) assert.equal(k in env, false, k);
+  assert.deepEqual([env.PATH, env.LANG], ["/usr/bin:/bin", "C"]);
+  assert.equal(env.HOME, join("/ws", ".git/dsh-l-env", "home"), "home 指到执行目录里的空目录");
+  assert.equal(env.GH_CONFIG_DIR, join(env.HOME, "gh"), "gh 配置目录是 home 里的空目录");
+  assert.equal(env.npm_config_cache, join(env.HOME, "npm-cache"), "npm 缓存指到执行目录内");
+  assert.deepEqual([env.GIT_CONFIG_GLOBAL, env.GIT_CONFIG_NOSYSTEM, env.GIT_TERMINAL_PROMPT], ["/dev/null", "1", "0"]);
+  assert.equal(cleanEnv({ MONKEY: "1" }, "/ws").MONKEY, undefined, "只按名字里的片段判，宁可多清");
+  assert.equal(Object.keys(cleanEnv(undefined, "/ws")).length, 6, "基线缺席也不抛：只剩六个固定键");
+});
+
+test("runScriptNode：needsCredential 节点沿用今天的环境（完整 env，gh 所在目录进 PATH）", async () => {
+  let captured = null;
+  const ex = makeExecutor({ ghBin: "/opt/gh/bin/gh", spawn: (script, opts) => {
+    captured = opts.env;
+    const child = { stdout: { on: () => {} }, stderr: { on: () => {} }, on: (ev, cb) => { if (ev === "close") setImmediate(() => cb(0)); } };
+    return child;
+  } });
+  const r = await ex.runScriptNode({ node: { id: "mr-open-check", script: "true", needsCredential: true }, cwd: "/ws" }).promise;
+  assert.equal(r.ok, true);
+  const before = new Set(Object.keys(process.env));
+  const injected = Object.keys(captured).filter((k) => !before.has(k));
+  assert.ok(injected.every((k) => k === "GIT_TERMINAL_PROMPT"), "注入面只有 GIT_TERMINAL_PROMPT（PATH 已在基线里）：" + injected.join(","));
+  assert.equal(captured.PATH, "/opt/gh/bin:" + process.env.PATH);
+  assert.equal(captured.GH_CONFIG_DIR, process.env.GH_CONFIG_DIR, "不另指 gh 配置目录");
+  assert.equal(captured.SSH_AUTH_SOCK, process.env.SSH_AUTH_SOCK, "ssh 代理照旧");
+});
+
+// ---- K0 止血：cancel 入参对齐宿主类型（传字符串会在驱动循环里抛 unreachable variant）----
+test("runAgentNode：取消与超时调 cancel 时传 { kind: 'hook', reason }，不传字符串", async () => {
+  const w = fakeWorld();
+  const ex = makeExecutor({ world: w, spawn: () => fakeChild() });
+  const { promise, cancel } = ex.runAgentNode({ run: agentRun(), node: { id: "build", type: "agent" }, cwd: "/ws", taskPackage: {}, upstream: [], rolePrompt: "r", executionPolicy: "ask" });
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  cancel();
+  await promise;
+  assert.deepEqual(w.cancelled, { kind: "hook", reason: "dsh-l run cancelled" });
+  const w2 = fakeWorld();
+  const r = await makeExecutor({ world: w2, spawn: () => fakeChild(), agentTimeoutMs: 20 }).runAgentNode({ run: agentRun(), node: { id: "build", type: "agent" }, cwd: "/ws", taskPackage: {}, upstream: [], rolePrompt: "r" }).promise;
+  assert.equal(r.error, "timeout");
+  assert.deepEqual(w2.cancelled, { kind: "hook", reason: "dsh-l agent timeout" });
 });

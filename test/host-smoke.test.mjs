@@ -22,6 +22,7 @@ const stubCtx = () => ({
   approval: { setPolicy: async () => {} },
   agents: { create: async () => { throw new Error("not used in smoke"); } },
   llm: {}, timer: {}, webServer: {}, agentDefaultModel: null,
+  on: () => () => {},   // K0：buildRuntime 在装配期用 ctx.on 挂命令闸门，桩 ctx 也要有
 });
 
 const seed = (store) => {
@@ -233,5 +234,78 @@ test("host 冒烟⑧：work/default-dir 路由在位；getState.paths；workspac
     assert.equal(ws.workspaceTitle, "DSH Loop Forge");   // workspaceTitleOf 经 ctx.get 的注册表解析
     const dd = await rt.handlers.getWorkDefaultDir(null, { url: "/dsh-l/work/default-dir?repo=o/zz-no-such-repo-9f3" });
     assert.deepEqual([dd.repo, dd.cwd, dd.exists, dd.workspaceTitle], ["o/zz-no-such-repo-9f3", null, false, null]);   // resolveLocalDir 装配（机器无关的未命中）
+  } finally { restore(); }
+});
+
+// ---- K0 止血：命令闸门（design-v2 §21 D61 / D63）----
+test("host 冒烟⑨：命令闸门注册在 tools/pre-execute——引擎节点会话的越界调用 → deny 且全停；放行清单内、非引擎会话、mr-open 一律 next()", async () => {
+  const restore = setupEnv();
+  try {
+    const { ctx, captured } = stubCtxCapture();
+    const listeners = {}; let disposed = 0; const logs = [];
+    ctx.on = (ev, fn) => { (listeners[ev] ??= []).push(fn); return () => { disposed += 1; }; };
+    ctx.logger = { warn: (m) => logs.push(String(m)), info: () => {}, error: () => {} };
+    const rt = buildRuntime(ctx, {});
+    const binDir = join(rt.dir, "bin");
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(join(binDir, "gh"), FAKE_GH);
+    chmodSync(join(binDir, "gh"), 0o755);
+    seed(rt.store);
+    const { runId } = rt.engine.startRun("o/r#issue#1", {});
+    try {
+      await waitFor(() => captured.send.length > 0);
+      const hook = listeners["tools/pre-execute"]?.[0];
+      assert.equal(typeof hook, "function", "ctx.on 注册了 tools/pre-execute");
+      const next = async () => ({ kind: "allow" });
+      const call = (sessionId, name, args) => hook({ name, arguments: args, agent: { session: { id: sessionId } } }, next);
+      assert.deepEqual(await call("dsh-l:work-abc", "bash", { command: "curl https://x" }), { kind: "allow" }, "「我来做」的对话不受闸门约束");
+      assert.deepEqual(await call("dsh-l-triage-abc", "bash", { command: "curl https://x" }), { kind: "allow" }, "分诊会话不经过闸门");
+      assert.deepEqual(await call("dsh-l:run:zz:mr-open:1", "bash", { command: "gh pr create" }), { kind: "allow" }, "mr-open 暂免");
+      assert.deepEqual(await call("dsh-l:run:" + runId + ":build:2", "bash", { command: "git status" }), { kind: "allow" }, "放行清单内");
+      const d = await call("dsh-l:run:" + runId + ":build:2", "bash", { command: "gh pr create" });
+      assert.equal(d.kind, "deny");
+      assert.match(d.reason, /^blocked-by-gate: /);
+      const run = rt.store.getRun(runId);
+      assert.deepEqual([run.status, run.nodeStates.build.error], ["failed", "blocked-by-gate"], "被拦一次全停");
+      assert.ok(logs.some((l) => l.includes("gate blocked") && l.includes("build")), "落一行告警：" + logs.join(" | "));
+      assert.equal(typeof rt.offCommandGate, "function");
+      rt.offCommandGate();
+      assert.equal(disposed, 1, "拆卸函数即 ctx.on 的返回值");
+    } finally {
+      // 收尾：被拦后 run 已是 failed；红态或只走了放行路径时它还在 running，取消它——否则 fake world 永不 turn/end，
+      // runAgentNode 的轮询 timer 会把事件循环拖到文件级 60s 强制中断。
+      if (rt.store.getRun(runId).status === "running") rt.engine.cancelRun(runId, "smoke-end");
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  } finally { restore(); }
+});
+
+// ---- K0 止血：分诊会话不装工具（design-v2 §21 D51 前半）----
+test("host 冒烟⑩：分诊会话不装工具——setup 先 restrict({ allow: [] })，再挂 guard 兜底，最后才选模型", async () => {
+  const restore = setupEnv();
+  try {
+    const { makeTriage } = await import("../src/host.mjs");
+    const created = [];
+    const ctx = {
+      agentDefaultModel: { currentSelection: () => ({ provider: "p", model: "m" }) },
+      agents: { create: async (opts) => { created.push(opts); return { agent: { send: async () => {} }, dispose: async () => {} }; } },
+      on: () => () => {}, get: () => undefined,
+    };
+    const triage = makeTriage(ctx, join(mkdtempSync(join(tmpdir(), "dsh-l-t10-")), "ws"));
+    const CAND = { key: "o/r#issue#1", type: "issue", repo: "o/r", number: 1, title: "t", labels: [], meta: {}, pull: null, bodyExcerpt: "" };
+    const r = await triage.runTriage({ candidates: [CAND], lang: "zh-CN", timeoutMs: 5 });   // 假 agent 不回事件 → 走超时收尾，只为走完一次 createAgent
+    assert.equal(r.failed, "timeout");
+    assert.equal(created.length, 1);
+    const order = [];
+    const agentCtx = { tools: {
+      restrict: (filter) => { order.push(["restrict", filter]); return () => {}; },
+      guard: (guard) => { order.push(["guard", guard]); return () => {}; },
+    } };
+    const agent = { model: { select: (sel) => order.push(["select", sel]) } };
+    await created[0].setup(agentCtx, agent);
+    assert.deepEqual(order.map((x) => x[0]), ["restrict", "guard", "select"]);
+    assert.deepEqual(order[0][1], { allow: [] });
+    assert.equal(order[1][1]({ name: "bash", arguments: {} }), "dsh-l triage: this session runs without tools", "guard 兜底：任何调用都拒");
+    assert.deepEqual([order[2][1].provider, order[2][1].model], ["p", "m"]);
   } finally { restore(); }
 });

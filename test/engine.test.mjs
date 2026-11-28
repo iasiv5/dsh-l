@@ -492,3 +492,31 @@ test("deliver 成功 → 来源候选 delivery 记 PR 号与链接；链接仓�
   assert.deepEqual(await deliver("https://github.com/O/R/pull/82 T [OPEN]"), { prNumber: 82, prUrl: "https://github.com/O/R/pull/82", merged: false, mergedAt: null });   // 仓库名大小写不敏感
   assert.equal(await deliver("https://github.com/other/r/pull/9 x [OPEN]"), null);   // 仓库名不符：不记
 });
+
+// ---- K0 止血：命令闸门的全停口径（design-v2 §21 D61 / D63） ----
+test("blockByGate：肇事节点记 failed(blocked-by-gate)、本 run 失败且不回炉、其余存活执行一并取消；留痕并发 failed 通知；已终态再拦返回空表", async () => {
+  const events = [];
+  const s = setup();
+  const engine = makeEngine({ store: s.store, workspace: s.workspace, executor: s.executor, now: () => new Date(), concurrencyOf: () => 2, emit: (e) => { events.push(e); } });
+  s.store.upsertCandidates([{ repo: "o/r", type: "issue", number: 2, title: "t2", author: "a", labels: [], createdAt: "", updatedAt: "", url: "U", meta: {}, pull: null, bodyExcerpt: "" }]);
+  s.store.setStage("o/r#issue#2", "gating", "");
+  const { runId } = engine.startRun("o/r#issue#1", {});
+  const second = engine.startRun("o/r#issue#2", {});
+  await drain();
+  assert.equal(nodeState(s.store, runId, "build"), "running");
+  assert.equal(nodeState(s.store, second.runId, "build"), "running");
+  const stopped = engine.blockByGate(runId, "build", "blocked-by-gate");
+  await drain();   // 被取消的在途节点迟到的结果：终态守卫应忽略
+  assert.deepEqual(stopped, [runId, second.runId]);
+  const run = s.store.getRun(runId);
+  assert.deepEqual([run.status, run.nodeStates.build.status, run.nodeStates.build.error, run.nodeStates.verify.status], ["failed", "failed", "blocked-by-gate", "pending"]);
+  assert.ok(run.history.some((h) => h.event === "gate.blocked" && h.detail === "build blocked-by-gate"), "留痕 gate.blocked");
+  assert.equal(run.history.at(-1).event, "run.terminal");
+  assert.equal(s.executor.inflight.has(runId + ":build"), false, "在途已取消");
+  const other = s.store.getRun(second.runId);
+  assert.deepEqual([other.status, other.cancelReason, other.nodeStates.build.status], ["cancelled", "blocked-by-gate", "cancelled"]);
+  assert.equal(s.store.getCandidate("o/r#issue#1").stage, "held", "失败 → 挂起");
+  assert.equal(s.store.getCandidate("o/r#issue#2").stage, "triaged", "取消 → 已分诊");
+  assert.equal(events.filter((e) => e.type === "failed" && e.runId === runId && e.nodeId === "build" && e.error === "blocked-by-gate").length, 1, "failed 通知一条");
+  assert.deepEqual(engine.blockByGate(runId, "build", "blocked-by-gate"), [], "已终态：不动");
+});

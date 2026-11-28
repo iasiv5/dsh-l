@@ -144,3 +144,12 @@ test("runTriage：结束即归档（先归档后 dispose），超时路径同样
   assert.equal(r2.failed, "timeout");
   assert.deepEqual(silent.ops.map((o) => o[0]), ["archive", "dispose"]);
 });
+
+// ---- K0 止血：cancel 入参对齐宿主类型（传字符串会在驱动循环里抛 unreachable variant）----
+test("runTriage：超时取消时 cancel 收到 { kind: 'hook', reason }，不传字符串", async () => {
+  const w = fakeWorld(() => []);
+  const base = w.createAgent;
+  w.createAgent = async (sessionId) => { const h = await base(sessionId); h.agent.cancel = async (c) => { w.cancelled = c; }; return h; };
+  assert.equal((await runTriage(w, { candidates: [cand], lang: "zh-CN", timeoutMs: 0 })).failed, "timeout");
+  assert.deepEqual(w.cancelled, { kind: "hook", reason: "dsh-l triage timeout" });
+});

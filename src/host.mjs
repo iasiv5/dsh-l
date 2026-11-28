@@ -13,6 +13,7 @@ import { loadTemplates } from "./workflows/loader.mjs";
 import { makeWorkspace, sweepActiveKeys } from "./engine/workspace.mjs";
 import { makeExecutor } from "./engine/executor.mjs";
 import { makeEngine } from "./engine/engine.mjs";
+import { isGateSession, judgeToolCall, parseRunSession } from "./engine/gate.mjs";
 import { makeFeishu, formatNotice } from "./feishu.mjs";
 import { loadTemplateDefs } from "./workflows/loader.mjs";
 import * as github from "./github.mjs";
@@ -61,7 +62,8 @@ async function archiveSession(ctx, sessionId) {
 export const name = "dsh-l";
 // 评审 R1-12：approval/workingDirectory 为 runtime rc.2/rc.3 的 cordis 声明式服务（类型声明实证），
 // M2 执行器的审批策略与工作目录注入依赖二者——不声明 inject 则 ctx 访问即抛错（fail-fast，非静默降级）。
-export const inject = ["webServer", "credentials", "agents", "agentDefaultModel", "timer", "llm", "approval", "workingDirectory", "agentPresets"];
+// K0：tools 是命令闸门的挂点（dsh-tools 服务名，dsh-tools/lib/index.js 的 super(ctx, "tools")）。
+export const inject = ["webServer", "credentials", "agents", "agentDefaultModel", "timer", "llm", "approval", "workingDirectory", "agentPresets", "tools"];
 
 export const makeTriage = (ctx, sessionRoot) => {
   const world = {
@@ -72,7 +74,13 @@ export const makeTriage = (ctx, sessionRoot) => {
         sessionId,
         meta: { cwd: sessionRoot },
         agentOptions: configured,
-        setup: (_agentCtx, agent) => { agent.model?.select?.(configured); },
+        // D51 前半：分诊会话不装任何工具。restrict 只摘全局工具，本作用域自注册的工具不受限——所以再挂一道 guard 兜底
+        //（guard 对所有到达管线的调用生效，且没有「放行」结果，监听顺序翻不回去）。两步都在选模型之前。
+        setup: (agentCtx, agent) => {
+          agentCtx.tools.restrict({ allow: [] });
+          agentCtx.tools.guard(() => "dsh-l triage: this session runs without tools");
+          agent.model?.select?.(configured);
+        },
       });
     },
     onSessionEvent: (handler) => ctx.on("session/event", (session, event) => handler(String(session?.id ?? ""), event)),
@@ -105,6 +113,22 @@ const makeExecWorld = (ctx, sessionRoot) => ({
   setTitle: (agent, title) => nameSession(ctx, agent, title),   // 收敛 M1 Task 6
 });
 
+
+// 命令闸门（design-v2 §21 D61 / D63）：挂在宿主 tools/pre-execute 上。cordis waterfall——next() 委托放行，返回 deny 则工具体不执行
+// （dsh-tools/lib/pipeline.js 的 prepare）。只认引擎节点会话；被拦即全停。注册形态照官方先例 ctx.on("tools/pre-execute", (exec, next) => …)。
+// 返回拆卸函数（即 ctx.on 的返回值）。
+export function attachCommandGate(ctx, engine, log = console) {
+  return ctx.on("tools/pre-execute", (exec, next) => {
+    const sessionId = String(exec?.agent?.session?.id ?? "");
+    if (!isGateSession(sessionId)) return next();
+    const verdict = judgeToolCall({ name: exec?.name, args: exec?.arguments });
+    if (verdict.ok) return next();
+    const parsed = parseRunSession(sessionId);
+    const stopped = parsed ? engine.blockByGate(parsed.runId, parsed.nodeId, verdict.code) : [];   // 带引擎前缀但解析不出：只拒不停（认不出归属）
+    log.warn?.(`[dsh-l] gate blocked: session=${sessionId} tool=${exec?.name} stopped=${stopped.join(",") || "none"}`);
+    return { kind: "deny", reason: verdict.reason };
+  });
+}
 export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () => [], hostDefault = () => null, onSettingsChange } = {}) {
   const dir = dataDir();
   // 会话根目录（design-v2 §20 第 14 条）：引擎节点 / 托管开工 / 分诊三类会话的会话头目录，也是「DSH Loop Forge」工作区的路径。
@@ -226,7 +250,9 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     "/dsh-l/settings": { GET: handlers.getSettings, PUT: handlers.putSettings },
     "/dsh-l/models": { GET: handlers.getModels },
   };
-  return { dir, store, handlers, table, workspace, engine };
+  // 命令闸门与引擎同一装配期挂上；拆卸函数随 runtime 交给 apply 的清理。
+  const offCommandGate = attachCommandGate(ctx, engine, ctx.logger ?? console);
+  return { dir, store, handlers, table, workspace, engine, offCommandGate };
 }
 
 export function apply(ctx, config = {}) {
@@ -267,6 +293,7 @@ export function apply(ctx, config = {}) {
       ctx.webServer.register({ kind: "exact", path, handler: makeHttpHandler({ methods, trust }) }));
     return () => {
       poll.dispose();
+      try { runtime.offCommandGate?.(); } catch {}
       try { sweeper?.dispose?.(); } catch {}
       for (const d of disposers) { try { d?.(); } catch {} }
     };

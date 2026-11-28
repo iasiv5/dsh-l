@@ -187,6 +187,25 @@ export function makeEngine({ store, workspace, executor, template = LOOP_V1, tem
       store.saveRun(next); syncStage(next.candidateKey, next);
       store.appendRunHistory(runId, "run.terminal", "cancelled (" + reason + ")");
     },
+    // 命令闸门止血（design-v2 §21 D61 / D63）：被拦一次全停。肇事节点记 failed（error = 码，不走回炉）、本 run 直接失败；
+    // 其余 running / waiting 的执行一律取消，原因用同一个码。返回停下的 runId（肇事者在前）。
+    blockByGate(runId, nodeId, reason = "blocked-by-gate") {
+      const run = store.getRun(runId);
+      if (!run || !["running", "waiting"].includes(run.status)) return [];
+      for (const [k, cancel] of inflight) if (k.startsWith(runId + ":")) cancel();   // 在途 agent dispose / script kill；迟到结果被终态守卫忽略
+      const halted = schedCancelRun(run, reason);   // 本 run 的兄弟节点 → cancelled
+      const next = { ...halted, status: "failed", nodeStates: { ...halted.nodeStates, [nodeId]: { ...halted.nodeStates[nodeId], status: "failed", error: reason } } };
+      store.saveRun(next);
+      store.appendRunHistory(runId, "gate.blocked", nodeId + " " + reason);
+      store.appendRunHistory(runId, "run.terminal", "failed (" + reason + ")");
+      syncStage(run.candidateKey, next);
+      fire({ type: "failed", key: run.candidateKey, runId, nodeId, error: reason, title: titleOf(run.candidateKey) });
+      const stopped = [runId];
+      for (const r of store.listRuns()) {
+        if (r.id !== runId && ["running", "waiting"].includes(r.status)) { engine.cancelRun(r.id, reason); stopped.push(r.id); }
+      }
+      return stopped;
+    },
     // 再入环（评审 D7/R1-9/R1-4）：failed/cancelled run 的失败|取消节点人工重试；cancelled run 其余
     // cancelled 节点回 pending 续跑；run 必须回 running（否则 dispatch 终态守卫直接 return，评审 R1-4）。
     retryNode(runId, nodeId) {

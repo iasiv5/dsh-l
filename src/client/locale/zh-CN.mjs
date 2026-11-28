@@ -155,6 +155,7 @@ export const zhCN = {
       "retry-requires-failed-or-cancelled": "只能重试失败或已取消的节点",
       "retry-requires-failed": "只能重试失败或已取消的节点",
       "attempt-exhausted": "重试次数已用完",
+      "blocked-by-gate": "它想运行一条不被允许的命令，已被拦下，其它的活也都停了",
     },
   },
   meta: { lastRefreshAt: "上次刷新" },

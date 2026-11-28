@@ -70,7 +70,7 @@ export async function runTriage(world, { candidates, lang = "zh-CN", model = nul
     const deadline = Date.now() + timeoutMs;
     while (endKind === null && Date.now() < deadline) await world.sleep(500);
     if (endKind === null) {
-      try { await handle.agent.cancel?.("dsh-l triage timeout"); } catch {}
+      try { await handle.agent.cancel?.({ kind: "hook", reason: "dsh-l triage timeout" }); } catch {}
       return { updated: [], failed: "timeout" };
     }
     if (endKind !== "completed") return { updated: [], failed: "turn-end:" + endKind };

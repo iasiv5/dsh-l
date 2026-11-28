@@ -22,9 +22,9 @@ export const LOOP_V1 = {
     { id: "mr-open", name: "发起 MR", type: "agent", roleId: "mr-opener", executionPolicy: "auto", maxAttempts: 2, maxReworks: 2 },
     { id: "mr-push-check", name: "推送检查", type: "script", scriptLanguage: "shell", maxReworks: 2,
       script: "[ -z \"$(git status --porcelain)\" ] || { echo \"存在未提交改动\"; exit 1; }; [ \"$(git rev-list --count HEAD --not --remotes)\" = \"0\" ] || { echo \"存在未推送提交\"; exit 1; }; branch=$(git branch --show-current); [ -n \"$branch\" ] || { echo \"分离 HEAD，不在工作分支\"; exit 1; }; def=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||'); [ \"${def:-main}\" != \"$branch\" ] || { echo \"当前在默认分支 $branch，不在本轮工作分支\"; exit 1; }" },
-    { id: "mr-open-check", name: "MR 检查", type: "script", scriptLanguage: "shell", maxReworks: 2,
+    { id: "mr-open-check", name: "MR 检查", type: "script", scriptLanguage: "shell", maxReworks: 2, needsCredential: true,   // D62：要用 gh pr view
       script: "url=$(gh pr view --json url -q .url 2>/dev/null) && state=$(gh pr view --json state -q .state) && [ \"$state\" = \"OPEN\" ] && head=$(gh pr view --json headRefOid -q .headRefOid) && [ \"$head\" = \"$(git rev-parse HEAD)\" ] && echo \"$url\"" },
-    { id: "deliver", name: "交付汇总", type: "script", scriptLanguage: "shell", maxAttempts: 2,
+    { id: "deliver", name: "交付汇总", type: "script", scriptLanguage: "shell", maxAttempts: 2, needsCredential: true,   // D62：要用 gh pr view
       script: "gh pr view --json url,title,state --jq '\"\\(.url) \\(.title) [\\(.state)]\"'" },
   ],
   deliverEvidence: "deliver",   // M6 D4：onNodeDone 成功落 deliver.mr 事件（G3 证据源）
@@ -63,9 +63,9 @@ export const DEVFLOW_LITE = {
     { id: "mr-open", name: "发起 MR", type: "agent", roleId: "mr-opener", executionPolicy: "auto", maxAttempts: 2, maxReworks: 2 },
     { id: "mr-push-check", name: "推送检查", type: "script", scriptLanguage: "shell", maxReworks: 2,
       script: "[ -z \"$(git status --porcelain)\" ] || { echo \"存在未提交改动\"; exit 1; }; [ \"$(git rev-list --count HEAD --not --remotes)\" = \"0\" ] || { echo \"存在未推送提交\"; exit 1; }; branch=$(git branch --show-current); [ -n \"$branch\" ] || { echo \"分离 HEAD，不在工作分支\"; exit 1; }; def=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||'); [ \"${def:-main}\" != \"$branch\" ] || { echo \"当前在默认分支 $branch，不在本轮工作分支\"; exit 1; }" },
-    { id: "mr-open-check", name: "MR 检查", type: "script", scriptLanguage: "shell", maxReworks: 2,
+    { id: "mr-open-check", name: "MR 检查", type: "script", scriptLanguage: "shell", maxReworks: 2, needsCredential: true,   // D62：要用 gh pr view
       script: "url=$(gh pr view --json url -q .url 2>/dev/null) && state=$(gh pr view --json state -q .state) && [ \"$state\" = \"OPEN\" ] && head=$(gh pr view --json headRefOid -q .headRefOid) && [ \"$head\" = \"$(git rev-parse HEAD)\" ] && echo \"$url\"" },
-    { id: "deliver", name: "交付汇总", type: "script", scriptLanguage: "shell", maxAttempts: 2,
+    { id: "deliver", name: "交付汇总", type: "script", scriptLanguage: "shell", maxAttempts: 2, needsCredential: true,   // D62：要用 gh pr view
       script: "gh pr view --json url,title,state --jq '\"\\(.url) \\(.title) [\\(.state)]\"'" },
   ],
   deliverEvidence: "deliver",   // M6 D4
