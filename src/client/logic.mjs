@@ -310,3 +310,46 @@ export function makePinId() {
     const text = t("errors.codes." + code);
     return text === "errors.codes." + code ? null : text;
   }
+
+// ---- 新清单分组（design-v2 §21；A1 第一批）：清单按「下一步谁动」归组，展示层派生，stage 枚举不动 ----
+// needsReview 是旧「待我确认」页的口径（闸门等待 + 待发版），本函数不改它。
+// 次序固定：check（等你看）→ decide（等你定）→ working（在做的）→ done（做完了）→ shelved（先不做的）；
+// 空组照常返回，画不画标题由渲染层定。每条的 kind：check 下 failed（失败，排最上面）/ gate（停在闸门等你点头），
+// working 下 run（它在做）/ session（你在做）；其余三组与组名相同。判定自上而下命中即止：
+//   存活执行（waiting / running）优先于阶段——等你看 / 在做的；
+//   已交付 → 做完了；已关闭 → 先不做的（主人关掉的，即使当前执行失败也不再催）；
+//   当前执行失败 → 等你看（失败后引擎把阶段落到 held，所以要先于 held 判）；
+//   building / verifying 且有活跃开工会话（candidate.work，store.getWorkSession）→ 在做的（你在做）；
+//   挂起 → 先不做的；其余（inbox / triaged / 没有执行的 gating / 取消后的重试态）→ 等你定。
+export const NEXT_GROUP_ORDER = ["check", "decide", "working", "done", "shelved"];
+
+export function nextGroups({ candidates, runs = [] } = {}) {
+  const out = Object.fromEntries(NEXT_GROUP_ORDER.map((id) => [id, []]));
+  for (const cand of candidates ?? []) {
+    const run = runBlock(cand, runs);
+    const stage = cand?.stage;
+    const put = (group, kind) => out[group].push({ kind, candidate: cand, run });
+    if (run?.status === "waiting") { put("check", "gate"); continue; }
+    if (run?.status === "running") { put("working", "run"); continue; }
+    if (stage === "shipped") { put("done", "done"); continue; }
+    if (stage === "closed") { put("shelved", "shelved"); continue; }
+    if (run?.status === "failed") { put("check", "failed"); continue; }
+    if ((stage === "building" || stage === "verifying") && cand?.work) { put("working", "session"); continue; }
+    if (stage === "held") { put("shelved", "shelved"); continue; }
+    put("decide", "decide");
+  }
+  // 等你看：失败在最上面（D26），闸门卡最久等待优先（沿用待我确认页的排序）；在做的：它在做在前、你在做在后。其余保持候选原序。
+  const gateItems = out.check.filter((it) => it.kind === "gate");
+  out.check = [...out.check.filter((it) => it.kind === "failed"), ...sortGateRunsByWait(gateItems.map((it) => it.run)).map((r) => gateItems.find((it) => it.run === r))];
+  out.working = [...out.working.filter((it) => it.kind === "run"), ...out.working.filter((it) => it.kind === "session")];
+  return NEXT_GROUP_ORDER.map((id) => ({ id, items: out[id] }));
+}
+
+// 角标与页头计数（D6）：只算 等你看 + 等你定。待发版不再计入（「确认已发版」降为做完了行上的标记，D25）。
+export function nextCount({ candidates, runs = [] } = {}) {
+  const groups = nextGroups({ candidates, runs });
+  const n = (id) => groups.find((g) => g.id === id).items.length;
+  const check = n("check");
+  const decide = n("decide");
+  return { check, decide, count: check + decide };
+}

@@ -2219,3 +2219,358 @@ test("重试失败：retry-requires-failed 的用户可见文案含「或已取�
   assert.ok(line.includes("只能重试失败或已取消的节点"), "文案须点明「或已取消」——条件本就包含已取消的节点：" + line);
   assert.ok(!line.includes("(retry-requires-failed)"), "不显示原码括注");
 });
+
+test("nextRows renderNextList：次序 等你看→在做的（空的等你定不画标题）；做完了/先不做的各折成一行并记住开合；折叠行仍走 renderRow，decorate 逐行被调（design-v2 §21，A1 第一批）", async () => {
+  const { renderNextList } = await import("../src/client/components/nextRows.mjs");
+  const cand = (key, stage) => ({ key, repo: "o/r", type: "issue", number: 1, title: "T " + key, stage, triage: null });
+  const groups = [
+    { id: "check", items: [{ kind: "gate", candidate: cand("g", "building"), run: { id: "run-g", status: "waiting" } }] },
+    { id: "decide", items: [] },
+    { id: "working", items: [{ kind: "run", candidate: cand("w", "building"), run: { id: "run-w", status: "running" } }] },
+    { id: "done", items: [{ kind: "done", candidate: cand("d", "shipped"), run: null }] },
+    { id: "shelved", items: [{ kind: "shelved", candidate: cand("s", "held"), run: null }, { kind: "shelved", candidate: cand("s2", "closed"), run: null }] },
+  ];
+  assert.equal(t("next.check"), "等你看");
+  assert.equal(t("next.shelved"), "先不做的");
+  const root = new FakeElement("div");
+  const decorated = [];
+  const details = [];
+  const foldOpen = { done: true, shelved: false };
+  renderNextList(root, groups, {
+    t,
+    foldOpen,
+    row: (item) => ({ expanded: item.candidate.key === "w", onToggle: () => {} }),
+    detail: (item) => (detailEl) => details.push([item.candidate.key, detailEl]),
+    decorate: (rowEl, item) => decorated.push([rowEl, item.candidate.key]),
+  });
+  const secs = root.children.filter((n) => n.className === "group nxgroup");
+  assert.deepEqual(secs.map((s) => s.dataset.group), ["check", "working"], "空组不出 section，次序照 groups");
+  const h3 = (s) => s.children[0];
+  assert.ok(h3(secs[0]).textContent.includes("等你看") && h3(secs[0]).textContent.includes("1"), "等你看标题带计数");
+  assert.equal(byClass(h3(secs[0]), "st-gating").length, 1, "等你看标题带六态点 gating");
+  assert.ok(h3(secs[1]).textContent.includes("在做的") && byClass(h3(secs[1]), "st-running").length === 1, "在做的标题带 running 点");
+  const folds = root.children.filter((n) => n.className === "nxfold");
+  assert.deepEqual(folds.map((f) => [f.dataset.group, f.open]), [["done", true], ["shelved", false]], "折叠行按 foldOpen 还原开合");
+  const summary = (f) => f.children.find((n) => String(n.tagName).toUpperCase() === "SUMMARY");
+  assert.ok(summary(folds[0]).textContent.includes("做完了") && summary(folds[0]).textContent.includes("1"), "做完了折叠行带计数");
+  assert.ok(summary(folds[1]).textContent.includes("先不做的") && summary(folds[1]).textContent.includes("2"), "先不做的折叠行带计数");
+  folds[1].open = true;
+  folds[1].ontoggle();
+  assert.deepEqual(foldOpen, { done: true, shelved: true }, "开合写回 foldOpen（paint 全量重建后保留）");
+  const rows = find(root, (n) => String(n.className).split(/\s+/).includes("row") && n.dataset.key);
+  assert.deepEqual(rows.map((r) => r.dataset.key), ["g", "w", "d", "s", "s2"], "五行都是 renderRow 的行");
+  const det = byClass(secs[1], "detail");
+  assert.equal(det.length, 1, "展开区由 detail 回调渲染");
+  assert.deepEqual(details, [["w", det[0]]], "detail 回调收到展开区元素与对应条目");
+  assert.deepEqual(decorated.map((x) => x[1]), ["g", "w", "d", "s", "s2"], "每行都过 decorate");
+  assert.equal(decorated[0][0], rows[0], "decorate 收到行元素");
+});
+
+test("nextRows nextDetail / decorateNextRow：没登记的 kind（等你定 / 做完了 / 先不做的）走旧 rowActions；没有 rowActions 时什么都不画（给第二批的接缝）", async () => {
+  const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
+  const calls = [];
+  const detail = new FakeElement("div");
+  const cand = { key: "o/r#issue#1" };
+  nextDetail(detail, { kind: "decide", candidate: cand }, { rowActions: (d, c) => calls.push([d, c]) });
+  assert.deepEqual(calls, [[detail, cand]], "等你定走旧 rowActions（第二批换成新的三块展开区）");
+  const bare = new FakeElement("div");
+  nextDetail(bare, { kind: "done", candidate: cand }, {});
+  assert.equal(bare.children.length, 0, "没有 rowActions 时展开区为空");
+  const row = new FakeElement("div");
+  decorateNextRow(row, { kind: "decide", candidate: cand }, {});
+  assert.equal(row.children.length, 0, "没登记的 kind 不往行上追加东西");
+});
+
+test("nextRows 放行卡：搬自待我确认页——已等时长、上游与闸门、放行后继续（逐节点带类型）、驳回后果、备注随动作留痕；放行/驳回/取消执行各调对应路由；失败就地写人话、不重载（design-v2 §21 D25，A1 第一批）", async () => {
+  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
+  const NOW = Date.parse("2026-11-27T02:00:00Z");
+  const templates = [{ id: "loop-v1", nodes: [
+    { id: "g1", name: "G1", type: "gate" }, { id: "build", name: "build", type: "agent" }, { id: "verify", name: "verify", type: "script" },
+    { id: "g2", name: "G2", type: "gate" }, { id: "mr-open", name: "发起 MR", type: "agent" }, { id: "deliver", name: "交付汇总", type: "script" },
+  ] }];
+  const run = { id: "run-g", candidateKey: "o/r#issue#7", templateId: "loop-v1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: "2026-11-27T00:00:00Z", currentNodeIds: ["g2"], failedNodeIds: [], nodeStatuses: [] };   // templateId 是 state.runs 摘要自带的（summarizeRun）：缺了就找不到模板，卡片退到通用解释
+  const cand = { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t" };
+  const calls = [];
+  const reloads = [];
+  const api = {
+    runGate: async (...args) => { calls.push(["runGate", ...args]); return { ok: true }; },
+    runCancel: async (...args) => { calls.push(["runCancel", ...args]); return { ok: true }; },
+  };
+  const ctx = { t, api, templates, runs: [], nowMs: NOW, view: { reload: async () => { reloads.push(1); } } };
+  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const detail = new FakeElement("div");
+  nextDetail(detail, { kind: "gate", candidate: cand, run }, ctx);
+  const text = detail.textContent;
+  assert.ok(text.includes(t("review.waited").replace("{d}", "2h")), "已等 2 小时");
+  assert.ok(text.includes(t("review.gateWait").replace("{nodes}", "build, verify").replace("{gate}", t("gates.G2"))), "上游完成了什么、停在哪道闸");
+  assert.ok(text.includes(t("review.gatePassEffect").replace("{next}", "发起 MR → 交付汇总")), "放行后继续什么");
+  assert.equal(byClass(detail, "nxnode").length, 2, "逐节点两行");
+  assert.equal(byClass(detail, "nxnode")[0].children[1].textContent, t("nodeType.agent"), "节点类型标签");
+  assert.ok(text.includes(t("review.gateRejectGeneric")), "驳回后果");
+  const note = byClass(detail, "nxnote")[0];
+  assert.equal(note.placeholder, t("review.notePlaceholder"));
+  note.value = "LGTM";
+  click(button(detail, t("review.passBtn")));
+  await settle();
+  assert.deepEqual(calls, [["runGate", "run-g", "g2", "pass", "LGTM"]], "放行：runId、闸门节点、决定、备注");
+  assert.equal(reloads.length, 1, "成功后重载一次");
+  click(button(detail, t("review.rejectBtn")));
+  await settle();
+  assert.deepEqual(calls[1], ["runGate", "run-g", "g2", "reject", "LGTM"], "驳回带备注");
+  click(button(detail, t("actions.cancelRun")));
+  await settle();
+  assert.deepEqual(calls[2], ["runCancel", "run-g", "user"], "取消执行");
+  const failing = { runGate: async () => { throw new Error("run-already-active"); } };
+  const detail2 = new FakeElement("div");
+  nextDetail(detail2, { kind: "gate", candidate: cand, run }, { ...ctx, api: failing });
+  click(button(detail2, t("review.passBtn")));
+  await settle();
+  assert.equal(reloads.length, 3, "失败不重载");
+  const err = byClass(detail2, "rowerr")[0];
+  assert.equal(err.textContent, t("errors.codes.run-already-active"), "收录的码写人话");
+  assert.equal(err.style.display, "block");
+  assert.equal(detail2.children[0], err, "错误行置顶");
+});
+
+test("nextRows 失败区：错误原文 + 每个失败节点一个「重试该节点」+「取消执行」；折叠行上放行卡与失败卡各一句状态（design-v2 §21 D26，A1 第一批照现状搬）", async () => {
+  const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
+  const NOW = Date.parse("2026-11-27T02:00:00Z");
+  const calls = [];
+  const api = {
+    runRetry: async (...args) => { calls.push(["runRetry", ...args]); return { ok: true }; },
+    runCancel: async (...args) => { calls.push(["runCancel", ...args]); return { ok: true }; },
+  };
+  const ctx = { t, api, templates: [], runs: [], nowMs: NOW, view: { reload: async () => {} } };
+  const cand = { key: "o/r#issue#8", repo: "o/r", number: 8, title: "t" };
+  const run = { id: "run-f", status: "failed", error: "exit 1: 存在未提交改动", failedNodeIds: ["verify", "mr-open"], nodeStatuses: [] };
+  const detail = new FakeElement("div");
+  nextDetail(detail, { kind: "failed", candidate: cand, run }, ctx);
+  assert.ok(detail.textContent.includes("exit 1: 存在未提交改动"), "错误原文在场");
+  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  assert.ok(button(detail, t("actions.retryRun") + " verify") && button(detail, t("actions.retryRun") + " mr-open"), "每个失败节点一个重试按钮");
+  click(button(detail, t("actions.retryRun") + " verify"));
+  await settle();
+  click(button(detail, t("actions.cancelRun")));
+  await settle();
+  assert.deepEqual(calls, [["runRetry", "run-f", "verify"], ["runCancel", "run-f", "user"]]);
+  const gateRow = new FakeElement("div");
+  decorateNextRow(gateRow, { kind: "gate", candidate: cand, run: { id: "run-g", status: "waiting", waitingSince: "2026-11-27T00:00:00Z" } }, ctx);
+  assert.equal(byClass(gateRow, "nxstatus")[0].textContent, t("run.status.waiting") + " · " + t("review.waited").replace("{d}", "2h"), "放行卡：待你放行 · 已等多久");
+  const failedRow = new FakeElement("div");
+  decorateNextRow(failedRow, { kind: "failed", candidate: cand, run }, ctx);
+  assert.equal(byClass(failedRow, "nxstatus")[0].textContent, t("run.status.failed") + " · exit 1: 存在未提交改动", "失败卡：失败 · 错误原文");
+});
+
+test("nextRows 它在做：进度一句取自在途节点（克隆中显示克隆中）；按候选汇总各执行的会话成「打开 · 节点名」，点开走 openWorkSession；「让它停下」走取消执行（design-v2 §21 D5，A1 第一批）", async () => {
+  const { nextDetail, decorateNextRow, progressText } = await import("../src/client/components/nextRows.mjs");
+  const calls = [];
+  const opened = [];
+  const api = { runCancel: async (...args) => { calls.push(["runCancel", ...args]); return { ok: true }; } };
+  const ctx = { t, api, templates: [], runs: [   // run 的 id 形如 run-<epochMs>-…：字典序即时间序，新的 id 要排在旧的之后
+    { id: "run-1700000000000-old", candidateKey: "o/r#issue#9", sessions: [{ nodeId: "build", nodeName: "build", sessionId: "dsh-l:run-old-build" }] },
+    { id: "run-1700000000001-new", candidateKey: "o/r#issue#9", sessions: [{ nodeId: "build", nodeName: "build", sessionId: "dsh-l:run-new-build" }, { nodeId: "verify", nodeName: "verify", sessionId: "dsh-l:run-old-build" }] },
+  ], nowMs: 0, view: { reload: async () => {} }, openWorkSession: (id) => { opened.push(id); return true; } };
+  const cand = { key: "o/r#issue#9", repo: "o/r", number: 9, title: "t" };
+  const nodeStatuses = [{ id: "build", name: "build", type: "agent" }, { id: "verify", name: "verify", type: "script" }];
+  const run = { id: "run-1700000000001-new", candidateKey: "o/r#issue#9", status: "running", currentNodeIds: ["build"], nodeStatuses };
+  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const detail = new FakeElement("div");
+  nextDetail(detail, { kind: "run", candidate: cand, run }, ctx);
+  assert.equal(byClass(detail, "nxline")[0].textContent, "正在做：build", "进度一句");
+  assert.deepEqual(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent), ["打开 · build", "打开 · verify", "让它停下"], "会话按执行新→旧、同一会话去重；最后是停下");
+  click(button(detail, "打开 · build"));
+  assert.deepEqual(opened, ["dsh-l:run-new-build"], "打开会话走 openWorkSession");
+  click(button(detail, "让它停下"));
+  await settle();
+  assert.deepEqual(calls, [["runCancel", "run-1700000000001-new", "user"]], "让它停下 = 取消执行");
+  assert.equal(progressText({ status: "running", currentNodeIds: [], nodeStatuses: [] }, t), t("run.workspaceCloning"), "克隆中：没有在途节点");
+  assert.equal(progressText({ status: "running", currentNodeIds: ["verify", "build"], nodeStatuses }, t), "正在做：verify / build", "多个在途节点按次序列出");
+  const row = new FakeElement("div");
+  decorateNextRow(row, { kind: "run", candidate: cand, run }, ctx);
+  assert.equal(byClass(row, "nxstatus")[0].textContent, "正在做：build", "折叠行上也是这一句");
+  const gone = new FakeElement("div");
+  nextDetail(gone, { kind: "run", candidate: cand, run }, { ...ctx, openWorkSession: () => false });
+  click(button(gone, "打开 · build"));
+  assert.equal(byClass(gone, "chip")[0].textContent, t("sessions.badgeMissing"), "会话不在列表：就地一枚 chip");
+});
+
+test("nextRows 你在做：「打开对话」走 openWorkSession(candidate.work.sessionId)；「更多」里「交付了」走 work/deliver，「不做了」先结束会话再把阶段移到先不做的；行上写「上次打开 …」（design-v2 §21 D5，A1 第一批）", async () => {
+  const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
+  const NOW = Date.parse("2026-11-29T12:00:00Z");
+  const calls = [];
+  const opened = [];
+  const api = {
+    workDeliver: async (...args) => { calls.push(["workDeliver", ...args]); return { ok: true }; },
+    workEnd: async (...args) => { calls.push(["workEnd", ...args]); return { ok: true }; },
+    stage: async (...args) => { calls.push(["stage", ...args]); return { ok: true }; },
+  };
+  const ctx = { t, api, runs: [], nowMs: NOW, view: { reload: async () => {} }, openWorkSession: (id) => { opened.push(id); return true; } };
+  const work = { sessionId: "dsh-l:work-1", cwd: "/w", approvalPolicy: null, createdAt: "2026-11-26T12:00:00Z", updatedAt: "2026-11-26T12:00:00Z" };
+  const cand = { key: "o/r#issue#10", repo: "o/r", number: 10, title: "t", work };   // candidate.work = store.getWorkSession 的活跃行
+  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const detail = new FakeElement("div");
+  nextDetail(detail, { kind: "session", candidate: cand, run: null }, ctx);
+  click(button(detail, "打开对话"));
+  assert.deepEqual(opened, ["dsh-l:work-1"]);
+  assert.equal(byClass(detail, "nxmore")[0].children[0].textContent, t("actions.more"), "「更多」标题只写「更多」");
+  click(button(detail, "交付了"));
+  await settle();
+  assert.deepEqual(calls, [["workDeliver", "o/r#issue#10", ""]]);
+  click(button(detail, "不做了"));
+  await settle();
+  assert.deepEqual(calls.slice(1), [["workEnd", "o/r#issue#10"], ["stage", "o/r#issue#10", "held", ""]], "先结束会话，再把阶段移到先不做的");
+  const failing = { ...api, workEnd: async () => { throw new Error("no-work-session"); } };
+  const reloads = [];
+  const d2 = new FakeElement("div");
+  nextDetail(d2, { kind: "session", candidate: cand, run: null }, { ...ctx, api: failing, view: { reload: async () => { reloads.push(1); } } });
+  click(button(d2, "不做了"));
+  await settle();
+  assert.equal(reloads.length, 0, "结束会话失败：不重载");
+  assert.equal(byClass(d2, "rowerr")[0].textContent, t("errors.codes.no-work-session"), "错误行写人话");
+  assert.equal(calls.length, 3, "结束失败后不再移阶段");
+  const row = new FakeElement("div");
+  decorateNextRow(row, { kind: "session", candidate: cand, run: null }, ctx);
+  assert.equal(byClass(row, "nxstatus")[0].textContent, "上次打开 3d", "nowMs 减 work.createdAt = 3 天");
+  const noWork = new FakeElement("div");
+  decorateNextRow(noWork, { kind: "session", candidate: { key: "x", work: null }, run: null }, ctx);
+  assert.equal(byClass(noWork, "nxstatus").length, 0, "没有 createdAt 就不写");
+});
+
+test("nextRows 发版标记：做完了的行上，没确认发版是一枚可点的「确认已发版」，点了走 release/confirm；已确认是一枚不可点的「已发版」；失败把人话写回标记（design-v2 §21 D25，A1 第一批）", async () => {
+  const { decorateNextRow } = await import("../src/client/components/nextRows.mjs");
+  const calls = [];
+  const reloads = [];
+  const api = { releaseConfirm: async (...args) => { calls.push(["releaseConfirm", ...args]); return { ok: true }; } };
+  const ctx = { t, api, runs: [], nowMs: 0, view: { reload: async () => { reloads.push(1); } } };
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const pending = new FakeElement("div");
+  decorateNextRow(pending, { kind: "done", candidate: { key: "o/r#issue#11", stage: "shipped" }, run: null }, ctx);
+  const mark = pending.children.find((n) => n.className === "nxrelease");
+  assert.equal(String(mark.tagName).toUpperCase(), "BUTTON", "没确认发版：可点的标记是按钮");
+  assert.equal(mark.textContent, t("review.confirm"), "沿用「确认已发版」");
+  click(mark);
+  await settle();
+  assert.deepEqual(calls, [["releaseConfirm", "o/r#issue#11", ""]], "路由与参数不变：key、空备注");
+  assert.equal(reloads.length, 1, "成功后重载");
+  assert.equal(t("next.released"), "已发版");
+  const done = new FakeElement("div");
+  decorateNextRow(done, { kind: "done", candidate: { key: "o/r#issue#12", stage: "shipped", release: { confirmedAt: "2026-11-26T00:00:00Z", note: "" } }, run: null }, ctx);
+  assert.equal(done.children.length, 1, "已确认：行尾只多一枚");
+  assert.equal(String(done.children[0].tagName).toUpperCase(), "SPAN", "已确认：不可点");
+  assert.equal(done.children[0].textContent, "已发版");
+  const failing = { releaseConfirm: async () => { throw new Error("release-already-confirmed"); } };
+  const bad = new FakeElement("div");
+  decorateNextRow(bad, { kind: "done", candidate: { key: "o/r#issue#13", stage: "shipped" }, run: null }, { ...ctx, api: failing });
+  click(bad.children[0]);
+  await settle();
+  assert.equal(bad.children[0].textContent, t("errors.codes.release-already-confirmed"), "失败：人话写回标记本身");
+  assert.equal(reloads.length, 1, "失败不重载");
+});
+
+test("workbench 清单改按「下一步谁动」分组：等你看→等你定→在做的，做完了/先不做的各折成一行；角标与页头计数只算前两组；五个旧标签页仍在；只有等你定的行走旧 rowActions（design-v2 §21 D2/D6/D25，A1 第一批）", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const { badge } = await import("../src/client/badge.mjs");
+  const mkRun = (id, candidateKey, status, extra = {}) => ({ id, candidateKey, status, waitingGate: "g2", waitingGateId: "G2", currentNodeIds: [], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error: null, waitingSince: null, history: [], nodeStatuses: [], sessions: [], ...extra });
+  const cand = (n, stage, over = {}) => ({ key: `o/r#issue#${n}`, repo: "o/r", type: "issue", number: n, title: "T" + n, stage, triage: null, currentRunId: null, gates: {}, history: [], ...over });
+  const c = {
+    gate: cand(1, "building", { currentRunId: "run-g" }),
+    failed: cand(2, "held", { currentRunId: "run-f" }),
+    triaged: cand(3, "triaged"),
+    running: cand(4, "building", { currentRunId: "run-r" }),
+    mine: cand(5, "building", { work: { sessionId: "dsh-l:work-5", cwd: "/w", approvalPolicy: null, createdAt: "2026-11-26T00:00:00Z", updatedAt: "2026-11-26T00:00:00Z" } }),
+    done: cand(6, "shipped"),
+    shelved: cand(7, "held"),
+  };
+  const runs = [
+    mkRun("run-g", c.gate.key, "waiting", { currentNodeIds: ["g2"], waitingSince: "2026-11-26T00:00:00Z" }),
+    mkRun("run-f", c.failed.key, "failed", { failedNodeIds: ["verify"], error: "boom" }),
+    mkRun("run-r", c.running.key, "running", { currentNodeIds: ["build"], nodeStatuses: [{ id: "build", name: "build", type: "agent" }] }),
+  ];
+  const calls = [];
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates: Object.values(c), runs, workflow: { templates: [{ id: "loop-v1", nodes: [{ id: "g1", name: "G1", type: "gate" }, { id: "build", name: "build", type: "agent" }, { id: "verify", name: "verify", type: "script" }, { id: "g2", name: "G2", type: "gate" }, { id: "deliver", name: "交付汇总", type: "script" }] }] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+    runGate: async (...args) => { calls.push(["runGate", ...args]); return { ok: true }; },
+  };
+  const legacy = [];   // 旧 rowActions（actions.mjs）被调用的记录
+  const extend = {
+    rowActions: (detail, cand2) => { legacy.push(cand2.key); const mark = new FakeElement("div"); mark.className = "legacy"; detail.append(mark); },   // FakeElement 只收 tag，类名要另设
+    openWorkSession: () => true,
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub }, extend });
+  await settle();
+  const secs = () => find(shadow, (n) => n.className === "group nxgroup");
+  assert.deepEqual(secs().map((s) => s.dataset.group), ["check", "decide", "working"], "三个不折叠的组，次序固定");
+  assert.deepEqual(secs().map((s) => s.children[0].textContent), ["等你看 · 2", "等你定 · 1", "在做的 · 2"], "标题 = 组名 · 计数");
+  const folds = () => find(shadow, (n) => n.className === "nxfold");
+  assert.deepEqual(folds().map((f) => [f.dataset.group, f.children[0].textContent]), [["done", "做完了 · 1"], ["shelved", "先不做的 · 1"]], "做完了、先不做的各折成一行");
+  const rows = () => find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("row") && n.dataset.key);
+  assert.deepEqual(rows().map((r) => r.dataset.key), ["o/r#issue#2", "o/r#issue#1", "o/r#issue#3", "o/r#issue#4", "o/r#issue#5", "o/r#issue#6", "o/r#issue#7"], "七条候选各出现一次，次序跟组走；等你看里失败卡排在放行卡前面（D26）");
+  assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "H3" && /^(待分诊|已分诊|待拍板|进行中|已交付) · /.test(n.textContent)).length, 0, "清单里不再有旧的六个阶段标题");
+  assert.equal(badge.count, 3, "侧栏角标 = 等你看 2 + 等你定 1");
+  assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("badge.pending").replace("{n}", "3")).length, 1, "页头计数同一口径");
+  for (const label of [t("tabs.list"), t("tabs.board"), t("tabs.review"), t("tabs.sessions"), t("tabs.roles")]) {
+    assert.ok(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label).length >= 1, "旧标签页仍在：" + label);
+  }
+  const open = (key) => { find(shadow, (n) => n.dataset.navKey === "row-title:" + key)[0].onclick(); };
+  const detailOf = (key) => { const row = rows().find((r) => r.dataset.key === key); const sib = row._parent.children; const det = sib[sib.indexOf(row) + 1]; assert.equal(det.className, "detail", key + " 的展开区紧跟其行"); return det; };
+  const buttons = (root) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent);
+  const clickBtn = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0].onclick();
+  open("o/r#issue#1");
+  assert.deepEqual(buttons(detailOf("o/r#issue#1")), [t("review.passBtn"), t("review.rejectBtn"), t("actions.cancelRun")], "停在交付前的卡：三个按钮都在清单里");
+  clickBtn(detailOf("o/r#issue#1"), t("review.passBtn"));
+  await settle();
+  assert.deepEqual(calls, [["runGate", "run-g", "g2", "pass", ""]], "点「放行」走 /dsh-l/run/gate");
+  open("o/r#issue#2");
+  assert.deepEqual(buttons(detailOf("o/r#issue#2")), [t("actions.retryRun") + " verify", t("actions.cancelRun")], "失败区在等你看");
+  open("o/r#issue#3");
+  assert.deepEqual(legacy, ["o/r#issue#3"], "只有等你定的行调旧 rowActions");
+  assert.equal(byClass(detailOf("o/r#issue#3"), "legacy").length, 1);
+  open("o/r#issue#4");
+  assert.deepEqual(buttons(detailOf("o/r#issue#4")), ["让它停下"], "它在做");
+  open("o/r#issue#5");
+  assert.deepEqual(buttons(detailOf("o/r#issue#5")), ["打开对话", "交付了", "不做了"], "你在做");
+  const rowText = (key) => rows().find((r) => r.dataset.key === key).textContent;
+  assert.ok(rowText("o/r#issue#1").includes(t("run.status.waiting")), "放行卡行尾有「待你放行」");
+  assert.ok(rowText("o/r#issue#4").includes("正在做：build"), "它在做行尾有进度");
+  assert.ok(rowText("o/r#issue#5").includes("上次打开 "), "你在做行尾有「上次打开」");
+  assert.equal(byClass(rows().find((r) => r.dataset.key === "o/r#issue#6"), "nxrelease")[0]?.textContent, t("review.confirm"), "做完了行上有发版标记");
+  assert.equal(byClass(rows().find((r) => r.dataset.key === "o/r#issue#7"), "nxrelease").length, 0, "先不做的行上没有");
+  assert.deepEqual([...new Set(legacy)], ["o/r#issue#3"], "其余新分组的行都没走旧 rowActions（展开着的行每次全量重绘都会再调一次 rowActions，属既有行为，所以按去重后的集合比）");
+});
+
+test("workbench 折叠行：展开「做完了」后经过两次全量重绘，开合不丢；没有候选的组连标题都不画（design-v2 §21 D2，A1 第一批）", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates: [
+      { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t1", stage: "triaged", triage: null, currentRunId: null, gates: {}, history: [] },
+      { key: "o/r#pull#2", repo: "o/r", type: "pull", number: 2, title: "t2", stage: "shipped", triage: null, currentRunId: null, gates: {}, history: [] },
+    ], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub } });
+  await settle();
+  const fold = () => find(shadow, (n) => n.className === "nxfold")[0];
+  assert.equal(fold().open, false, "默认折叠");
+  fold().open = true;
+  fold().ontoggle();
+  const chip = (label) => find(shadow, (n) => typeof n.className === "string" && n.className.includes("typechip") && n.textContent.startsWith(label))[0];
+  chip(t("filters.pullRequests")).onclick();   // 一次全量重绘
+  chip(t("filters.all")).onclick();            // 再一次
+  assert.equal(fold().open, true, "两次重绘后仍是展开的");
+  assert.deepEqual(find(shadow, (n) => n.className === "group nxgroup").map((s) => s.dataset.group), ["decide"], "只有等你定有候选：等你看、在做的连标题都不画");
+});

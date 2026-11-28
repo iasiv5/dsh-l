@@ -346,3 +346,67 @@ test("runDirName：与 workspace.sanitizeKey 同构（o/r#issue#1 → o_r_issue_
     assert.equal(errorText(undefined, t), null, "无错误 → null");
     assert.equal(errorText(new Error(""), t), null, "空消息 → null");
   });
+
+  test("nextGroups：五组次序固定、空组保留；存活执行优先于阶段；失败排在等你看最上面，闸门卡最久等待优先（design-v2 §21，A1 第一批）", async () => {
+    const { nextGroups, NEXT_GROUP_ORDER } = await import("../src/client/logic.mjs");
+    const mkRun = (id, status, extra = {}) => ({ id, status, candidateKey: "", currentNodeIds: [], failedNodeIds: [], ...extra });
+    const work = { sessionId: "dsh-l:work-1", cwd: "/w", approvalPolicy: null, createdAt: "2026-11-26T00:00:00Z", updatedAt: "2026-11-26T00:00:00Z" };
+    const gateOld = c("building", { key: "a-gate-old", currentRunId: "run-ga" });
+    const gateNew = c("gating", { key: "b-gate-new", currentRunId: "run-gb" });
+    const failed = c("held", { key: "c-failed", currentRunId: "run-f" });   // 失败后引擎把阶段落到 held
+    const running = c("building", { key: "d-running", currentRunId: "run-r" });
+    const mine = c("building", { key: "e-mine", work });   // 没有存活执行、有活跃开工会话
+    const mineV = c("verifying", { key: "f-mine", work });
+    const inbox = c("inbox", { key: "g-inbox" });
+    const triaged = c("triaged", { key: "h-triaged" });
+    const gatingNoRun = c("gating", { key: "i-gating-no-run" });   // 存量「待拍板」托盘：展示归等你定（design-v2 §20 第 3 条）
+    const retryReady = c("building", { key: "j-retry", currentRunId: "run-c" });   // 取消后的重试态：可再次开工
+    const done = c("shipped", { key: "k-done", currentRunId: "run-ok" });
+    const held = c("held", { key: "l-held" });
+    const closedFailed = c("closed", { key: "m-closed", currentRunId: "run-f2" });   // 已关闭优先于失败
+    const runs = [
+      mkRun("run-ga", "waiting", { waitingSince: "2026-11-20T00:00:00Z" }),
+      mkRun("run-gb", "waiting", { waitingSince: "2026-11-22T00:00:00Z" }),
+      mkRun("run-f", "failed", { error: "boom", failedNodeIds: ["verify"] }),
+      mkRun("run-r", "running", { currentNodeIds: ["build"] }),
+      mkRun("run-c", "cancelled"),
+      mkRun("run-ok", "succeeded"),
+      mkRun("run-f2", "failed"),
+      mkRun("run-stale", "failed"),   // 没有候选指向它：旧 run 留档，不该把任何候选拉进等你看
+    ];
+    const g = nextGroups({ candidates: [mine, triaged, done, gateNew, closedFailed, inbox, held, running, gateOld, gatingNoRun, failed, retryReady, mineV], runs });
+    assert.deepEqual(NEXT_GROUP_ORDER, ["check", "decide", "working", "done", "shelved"]);
+    assert.deepEqual(g.map((x) => x.id), NEXT_GROUP_ORDER, "五组恒按固定次序返回");
+    const group = (id) => g.find((x) => x.id === id);
+    const keys = (id) => group(id).items.map((it) => it.candidate.key);
+    const kinds = (id) => group(id).items.map((it) => it.kind);
+    assert.deepEqual(keys("check"), ["c-failed", "a-gate-old", "b-gate-new"], "失败最上面，闸门卡最久等待优先");
+    assert.deepEqual(kinds("check"), ["failed", "gate", "gate"]);
+    assert.deepEqual(keys("working"), ["d-running", "e-mine", "f-mine"], "它在做在前，你在做在后");
+    assert.deepEqual(kinds("working"), ["run", "session", "session"]);
+    assert.deepEqual(keys("decide"), ["h-triaged", "g-inbox", "i-gating-no-run", "j-retry"], "保持候选原序");
+    assert.deepEqual(kinds("decide"), ["decide", "decide", "decide", "decide"]);
+    assert.deepEqual(keys("done"), ["k-done"]);
+    assert.deepEqual(keys("shelved"), ["m-closed", "l-held"]);
+    assert.equal(group("check").items[1].run, runs[0], "条目带候选当前执行的摘要（同一引用）");
+    assert.equal(group("decide").items[0].candidate, triaged, "条目带候选（同一引用）");
+    assert.equal(group("decide").items[3].run.status, "cancelled", "重试态的 run 摘要仍随条目携带");
+    const empty = nextGroups({ candidates: [], runs: [] });
+    assert.deepEqual(empty.map((x) => [x.id, x.items.length]), NEXT_GROUP_ORDER.map((id) => [id, 0]), "空输入也返回五组");
+  });
+
+  test("nextCount：角标与页头计数只算 等你看 + 等你定（D6）；needsReview 口径不动", async () => {
+    const { nextCount, nextGroups, needsReview } = await import("../src/client/logic.mjs");
+    const mkRun = (id, status, extra = {}) => ({ id, status, candidateKey: "", waitingGate: "g2", waitingGateId: "G2", failedNodeIds: [], ...extra });
+    const gate = c("building", { key: "o/r#issue#1", currentRunId: "run-g" });
+    const failed = c("held", { key: "o/r#issue#2", currentRunId: "run-f" });
+    const triaged = c("triaged", { key: "o/r#issue#3" });
+    const running = c("building", { key: "o/r#issue#4", currentRunId: "run-r" });
+    const done = c("shipped", { key: "o/r#issue#5", currentRunId: "run-ok" });   // 未确认发版：旧口径计入，新口径不计
+    const runs = [mkRun("run-g", "waiting"), mkRun("run-f", "failed"), mkRun("run-r", "running"), mkRun("run-ok", "succeeded")];
+    const candidates = [gate, failed, triaged, running, done];
+    assert.deepEqual(nextCount({ candidates, runs }), { check: 2, decide: 1, count: 3 });
+    assert.equal(nextCount({ candidates, runs }).count, nextGroups({ candidates, runs }).filter((x) => x.id === "check" || x.id === "decide").reduce((n, x) => n + x.items.length, 0), "与 nextGroups 同口径");
+    assert.deepEqual(nextCount({}), { check: 0, decide: 0, count: 0 });
+    assert.equal(needsReview({ candidates, runs }).count, 2, "旧口径不变：闸门等待 1 + 待发版 1（失败不计入）");
+  });

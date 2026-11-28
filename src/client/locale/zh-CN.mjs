@@ -186,6 +186,7 @@ export const zhCN = {
   feishu: { url: "飞书 Webhook URL", save: "保存 Webhook", saveOk: "Webhook 已保存", test: "发送测试消息", testOk: "测试消息已发送", testFail: "测试发送失败" },
   badge: { pending: "待确认 ({n})" },
   delivery: { pending: "待合并", merged: "已合并", closed: "已关闭" },
+  next: { check: "等你看", decide: "等你定", working: "在做的", done: "做完了", shelved: "先不做的", progress: "正在做：{nodes}", stop: "让它停下", openTalk: "打开对话", openedAgo: "上次打开 {t}", deliver: "交付了", wontDo: "不做了", released: "已发版" },
   batch: { selected: "已选 {n}", close: "关闭所选", override: "批量推翻（统一理由）", reasonPlaceholder: "统一理由（by:human 留痕）", done: "完成 {ok}，失败 {fail}", formValidity: "真实性", formUrgency: "紧急度", formAction: "建议动作" },
   actions: { more: "更多", triageBatch: "分诊待分诊", override: "保存人工判断", overrideGroup: "人工推翻（诚实留痕 by:human）", reason: "理由", moveTo: "移到", pass: "放行", reject: "驳回", copyPackage: "复制任务包", cancelRun: "取消执行", retryRun: "重试该节点" },
   run: {

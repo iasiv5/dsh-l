@@ -1,8 +1,8 @@
 import { makeT } from "../i18n.mjs";
-import { groupCandidates, filterCandidates, needsReview, runBlock, facetCounts, loadPins, savePins, makePinId } from "../logic.mjs";
+import { filterCandidates, nextGroups, nextCount, facetCounts, loadPins, savePins, makePinId } from "../logic.mjs";
 import { api } from "../api.mjs";
 import { badge } from "../badge.mjs";
-import { renderRow } from "./candidateRow.mjs";
+import { renderNextList, nextDetail, decorateNextRow } from "./nextRows.mjs";
 import { renderLoginGate } from "./loginGate.mjs";
 import { renderConnectionCard } from "./connectionCard.mjs";
 
@@ -37,6 +37,20 @@ const CSS = [
   ".chip.muted{color:color-mix(in srgb,currentColor 65%,transparent)}",
   ".detail{padding:8px 0 12px 44px;display:flex;flex-direction:column;gap:8px}",
   ".detail .reason{margin:0;color:color-mix(in srgb,currentColor 75%,transparent)}",
+  /* ── 新清单分组（design-v2 §21；A1 第一批）：分组头带六态点；做完了 / 先不做的 各折成一行；行内展开区的解释行、节点行、按钮行 ── */
+  ".nxgroup>h3{display:flex;align-items:center;gap:8px}",
+  ".nxfold{margin-top:12px}",
+  ".nxfold>summary{cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.02em;color:color-mix(in srgb,currentColor 72%,transparent)}",
+  ".nxfold>summary .stdot{display:inline-block;vertical-align:middle;margin-right:6px}",
+  ".nxline{color:color-mix(in srgb,currentColor 75%,transparent)}",
+  ".nxerrtext{overflow-wrap:anywhere}",
+  ".nxacts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}",
+  ".nxnote{width:100%;max-width:100%}",
+  ".nxnodes{display:flex;flex-direction:column;gap:4px}",
+  ".nxnode{display:flex;gap:6px;align-items:center}",
+  ".nxstatus{color:color-mix(in srgb,currentColor 72%,transparent)}",
+  ".nxrelease{font:inherit;font-size:11px;padding:0 7px;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:color-mix(in srgb,currentColor 72%,transparent);cursor:pointer;white-space:nowrap}",
+  ".nxrelease.is-error{color:color-mix(in srgb,#d1242f 85%,currentColor);border-color:color-mix(in srgb,#d1242f 45%,transparent)}",
   ".empty,.error{padding:24px 0;color:color-mix(in srgb,currentColor 68%,transparent)}",
   ".chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-height:24px}",
   ".intake>h3,.triage>h3{font-size:12px;font-weight:600;letter-spacing:.02em;margin:16px 0 6px;color:color-mix(in srgb,currentColor 72%,transparent)}",
@@ -280,6 +294,7 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
   let sessionsItems = [];   // Task 12：会话板块数据（GET /dsh-l/work/sessions，reload 并行拉取）
   const filters = { type: "all", repo: "all", urgency: "all", stage: "all" };   // P1-3：stage 维度
   const expanded = new Set();
+  const foldOpen = {};   // 新清单折叠行（做完了 / 先不做的）的开合：paint 全量重建后保留；内存态，不进 store
   const seenRuns = new Set();   // P0-2 unread 语义：展开过终态 run 的行记已读（内存态，页面刷新归零——有意取舍）
   const selectedKeys = new Set();   // P1-7 多选集合
   const batchForm = { open: false, validity: "medium", urgency: "P2", action: "hold", reason: "" };   // P1-7 批量推翻共享表单（P2 Task 1：闭包态，跨 paint 保留草稿）
@@ -337,9 +352,9 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
     }
     const header = el("header");
     header.append(el("h2", null, t("panelLabel")));
-    // 待确认聚合（design-v2 §13.5）：页头 badge chip（N>0 才显）+ 侧栏 label 计数（badge.count 供 index label 读取）。
-    const review = needsReview({ candidates: state?.candidates ?? [], runs: state?.runs ?? [] });
-    badge.count = review.count;
+    // 角标与页头计数（design-v2 §21 D6）：只算 等你看 + 等你定（N>0 才显页头 chip；badge.count 供侧栏 label 读取）。
+    // needsReview 是旧「待我确认」页的口径（闸门等待 + 待发版），那一页自己算，这里不再用它。
+    badge.count = nextCount({ candidates: state?.candidates ?? [], runs: state?.runs ?? [] }).count;
     const refreshLbl = busy ? t("refreshing") : t("refresh");
     const refreshBtn = el("button", null, refreshLbl);
     refreshBtn.type = "button";
@@ -570,32 +585,37 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
       }
       triage.append(emptyBox);
     } else {
-      for (const group of groupCandidates(list, t)) {
-        if (group.items.length === 0) continue;
-        const sec = el("section", "group" + (group.dim ? " dim" : ""));
-        sec.append(el("h3", null, group.label + " · " + group.items.length));
-        for (const c of group.items) {
-          const rowRun = runBlock(c, state?.runs ?? []);
-          renderRow(sec, c, t, {
-            expanded: expanded.has(c.key),
-            onToggle: (key) => {
-              if (expanded.has(key)) expanded.delete(key);
-              else {
-                expanded.add(key);
-                if (rowRun && ["succeeded", "failed", "cancelled"].includes(rowRun.status)) seenRuns.add(rowRun.id);   // P0-2 已读记账
-              }
-              paint();
-            },
-            run: rowRun,
-            seen: seenRuns.has(c.currentRunId),
-            selectable: true,
-            selected: selectedKeys.has(c.key),
-            onToggleSelect: (key) => { if (selectedKeys.has(key)) selectedKeys.delete(key); else selectedKeys.add(key); paint(); },
-            actions: extend?.rowActions ? (detail, cand) => extend.rowActions(detail, cand, { t, view, lang: getLang() }) : undefined,
-          });
-        }
-        triage.append(sec);
-      }
+      // 新清单分组（design-v2 §21；A1 第一批）：清单视图按「下一步谁动」归组，替换原六个阶段分组；
+      // 旧标签页、看板、顶部管线、筛选不动。展开区分派见 nextRows.mjs 的 nextDetail（等你定的行仍走旧 rowActions）。
+      const runs = state?.runs ?? [];
+      renderNextList(triage, nextGroups({ candidates: list, runs }), {
+        t,
+        foldOpen,
+        row: (item) => ({
+          expanded: expanded.has(item.candidate.key),
+          onToggle: (key) => {
+            if (expanded.has(key)) expanded.delete(key);
+            else {
+              expanded.add(key);
+              if (item.run && ["succeeded", "failed", "cancelled"].includes(item.run.status)) seenRuns.add(item.run.id);   // P0-2 已读记账
+            }
+            paint();
+          },
+          run: item.run,
+          seen: seenRuns.has(item.candidate.currentRunId),
+          selectable: true,
+          selected: selectedKeys.has(item.candidate.key),
+          onToggleSelect: (key) => { if (selectedKeys.has(key)) selectedKeys.delete(key); else selectedKeys.add(key); paint(); },
+        }),
+        detail: (item) => (detailEl) => nextDetail(detailEl, item, {
+          t, lang: getLang(), view, api: a, runs,
+          templates: state?.workflow?.templates ?? [],
+          rowActions: extend?.rowActions ? (detail, cand) => extend.rowActions(detail, cand, { t, view, lang: getLang() }) : undefined,
+          openWorkSession: extend?.openWorkSession,
+          nowMs: Date.now(),
+        }),
+        decorate: (rowEl, item) => decorateNextRow(rowEl, item, { t, view, api: a, nowMs: Date.now() }),
+      });
     }
     // 三视图互斥显隐（评审 P10）：清单 = 收活+分诊两板块；看板/待我确认为 M3 新视图容器（T8/T9 挂载组件）。
     const boardWrap = el("div");
