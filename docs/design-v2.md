@@ -642,7 +642,11 @@ CI、上锁与本机闸门
   `cleanEnv` / `needsCredential`（mr-open-check、deliver 沿用原环境；D62）、`cancel` 入参对象化（三处）。
   装机核验（K0 Task 11 Step 4 八步）未执行；09:03 记录时线上仍是旧包 c88f11c44c00。
   09:34 宿主重启（发起者非本会话，是否经主人同意未记录），此后 health 报 b085b5f9b22a——
-  K0 闸门与分诊摘工具、A1 新清单自该时点在线上生效。装机核验（K0 八步 + A1 8+10 步）待补。
+  K0 闸门与分诊摘工具、A1 新清单自该时点在线上生效。
+- **装机核验（2026-11-28 11:29–11:50，主人 09:34 手动重启后执行，live build b085b5f9b22a）**——取证在 .dsh-research/impl-review-scratch/（list-probe.log、k0-steps.log、a1-steps.log、截图 ui.png / list-after-open.png / narrow.png）：
+  - K0：①构建已加载 ✅（health=尾注指纹；服务 09:34:03 晚于 09:02 构建）；③分诊不带工具 ⚠️ 无 inbox 样本未实测（冒烟⑩已证摘工具顺序）；④守门测试 ⚠️ run 未到 verify（build 被拦即失败），改证 cleanEnv 形状探针：clean 环境下守门探针 exit 0、普通环境 exit 1（hosts.yml 可达）——对照双向成立；⑤被拦且认得出 ✅ 真 run 实测：build 节点调 gh → run failed + error=blocked-by-gate，history 有 gate.blocked→run.terminal，GitHub main 提交数不变（origin/main=20）；宿主日志 warn 行未出现（ctx.logger 输出去向未探明，K0 开工前确认项已声明），以 run 侧证据为准；⑥全停 ✅ alive runs=0、候选 held（失败→挂起）；⑦我来做不受约束 ✅（部分）/dsh-l/work/start 成功开会话（work- 前缀不属闸门管辖——单测+冒烟⑨），会话内实跑 gh/git 留主人；⑧cancel 实机 ⚠️ 本轮无被取消 run，单测 executor 18 条已证。宿主日志里的「重试态 another」等价、宿主重启恢复（resume）两项不在本轮。
+  - A1：①人话行 ✅ 18 行全为新句、无百分比无四枚 chip；②等你定行 ✅ 按钮 [开始, 还没选：它来做，还是你来做 ›, 先放着, 不做]（autonomy=null 不设默认）+ 理由 + 原帖链接（真 GitHub 地址）+ 更多；目录行 ⚠️ 未实测（核验后等你定组为空：#1 的 failed run 归等你看是设计语义 D26）；③先放着/不做 ✅ 同一路由真机走通（held watch:0→撤销→closed→迁回）；④新回复 ⚠️ 未实测（需真实回复）；⑤上游关闭放行卡 ⚠️ 未实测（无样本）；⑥PR 行 ⚠️ 先不做的里的 PR 走旧 rowActions 是 D18 设计语义；「等你定的 PR」无样本，split2 判据由单测覆盖；⑦旧界面 ✅ 五标签页在场、等你定展开区无旧三按钮；⑧键盘走查 ⚠️ 留主人（真焦点路径；源码 focus-after-insert 已由 impl-reviewer 核过）；⑨一键开始 ⚠️ 需真开工（主人可在场）；⑩找不到了重选 ⚠️ 单测覆盖（workspace-not-found 回落）。窄侧栏 ✅ 390 宽截图：分组与失败卡行尾完整可读、按钮无裁切（clipped=false）。
+  - 遗留待补（需主人或真样本）：K0 宿主日志 warn 去向；A1 键盘走查、一键开始、找不到了重选、有新回复、上游关闭放行卡、等你定的 PR 行、目录行实机形态。
 - A1 第一批（6c4ae91）：logic `nextGroups`/`nextCount`；`nextRows.mjs` 骨架 + 放行卡、失败区、在做的两种行、发版标记；
   workbench 清单改按「下一步谁动」分组、角标改 `nextCount`。全量 438 → 449；指纹 0c0d113684b1。
 - A1 第二批（e4f6d61）：放行卡认 `upstream-gone`（只给取消执行）；`settings.autonomy`（null/me/ask）；
