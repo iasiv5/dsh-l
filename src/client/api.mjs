@@ -33,6 +33,9 @@ export const api = {
   runGate: (runId, nodeId, decision, note = "", targetNode = null) => send("dsh-l/run/gate", { runId, nodeId, decision, note, targetNode }),
   runCancel: (runId, reason = "user") => send("dsh-l/run/cancel", { runId, reason }),
   runRetry: (runId, nodeId) => send("dsh-l/run/retry", { runId, nodeId }),
+  runDismiss: (key, runId) => send("dsh-l/run/dismiss", { key, runId }),
+  runResume: (runId) => send("dsh-l/run/resume", { runId }),
+
   releaseConfirm: (key, note = "") => send("dsh-l/release/confirm", { key, note }),
   workStart: (key, cwd = null, another = false, lang = "zh-CN", workspace = null) => send("dsh-l/work/start", { key, cwd, another, lang, workspace: workspace ?? undefined }),
   workspaceStatus: (cwd) => get("dsh-l/work/workspace-status?cwd=" + encodeURIComponent(cwd)),

@@ -1830,7 +1830,7 @@ test("nextRows 放行卡：搬自待我确认页——已等时长、上游与�
   assert.ok(text.includes(t("review.gateRejectGeneric")), "驳回后果");
   const note = byClass(detail, "nxnote")[0];
   assert.equal(note.placeholder, t("review.notePlaceholder"));
-  note.value = "LGTM";
+  note.value = "LGTM"; note.oninput();   // P-28：要改按钮随备注非空启用（FakeElement 不自动触发 input）
   click(button(detail, t("review.passBtn")));
   await settle();
   assert.deepEqual(calls, [["runGate", "run-g", "g2", "pass", "LGTM"]], "放行：runId、闸门节点、决定、备注");
@@ -1853,34 +1853,23 @@ test("nextRows 放行卡：搬自待我确认页——已等时长、上游与�
   assert.equal(detail2.children[0], err, "错误行置顶");
 });
 
-test("nextRows 失败区：错误原文 + 每个失败节点一个「重试该节点」+「取消执行」；折叠行上放行卡与失败卡各一句状态（design-v2 §21 D26，A1 第一批照现状搬）", async () => {
+test("nextRows 失败区（C 重写后）：码翻人话在卡上、原文进「更多」；折叠行上放行卡与失败卡各一句状态（design-v2 §21 C-1；A1 旧形状被本计划替换）", async () => {
   const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
   const NOW = Date.parse("2026-11-27T02:00:00Z");
-  const calls = [];
-  const api = {
-    runRetry: async (...args) => { calls.push(["runRetry", ...args]); return { ok: true }; },
-    runCancel: async (...args) => { calls.push(["runCancel", ...args]); return { ok: true }; },
-  };
+  const api = { runRetry: async () => ({ ok: true }), runCancel: async () => ({ ok: true }) };
   const ctx = { t, api, templates: [], runs: [], nowMs: NOW, view: { reload: async () => {} } };
   const cand = { key: "o/r#issue#8", repo: "o/r", number: 8, title: "t" };
-  const run = { id: "run-f", status: "failed", error: "exit 1: 存在未提交改动", failedNodeIds: ["verify", "mr-open"], nodeStatuses: [] };
+  const run = { id: "run-f", status: "failed", error: "script-failed", errorDetail: "exit 1: 存在未提交改动", failedNodeIds: ["verify"], cancelledNodeIds: [], nodeStatuses: [] };
   const detail = new FakeElement("div");
   nextDetail(detail, { kind: "failed", candidate: cand, run }, ctx);
-  assert.ok(detail.textContent.includes("exit 1: 存在未提交改动"), "错误原文在场");
-  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
-  const settle = () => new Promise((r) => setTimeout(r, 5));
-  assert.ok(button(detail, t("actions.retryRun") + " verify") && button(detail, t("actions.retryRun") + " mr-open"), "每个失败节点一个重试按钮");
-  click(button(detail, t("actions.retryRun") + " verify"));
-  await settle();
-  click(button(detail, t("actions.cancelRun")));
-  await settle();
-  assert.deepEqual(calls, [["runRetry", "run-f", "verify"], ["runCancel", "run-f", "user"]]);
+  assert.ok(detail.textContent.includes("它自己跑的测试没通过"), "码翻人话在卡上");
+  assert.equal(byClass(detail, "nxerrdetail")[0].textContent.includes("exit 1: 存在未提交改动"), true, "原文进更多细节");
   const gateRow = new FakeElement("div");
   decorateNextRow(gateRow, { kind: "gate", candidate: cand, run: { id: "run-g", status: "waiting", waitingSince: "2026-11-27T00:00:00Z" } }, ctx);
   assert.equal(byClass(gateRow, "nxstatus")[0].textContent, t("run.status.waiting") + " · " + t("review.waited").replace("{d}", "2h"), "放行卡：待你放行 · 已等多久");
   const failedRow = new FakeElement("div");
   decorateNextRow(failedRow, { kind: "failed", candidate: cand, run }, ctx);
-  assert.equal(byClass(failedRow, "nxstatus")[0].textContent, t("run.status.failed") + " · exit 1: 存在未提交改动", "失败卡：失败 · 错误原文");
+  assert.equal(byClass(failedRow, "nxstatus")[0].textContent, t("run.status.failed") + " · script-failed", "失败卡：失败 · 码");
 });
 
 test("nextRows 它在做：进度一句取自在途节点（克隆中显示克隆中）；按候选汇总各执行的会话成「打开 · 节点名」，点开走 openWorkSession；「让它停下」走取消执行（design-v2 §21 D5，A1 第一批）", async () => {
@@ -2048,7 +2037,7 @@ test("workbench 清单改按「下一步谁动」分组：等你看→等你定�
   await settle();
   assert.deepEqual(calls, [["runGate", "run-g", "g2", "pass", ""]], "点「放行」走 /dsh-l/run/gate");
   open("o/r#issue#2");
-  assert.deepEqual(buttons(detailOf("o/r#issue#2")), [t("actions.retryRun") + " verify", t("actions.cancelRun")], "失败区在等你看");
+  assert.deepEqual(buttons(detailOf("o/r#issue#2")).slice(0, 3), ["再试一次", "我来做", "不要了"], "失败卡三按钮在等你看（C Task 6）");
   open("o/r#issue#3");
   assert.deepEqual(buttons(detailOf("o/r#issue#3")).filter((x) => ["开始", "先放着", "不做"].includes(x)), ["开始", "先放着", "不做"], "等你定出开始、先放着、不做（新展开区）");
   assert.deepEqual(legacy, [], "没有哪一行再调旧 rowActions（等你定也已登记新展开区）");
@@ -2879,16 +2868,18 @@ test("朗读区逐动作（design-v2 §21 补充 A-7；D44）：每个动作读�
   // 放行卡：放行 / 驳回 / 取消执行 → 先 reload 再播报各自的句子
   btn(render(gate), t("review.passBtn")).onclick(); await wait();
   assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.pass")], "放行：先重绘再播报");
-  btn(render(gate), t("review.rejectBtn")).onclick(); await wait();
+  // C Task 7（P-28）：要改必须写一句——备注为空时按钮禁点；先填备注并触发 oninput 再点
+  { const d = render(gate); const note = byClass(d, "nxnote")[0]; note.value = "把日志打全"; note.oninput(); btn(d, t("review.rejectBtn")).onclick(); }
+  await wait();
   assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.reject")], "驳回");
   btn(render(gate), t("actions.cancelRun")).onclick(); await wait();
   assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.cancel")], "放行卡的取消执行");
   // 上游已关闭的卡：只有取消执行，也读同一句
   btn(render({ kind: "gate", candidate: cand({ history: [{ at: "h1", event: "upstream-gone", detail: "" }] }), run }), t("actions.cancelRun")).onclick(); await wait();
   assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.cancel")], "上游已关闭卡的取消执行");
-  // 失败区：重试该节点
-  btn(render({ kind: "failed", candidate: cand({ stage: "held" }), run: { ...run, status: "failed", failedNodeIds: ["verify"], error: "boom" } }), t("actions.retryRun") + " verify").onclick(); await wait();
-  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.retry")], "重试该节点");
+  // 失败区：再试一次（C Task 6：失败卡三按钮取代「重试该节点」+「取消执行」；播报仍读「已重试」）
+  btn(render({ kind: "failed", candidate: cand({ stage: "held" }), run: { ...run, status: "failed", failedNodeIds: ["verify"], error: "boom" } }), t("next.fail.retry")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.retry")], "再试一次");
   // 在做：让它停下
   btn(render({ kind: "run", candidate: cand(), run: { ...run, status: "running", waitingGate: null, waitingGateId: null, currentNodeIds: [] } }), t("next.stop")).onclick(); await wait();
   assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.cancel")], "让它停下");
@@ -2933,4 +2924,205 @@ test("rowActions 执行错误 chip 接人话（K0 留给界面的顺手件）：
   };
   assert.equal(mk("blocked-by-gate").textContent, t("errors.codes.blocked-by-gate"), "收录的码 → 人话");
   assert.equal(mk("weird-code").textContent, "weird-code", "未收录的码保持原串");
+});
+// ---- C 计划 Task 6：失败卡三按钮与被全停行（design-v2 §21 C-1/C-2；P-22/P-23/P-24/P-26）----
+test("nextRows 失败卡：普通码→再试一次（次数用完自动从头新开）；额度/限流码→晚点再试；登录码→再试一次 + 去哪登录的句子；上下文超长→我来做；我来做=dismiss 再开工会话；不要了=dismiss+closed 可撤销", async () => {
+  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
+  const calls = []; const started = []; const said = [];
+  const api = {
+    runRetry: async (...a) => { calls.push(["runRetry", ...a]); return { ok: true }; },
+    runDismiss: async (...a) => { calls.push(["runDismiss", ...a]); return { ok: true }; },
+    runStart: async (...a) => { calls.push(["runStart", ...a]); return { runId: "r2" }; },
+    stage: async (...a) => { calls.push(["stage", ...a]); return { ok: true }; },
+    verifyCredential: async () => { calls.push(["verifyCredential"]); return { ok: true }; },
+  };
+  const ctx = { t, api, lang: "zh-CN", runs: [], nowMs: 0, view: { reload: async () => {} }, announce: (m) => said.push(m), startWork: async (c) => { started.push(c.key); return { ok: true, sessionId: "s", reused: false }; } };   // announce：A2 朗读区（D44）
+  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const mk = (error) => ({ id: "run-f", candidateKey: "o/r#issue#20", status: "failed", error, errorDetail: "exit 1: x", failedNodeIds: ["verify"], cancelledNodeIds: [], nodeStatuses: [{ id: "verify", name: "verify", type: "script", status: "failed", error, errorDetail: "exit 1: x", lastText: "", artifacts: [] }] });
+  const cand = { key: "o/r#issue#20", repo: "o/r", stage: "held" };
+  const d1 = new FakeElement("div");
+  nextDetail(d1, { kind: "failed", candidate: cand, run: mk("script-failed") }, ctx);
+  assert.ok(button(d1, "再试一次") && button(d1, "我来做") && button(d1, "不要了"), "三按钮");
+  click(button(d1, "再试一次")); await settle();
+  assert.deepEqual(calls[0], ["runRetry", "run-f", "verify"], "再试一次 = 重试首个失败节点");
+  assert.equal(said.at(-1), t("announce.retry"), "再试一次播报「已重试」（A2 D44）");
+  const exhausted = { runRetry: async () => { throw new Error("attempt-exhausted"); }, stage: async (...a) => { calls.push(["stage", ...a]); return { ok: true }; }, runStart: async (...a) => { calls.push(["runStart", ...a]); return { runId: "r2" }; } };
+  const d2 = new FakeElement("div");
+  nextDetail(d2, { kind: "failed", candidate: cand, run: mk("script-failed") }, { ...ctx, api: exhausted });
+  click(button(d2, "再试一次")); await settle();
+  assert.deepEqual(calls.slice(1), [["stage", "o/r#issue#20", "triaged", ""], ["runStart", "o/r#issue#20", ""]], "次数用完：归已分诊再从头新开");
+  assert.equal(d2.children[0].style.display, "none", "不露出「次数已用完」");
+  for (const code of ["model-quota", "model-rate-limited"]) {
+    const d3 = new FakeElement("div");
+    nextDetail(d3, { kind: "failed", candidate: cand, run: mk(code) }, ctx);
+    assert.ok(button(d3, "晚点再试"), code + " 的按钮文案");
+    assert.equal(button(d3, "再试一次"), undefined);
+  }
+  // 登录码（P-26）：卡上一句告诉人去 DSH 模型设置里重新登录；不出「重新校验」（那把钥匙校验的是 GitHub 令牌），主按钮仍是再试一次
+  const d4 = new FakeElement("div");
+  nextDetail(d4, { kind: "failed", candidate: cand, run: mk("model-login-required") }, ctx);
+  assert.ok(d4.textContent.includes("模型的登录过期了。到 DSH 的模型设置里重新登录，再回来重试"), "登录码：句子告诉人去哪重新登录");
+  assert.ok(button(d4, "再试一次") && !button(d4, "重新校验"), "登录码：主按钮仍是再试一次，不出重新校验");
+  const n4 = calls.length;
+  click(button(d4, "再试一次")); await settle();
+  assert.deepEqual(calls.slice(n4), [["runRetry", "run-f", "verify"]], "登录码点再试一次 = 重试首个失败节点");
+  assert.equal(calls.some((x) => x[0] === "verifyCredential"), false, "不走凭据校验");
+  // 上下文超长：重试无用，主按钮就是我来做，不出再试一次
+  const d7 = new FakeElement("div");
+  nextDetail(d7, { kind: "failed", candidate: cand, run: mk("model-context-overflow") }, ctx);
+  assert.ok(button(d7, "我来做") && !button(d7, "再试一次") && button(d7, "不要了"), "上下文超长：我来做 + 不要了，没有再试一次");
+  click(button(d7, "我来做")); await settle();
+  assert.deepEqual(calls.at(-1), ["runDismiss", "o/r#issue#20", "run-f"], "上下文超长点我来做 = 先收掉失败执行");
+  assert.equal(said.at(-1), t("announce.done"), "我来做播报「已开工」（A2 D44）");
+  assert.deepEqual(started, ["o/r#issue#20"], "再开工会话");
+  const d5 = new FakeElement("div");
+  nextDetail(d5, { kind: "failed", candidate: cand, run: mk("script-failed") }, ctx);
+  click(button(d5, "我来做")); await settle();
+  assert.deepEqual(started, ["o/r#issue#20", "o/r#issue#20"], "再来一次：再开工会话");
+  assert.equal(calls.some((x) => x[0] === "runCancel"), false, "不再走取消执行（P-24）");
+  const n = calls.length;
+  const d6 = new FakeElement("div");
+  nextDetail(d6, { kind: "failed", candidate: cand, run: mk("script-failed") }, ctx);
+  click(button(d6, "不要了")); await settle();
+  assert.deepEqual(calls.slice(n), [["runDismiss", "o/r#issue#20", "run-f"], ["stage", "o/r#issue#20", "closed", ""]], "不要了 = dismiss + closed（P-23）");
+  assert.ok(d6.textContent.includes("已不要了"), "就地一句");
+  assert.equal(said.at(-1), t("announce.drop"), "不要了播报「已定为不做」（reload:false 也播报，A2 D44）");
+  click(button(d6, "撤销")); await settle();
+  assert.deepEqual(calls.at(-1), ["stage", "o/r#issue#20", "triaged", ""], "撤销回已分诊");
+  assert.equal(said.at(-1), t("announce.undo"), "撤销播报「已撤销」");
+});
+
+test("nextRows 失败卡 P-40：script-failed 按节点区分——verify/test 说测试没通过，其它脚本节点说「它有一步没跑过：<节点名>」；未归码原始串兜 generic", async () => {
+  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
+  const api = { runRetry: async () => ({ ok: true }) };
+  const ctx = { t, api, templates: [], runs: [], nowMs: 0, view: { reload: async () => {} } };
+  const cand = { key: "o/r#issue#9", repo: "o/r", stage: "held" };
+  const mk = (nodeId, name, error = "script-failed", errorDetail = "exit 1: x") => ({ id: "run-p40", status: "failed", error, errorDetail, failedNodeIds: [nodeId], cancelledNodeIds: [], nodeStatuses: [{ id: nodeId, name, type: "script", status: "failed", error, errorDetail, lastText: "", artifacts: [] }] });
+  const text = (run) => { const d = new FakeElement("div"); nextDetail(d, { kind: "failed", candidate: cand, run }, ctx); return d.textContent; };
+  assert.ok(text(mk("verify", "verify")).includes("它自己跑的测试没通过"), "测试脚本节点说测试没通过");
+  assert.ok(text(mk("deliver", "交付汇总")).includes("它有一步没跑过：交付汇总"), "其它脚本节点说一步没跑过");
+  assert.equal(text(mk("deliver", "交付汇总")).includes("它自己跑的测试没通过"), false);
+  assert.ok(text(mk("build", "build", "some-legacy-raw", null)).includes("它没做成，原因记在更多里"), "未归码的原始串兜底 generic（C-5）");
+});
+
+test("nextRows 被全停行：run.cancelReason=blocked-by-gate → 行尾「被全停了…」+ 展开区「继续」走 runResume（C-2/P-22）", async () => {
+  const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
+  const calls = []; const said = [];
+  const api = { runResume: async (...a) => { calls.push(["runResume", ...a]); return { ok: true }; } };
+  const ctx = { t, api, lang: "zh-CN", runs: [], nowMs: 0, view: { reload: async () => {} }, announce: (m) => said.push(m) };   // announce：A2 朗读区（D44）
+  const cand = { key: "o/r#issue#21", repo: "o/r", stage: "triaged" };
+  const run = { id: "run-s", candidateKey: cand.key, status: "cancelled", cancelReason: "blocked-by-gate", failedNodeIds: [], cancelledNodeIds: ["build"], nodeStatuses: [{ id: "build", name: "build", type: "agent", status: "cancelled", error: null, errorDetail: null, lastText: null, artifacts: [] }] };
+  const row = new FakeElement("div");
+  decorateNextRow(row, { kind: "decide", candidate: cand, run }, ctx);
+  assert.equal(byClass(row, "nxstatus").at(-1).textContent, "被全停了：另一条活想做不被允许的事", "行尾一句");
+  const detail = new FakeElement("div");
+  nextDetail(detail, { kind: "decide", candidate: cand, run }, { ...ctx, rowActions: () => {} });
+  const cont = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "继续")[0];
+  assert.ok(cont, "「继续」在场");
+  click(cont);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls, [["runResume", "run-s"]], "继续 = 免计次重派（P-22），不走 runRetry");
+  assert.equal(said.at(-1), t("announce.resumed"), "继续播报「已继续」（A2 D44）");
+});
+// ---- C 计划 Task 7：gate 卡三问 + 后果句 + 回显 + P-25 取节点 + P-43 长清单 + P-28 按钮（design-v2 §21 C-3/C-4/D27）----
+test("nextRows gate 卡三问：改了什么（lastText）、怎么验的（它自己跑的测试：通过/没通过，输出点开）、改动清单（数量，点开清单）、可以这样试、按钮下后果句、上次驳回回显", async () => {
+  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
+  const NOW = Date.parse("2026-11-27T02:00:00Z");
+  const api = { runGate: async () => ({ ok: true }), runCancel: async () => ({ ok: true }) };
+  const templates = [{ id: "loop-v1", nodes: [
+    { id: "g1", name: "G1", type: "gate" }, { id: "build", name: "build", type: "agent" }, { id: "verify", name: "verify", type: "script" },
+    { id: "diff-stat", name: "改动清单", type: "script" }, { id: "g2", name: "G2", type: "gate" }, { id: "mr-open", name: "发起 MR", type: "agent" }, { id: "deliver", name: "交付汇总", type: "script" },
+  ] }];
+  const run = { id: "run-g", candidateKey: "o/r#issue#7", templateId: "loop-v1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: "2026-11-27T00:00:00Z", currentNodeIds: ["g2"], failedNodeIds: [], rejectNote: "把日志打全",
+    nodeStatuses: [
+      { id: "build", name: "build", type: "agent", status: "succeeded", error: null, errorDetail: null, lastText: "改了胶囊刷新逻辑。\n可以这样试：打开盯盘页看刷新", artifacts: [] },
+      { id: "verify", name: "verify", type: "script", status: "succeeded", error: null, errorDetail: null, lastText: null, artifacts: ["42 passing"] },
+      { id: "diff-stat", name: "改动清单", type: "script", status: "succeeded", error: null, errorDetail: null, lastText: null, artifacts: ["src/client.ts M", "src/util.ts M", "---", "2 files changed"] },
+    ] };
+  const ctx = { t, api, templates, runs: [], nowMs: NOW, view: { reload: async () => {} } };
+  const cand = { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t" };
+  const detail = new FakeElement("div");
+  nextDetail(detail, { kind: "gate", candidate: cand, run }, ctx);
+  const text = detail.textContent;
+  assert.ok(text.includes("改了胶囊刷新逻辑。"), "改了什么=模型收尾文字");
+  assert.ok(text.includes("可以这样试：打开盯盘页看刷新"), "你可以这样试：…");
+  assert.ok(text.includes("它自己跑的测试：通过"), "怎么验的署名");
+  const out = byClass(detail, "nxtestout")[0];
+  assert.ok(out && out.textContent.includes("42 passing"), "测试输出点开才看");
+  assert.ok(text.includes("改动清单 · 2"), "改动清单先显示数量");
+  const list = byClass(detail, "nxfilelist")[0];
+  assert.ok(list && list.textContent.includes("src/client.ts M"), "点开看清单");
+  assert.ok(text.includes("推送后改动会上 GitHub，合并还是你来。"), "按钮下后果句");
+  assert.ok(text.includes("你上次说要改：把日志打全"), "上次驳回回显");
+  const failRun = { ...run, nodeStatuses: run.nodeStatuses.map((n) => n.id === "verify" ? { ...n, status: "failed", error: "script-failed", errorDetail: "exit 1", artifacts: ["1 failing"] } : n) };
+  const d2 = new FakeElement("div");
+  nextDetail(d2, { kind: "gate", candidate: cand, run: failRun }, ctx);
+  assert.ok(d2.textContent.includes("它自己跑的测试：没通过"), "没通过署名");
+  const d3 = new FakeElement("div");
+  nextDetail(d3, { kind: "gate", candidate: cand, run: { ...run, rejectNote: null } }, ctx);
+  assert.equal(d3.textContent.includes("你上次说要改："), false, "无驳回不回显");
+  const d4 = new FakeElement("div");
+  nextDetail(d4, { kind: "gate", candidate: cand, run: { ...run, nodeStatuses: run.nodeStatuses.map((n) => n.id === "verify" ? { ...n, status: "pending" } : n) } }, ctx);
+  assert.equal(d4.textContent.includes("它自己跑的测试"), false, "没跑过测试不出这一行");
+});
+
+test("nextRows gate 卡 P-25：取闸门前最后一个带收尾行的 agent 节点（DEVFLOW_LITE 取 implement，不是 design、也不是更晚的评审）；都没有收尾行时退回最后一个有文字的 agent 节点", async () => {
+  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
+  const api = { runGate: async () => ({ ok: true }), runCancel: async () => ({ ok: true }) };
+  const templates = [{ id: "devflow-lite", nodes: [
+    { id: "requirement", name: "需求", type: "gate" }, { id: "design", name: "设计", type: "agent" }, { id: "implement", name: "实现", type: "agent" }, { id: "review", name: "评审", type: "agent" }, { id: "test", name: "测试", type: "script" }, { id: "diff-stat", name: "改动清单", type: "script" }, { id: "g2", name: "G2", type: "gate" },
+  ] }];
+  const ns = [
+    { id: "design", name: "设计", type: "agent", status: "succeeded", error: null, errorDetail: null, lastText: "方案：分三步。", artifacts: [] },
+    { id: "implement", name: "实现", type: "agent", status: "succeeded", error: null, errorDetail: null, lastText: "实现了三步。\n可以这样试：跑一次启动脚本", artifacts: [] },
+    { id: "review", name: "评审", type: "agent", status: "succeeded", error: null, errorDetail: null, lastText: "评审通过。", artifacts: [] },
+  ];
+  const run = { id: "run-d", candidateKey: "o/r#issue#7", templateId: "devflow-lite", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: "2026-11-27T00:00:00Z", currentNodeIds: ["g2"], failedNodeIds: [], rejectNote: null, nodeStatuses: ns };
+  const ctx = { t, api, templates, runs: [], nowMs: 0, view: { reload: async () => {} } };
+  const cand = { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t" };
+  const detail = new FakeElement("div");
+  nextDetail(detail, { kind: "gate", candidate: cand, run }, ctx);
+  assert.ok(detail.textContent.includes("实现了三步。"), "取带收尾行的 implement");
+  assert.ok(detail.textContent.includes("可以这样试：跑一次启动脚本"));
+  assert.equal(detail.textContent.includes("评审通过。"), false, "更晚但没收尾行的评审节点不取");
+  assert.equal(detail.textContent.includes("方案：分三步。"), false, "更早的 design 不取");
+  const noTry = { ...run, nodeStatuses: ns.map((n) => n.id === "implement" ? { ...n, lastText: "实现了三步。" } : n) };
+  const d2 = new FakeElement("div");
+  nextDetail(d2, { kind: "gate", candidate: cand, run: noTry }, ctx);
+  assert.ok(d2.textContent.includes("评审通过。"), "都没有收尾行：退回最后一个有文字的 agent 节点");
+  assert.equal(d2.textContent.includes("可以这样试"), false);
+});
+
+test("nextRows gate 卡 P-43：改动清单 40 条路径（合计超过旧的 500 截断线、在放宽后的 4000 之内）数量仍是 40", async () => {
+  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
+  const files = Array.from({ length: 40 }, (_, i) => "src/client/components/deeply/nested/module-" + i + ".mjs M");   // 每条 ≈50 字符，合计 ≈2k
+  const run = { id: "run-g", candidateKey: "o/r#issue#7", templateId: "loop-v1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: "2026-11-27T00:00:00Z", currentNodeIds: ["g2"], failedNodeIds: [], rejectNote: null,
+    nodeStatuses: [{ id: "diff-stat", name: "改动清单", type: "script", status: "succeeded", error: null, errorDetail: null, lastText: null, artifacts: [files.join("\n")] }] };
+  const ctx = { t, api: { runGate: async () => ({ ok: true }), runCancel: async () => ({ ok: true }) }, templates: [{ id: "loop-v1", nodes: [] }], runs: [], nowMs: 0, view: { reload: async () => {} } };
+  const detail = new FakeElement("div");
+  nextDetail(detail, { kind: "gate", candidate: { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t" }, run }, ctx);
+  assert.ok(detail.textContent.includes("改动清单 · 40"), "数量按行计，不受 500 截断影响");
+});
+
+test("nextRows gate 卡 P-28：要改按钮备注为空（含只有空白）时禁点，输入后启用；禁点时点击不触达路由；放行不受影响", async () => {
+  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
+  const calls = [];
+  const api = { runGate: async (...a) => { calls.push(a); return { ok: true }; }, runCancel: async () => ({ ok: true }) };
+  const ctx = { t, api, templates: [{ id: "loop-v1", nodes: [] }], runs: [], nowMs: 0, view: { reload: async () => {} } };
+  const detail = new FakeElement("div");
+  nextDetail(detail, { kind: "gate", candidate: { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t" }, run: { id: "run-g", candidateKey: "o/r#issue#7", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: "2026-11-27T00:00:00Z", currentNodeIds: ["g2"], failedNodeIds: [], rejectNote: null, nodeStatuses: [] } }, ctx);
+  const button = (label) => find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
+  const reject = button(t("review.rejectBtn"));
+  assert.equal(reject.disabled, true, "备注为空：要改禁点");
+  click(reject); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(calls.length, 0, "禁点时不触达路由");
+  const note = byClass(detail, "nxnote")[0];
+  note.value = "把日志打全"; note.oninput();
+  assert.equal(reject.disabled, false, "输入后启用");
+  click(reject); await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls[0], ["run-g", "g2", "reject", "把日志打全"]);
+  note.value = "   "; note.oninput();
+  assert.equal(reject.disabled, true, "只有空白也算没写");
+  assert.equal(button(t("review.passBtn")).disabled, false, "放行不受备注影响");
 });

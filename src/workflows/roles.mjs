@@ -3,11 +3,11 @@
 // devflow 三角色 prompt 为中文精简自写（不逐字拷 LoopForge 文本）。
 export const BUILTIN_ROLES = {
   "loop-builder": { id: "loop-builder", name: "Loop 构建者", description: "loop-v1 build 节点执行者", executionPolicy: "auto", builtin: true,
-    prompt: "你是实现工程师：只在当前工作区内修改代码，遵循任务包的 constraints 与 DoD；完成后确保测试通过，并把本轮改动 commit 到当前分支（不推送、不碰主分支）。" },
+    prompt: "你是实现工程师：只在当前工作区内修改代码，遵循任务包的 constraints 与 DoD；完成后确保测试通过，并把本轮改动 commit 到当前分支（不推送、不碰主分支）。收尾时在回复最后一行单独写一行『可以这样试：<维护者验证这个改动的一步>』。" },
   "devflow-architect": { id: "devflow-architect", name: "架构师", description: "根据已确认需求生成技术方案和执行计划", executionPolicy: "ask", builtin: true,
     prompt: "你是架构师：分析需求，产出技术方案与改动清单（文件/接口/测试点）。" },
   "devflow-developer": { id: "devflow-developer", name: "开发者", description: "实施已批准方案并自测", executionPolicy: "ask", builtin: true,
-    prompt: "你是开发者：按方案实现代码，完成后自测并汇报变更，并把本轮改动 commit 到当前分支（不推送、不碰主分支）。" },
+    prompt: "你是开发者：按方案实现代码，完成后自测并汇报变更，并把本轮改动 commit 到当前分支（不推送、不碰主分支）。收尾时在回复最后一行单独写一行『可以这样试：<维护者验证这个改动的一步>』。" },
   "devflow-code-reviewer": { id: "devflow-code-reviewer", name: "代码审查员", description: "独立审查已完成实现", executionPolicy: "ask", builtin: true,
     prompt: "你是代码审查员：独立审查实际 diff，给出通过/驳回结论与理由。" },
   "mr-opener": { id: "mr-opener", name: "MR 发起者", description: "推送工作分支并发起 MR（幂等复用）", executionPolicy: "auto", builtin: true,

@@ -78,19 +78,19 @@ test("verify 失败回炉 build，第 4 次超限 run failed", () => {
   assert.match(run.nodeStates.verify.error, /again/);
 });
 test("advanceRun ready 化：终态前 run 保持 running（评审 R4 采纳·拆例①）", () => {
-  let run = mkRun({ g1: "succeeded", build: "succeeded", verify: "succeeded", g2: "succeeded", "mr-open": "succeeded", "mr-push-check": "succeeded", "mr-open-check": "succeeded" });   // M6 三件套补态
+  let run = mkRun({ g1: "succeeded", build: "succeeded", verify: "succeeded", g2: "succeeded", "mr-open": "succeeded", "mr-push-check": "succeeded", "mr-open-check": "succeeded", "diff-stat": "succeeded" });   // M6 三件套补态
   run = advanceRun(run);
   assert.equal(run.nodeStates.deliver.status, "ready");   // ready 即待执行（M2 执行器接手）
   assert.equal(run.status, "running");                    // deliver 未跑完，run 不终态
   const sum = summarizeRun({ ...run, id: "r1", candidateKey: "k" });
-  assert.deepEqual(sum, { id: "r1", candidateKey: "k", status: "running", waitingGate: null, waitingGateId: null, currentNodeIds: ["deliver"], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: null, error: null, waitingSince: null, history: [], sessions: [], nodeStatuses: LOOP_V1.nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, status: n.id === "deliver" ? "ready" : "succeeded", error: null, artifacts: [] })) });   // P1：summarizeRun 增三字段（waitingSince/history/nodeStatuses），形状断言随语义更新
+  assert.deepEqual(sum, { id: "r1", candidateKey: "k", status: "running", cancelReason: null, rejectNote: null, waitingGate: null, waitingGateId: null, currentNodeIds: ["deliver"], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: null, error: null, errorDetail: null, waitingSince: null, history: [], sessions: [], nodeStatuses: LOOP_V1.nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, status: n.id === "deliver" ? "ready" : "succeeded", error: null, errorDetail: null, lastText: null, artifacts: [] })) });   // P1：summarizeRun 增三字段（waitingSince/history/nodeStatuses），形状断言随语义更新；C Task 2：+cancelReason/errorDetail
 });
 test("advanceRun 终态：全 succeeded 才收口（评审 R4 采纳·拆例②）", () => {
-  let run = mkRun({ g1: "succeeded", build: "succeeded", verify: "succeeded", g2: "succeeded", "mr-open": "succeeded", "mr-push-check": "succeeded", "mr-open-check": "succeeded", deliver: "succeeded" });   // M6 三件套补态
+  let run = mkRun({ g1: "succeeded", build: "succeeded", verify: "succeeded", g2: "succeeded", "mr-open": "succeeded", "mr-push-check": "succeeded", "mr-open-check": "succeeded", "diff-stat": "succeeded", deliver: "succeeded" });   // M6 三件套补态
   run = advanceRun(run);
   assert.equal(run.status, "succeeded");
   const sum = summarizeRun({ ...run, id: "r1", candidateKey: "k" });
-  assert.deepEqual(sum, { id: "r1", candidateKey: "k", status: "succeeded", waitingGate: null, waitingGateId: null, currentNodeIds: [], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: null, error: null, waitingSince: null, history: [], sessions: [], nodeStatuses: LOOP_V1.nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, status: "succeeded", error: null, artifacts: [] })) });   // P1：summarizeRun 增三字段，形状断言随语义更新
+  assert.deepEqual(sum, { id: "r1", candidateKey: "k", status: "succeeded", cancelReason: null, rejectNote: null, waitingGate: null, waitingGateId: null, currentNodeIds: [], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: null, error: null, errorDetail: null, waitingSince: null, history: [], sessions: [], nodeStatuses: LOOP_V1.nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, status: "succeeded", error: null, errorDetail: null, lastText: null, artifacts: [] })) });   // P1：summarizeRun 增三字段，形状断言随语义更新；C Task 2：+cancelReason/errorDetail
 });
 test("summarizeRun.cancelledNodeIds + templateId（M7 T5/评审 D3/D6）", () => {
   const run = mkRun({ g1: "succeeded", build: "cancelled", verify: "cancelled" }, { id: "r9", candidateKey: "k", status: "cancelled", waitingGate: null, templateId: "loop-v1" });
@@ -169,10 +169,10 @@ test("summarizeRun P1 三新字段：waitingSince 按 status 收口 / history �
   assert.equal(sum.history.length, 20);
   assert.equal(sum.history[0].event, "e1", "slice(-20) 丢最老一条");
   assert.deepEqual(sum.nodeStatuses, [
-    { id: "g1", name: "G1", type: "gate", status: "succeeded", error: null, artifacts: [] },
-    { id: "build", name: "build", type: "agent", status: "failed", error: "boom", artifacts: [] },
-    { id: "verify", name: "verify", type: "script", status: "pending", error: null, artifacts: [] },
-    { id: "g2", name: "G2", type: "gate", status: "waiting", error: null, artifacts: [] },
+    { id: "g1", name: "G1", type: "gate", status: "succeeded", error: null, errorDetail: null, lastText: null, artifacts: [] },
+    { id: "build", name: "build", type: "agent", status: "failed", error: "boom", errorDetail: null, lastText: null, artifacts: [] },
+    { id: "verify", name: "verify", type: "script", status: "pending", error: null, errorDetail: null, lastText: null, artifacts: [] },
+    { id: "g2", name: "G2", type: "gate", status: "waiting", error: null, errorDetail: null, lastText: null, artifacts: [] },
   ]);
   const done = summarizeRun({ ...run, status: "succeeded", waitingGate: null });
   assert.equal(done.waitingSince, null, "非 waiting 态恒 null（rev-plan S1 收口）");
@@ -201,4 +201,17 @@ test("summarizeRun：sessions 取 sessionLog 倒序并补节点名；无 session
   assert.deepEqual(summarizeRun(run).sessions, [{ nodeId: "mr-open", nodeName: "发起 MR", sessionId: "dsh-l:run:r1:mr-open:2", at: "t2" }, { nodeId: "build", nodeName: "build", sessionId: "dsh-l:run:r1:build:2", at: "t1" }]);
   const { sessionLog, ...legacy } = run;
   assert.deepEqual(summarizeRun(legacy).sessions.map((x) => x.sessionId), ["dsh-l:run:r1:mr-open:2", "dsh-l:run:r1:build:2"]);
+});
+// ---- C 计划 Task 5（P-43）：diff-stat 首条工件投影放宽到 4000，统计行不受 500 截断 ----
+test("summarizeRun 工件投影：diff-stat 首条放宽到 4000，其它节点与第二条仍 500；lastText 随节点投影", () => {
+  const long = "x".repeat(4500);
+  const run = mkRun({ "diff-stat": "succeeded", verify: "succeeded" }, { id: "r43", candidateKey: "k" });
+  run.nodeStates["diff-stat"].artifacts = [long, long];
+  run.nodeStates.verify.artifacts = [long];
+  run.nodeStates.verify.lastText = "改了 X。";
+  const by = (id) => summarizeRun(run).nodeStatuses.find((n) => n.id === id);
+  assert.equal(by("diff-stat").artifacts[0].length, 4000, "diff-stat 首条 4000");
+  assert.equal(by("diff-stat").artifacts[1].length, 500, "第二条仍 500");
+  assert.equal(by("verify").artifacts[0].length, 500, "其它节点仍 500");
+  assert.equal(by("verify").lastText, "改了 X。", "lastText 投影");
 });

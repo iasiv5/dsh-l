@@ -54,7 +54,7 @@ test("stripCells：前环计数 + 环内模板节点全灰", () => {
   assert.equal(out.pre[0].count, 2);   // stageCounts.ingest = all.length（logic.mjs:38，评审 R5 采纳）
   assert.equal(out.pre[1].count, 1);   // backlog = stage==="inbox" 计数（logic.mjs:39）
   assert.equal(out.fallback, false);
-  assert.deepEqual(out.loop.map((n) => n.id), ["g1", "build", "verify", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);   // M6 三件套
+  assert.deepEqual(out.loop.map((n) => n.id), ["g1", "build", "verify", "diff-stat", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);   // M6 三件套
   assert.ok(out.loop.every((n) => n.dim === true));   // M1 无执行器，环内恒灰
 });
 test("stripCells 多模板（M7 T7/§18.6 最小形）：按活跃 run templateId 匹配管线", () => {
@@ -62,11 +62,11 @@ test("stripCells 多模板（M7 T7/§18.6 最小形）：按活跃 run templateI
   const workflow = { templates: [meta(LOOP_V1), meta(DEVFLOW_LITE)] };
   const runs = [{ id: "r1", templateId: "devflow-lite", status: "running", currentNodeIds: ["design"] }];
   const out = stripCells({ candidates: [], workflow, runs });
-  assert.deepEqual(out.loop.map((n) => n.id), ["requirement", "design", "implement", "review", "test", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);
+  assert.deepEqual(out.loop.map((n) => n.id), ["requirement", "design", "implement", "review", "test", "diff-stat", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);
   assert.equal(out.loop.find((n) => n.id === "design").count, 1);   // 在途计数随匹配模板
   // 无活跃 run → 回退 templates[0]
   const out0 = stripCells({ candidates: [], workflow, runs: [] });
-  assert.deepEqual(out0.loop.map((n) => n.id), ["g1", "build", "verify", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);
+  assert.deepEqual(out0.loop.map((n) => n.id), ["g1", "build", "verify", "diff-stat", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);
 });
 test("stripCells：无 workflow meta 回退旧 7 段", () => {
   const out = stripCells({ candidates: [], workflow: null });
@@ -213,12 +213,12 @@ test("gateWaitInfo：waitingGate 前后节点按模板序推导；gateId 取 wai
   const run = { waitingGate: "g2", waitingGateId: "G2", failedNodeIds: [], cancelledNodeIds: [] };
   const info = gateWaitInfo({ run, template: tpl });
   assert.equal(info.gateId, "G2");
-  assert.deepEqual(info.upstreamNames, ["build", "verify"]);
+  assert.deepEqual(info.upstreamNames, ["build", "verify", "改动清单"]);   // C Task 5：diff-stat 也在 g2 上游（按模板序）
   assert.ok(info.nextNames.includes("发起 MR"), "后续节点含发起 MR");
   const g1 = gateWaitInfo({ run: { waitingGate: "g1", waitingGateId: "G1", failedNodeIds: [], cancelledNodeIds: [] }, template: tpl });
   assert.deepEqual(g1.upstreamNames, []);
   const failed = gateWaitInfo({ run: { waitingGate: "g2", waitingGateId: "G2", failedNodeIds: ["build"], cancelledNodeIds: [] }, template: tpl });
-  assert.deepEqual(failed.upstreamNames, ["verify"], "failed 节点不计入已完成上游");
+  assert.deepEqual(failed.upstreamNames, ["verify", "改动清单"], "failed 节点不计入已完成上游");
   assert.deepEqual(gateWaitInfo({ run: { waitingGate: "g2", waitingGateId: "G2" }, template: null }).upstreamNames, []);
   assert.deepEqual(gateWaitInfo({ run: { waitingGate: "ghost", waitingGateId: null }, template: tpl }).nextNames, []);
 });

@@ -60,9 +60,9 @@ test("runTriage：别的会话事件不算；中断消息不取", async () => {
 });
 test("runTriage：非 completed → failed；超时 → timeout", async () => {
   const aborted = fakeWorld(() => [{ type: "turn/end", data: { reason: { kind: "aborted" } } }]);
-  assert.equal((await runTriage(aborted, { candidates: [cand], lang: "zh-CN" })).failed, "turn-end:aborted");
+  assert.equal((await runTriage(aborted, { candidates: [cand], lang: "zh-CN" })).failed, "model-no-reply");   // C Task 4：归码
   const silent = fakeWorld(() => []);
-  assert.equal((await runTriage(silent, { candidates: [cand], lang: "zh-CN", timeoutMs: 0 })).failed, "timeout");
+  assert.equal((await runTriage(silent, { candidates: [cand], lang: "zh-CN", timeoutMs: 0 })).failed, "agent-timeout");   // C Task 4：归码
 });
 test("runTriage：超过 10 条抛错", async () => {
   await assert.rejects(runTriage(fakeWorld(() => []), { candidates: Array(11).fill(cand), lang: "zh-CN" }), /limit/);
@@ -141,7 +141,7 @@ test("runTriage：结束即归档（先归档后 dispose），超时路径同样
   assert.equal(done.ops[1][0], "dispose");
   const silent = mk(() => []);   // 静默 world：不发任何事件 → timeout 路径
   const r2 = await runTriage(silent.w, { candidates: [cand], lang: "zh-CN", timeoutMs: 0 });
-  assert.equal(r2.failed, "timeout");
+  assert.equal(r2.failed, "agent-timeout");   // C Task 4：归码
   assert.deepEqual(silent.ops.map((o) => o[0]), ["archive", "dispose"]);
 });
 
@@ -150,6 +150,22 @@ test("runTriage：超时取消时 cancel 收到 { kind: 'hook', reason }，不�
   const w = fakeWorld(() => []);
   const base = w.createAgent;
   w.createAgent = async (sessionId) => { const h = await base(sessionId); h.agent.cancel = async (c) => { w.cancelled = c; }; return h; };
-  assert.equal((await runTriage(w, { candidates: [cand], lang: "zh-CN", timeoutMs: 0 })).failed, "timeout");
+  assert.equal((await runTriage(w, { candidates: [cand], lang: "zh-CN", timeoutMs: 0 })).failed, "agent-timeout");   // C Task 4：归码
   assert.deepEqual(w.cancelled, { kind: "hook", reason: "dsh-l triage timeout" });
+});
+// ---- C 计划 Task 4：分诊失败归码（design-v2 §21 C-5）——读侧与执行侧同一张表 ----
+test("runTriage 失败归码：timeout→agent-timeout、turn-end→model-no-reply、parse-failed→triage-parse-failed", async () => {
+  const w1 = fakeWorld(() => []);
+  assert.equal((await runTriage(w1, { candidates: [cand], lang: "zh-CN", timeoutMs: 0 })).failed, "agent-timeout");
+  const w2 = fakeWorld(() => [{ type: "turn/end", data: { reason: { kind: "blocked" } } }]);
+  assert.equal((await runTriage(w2, { candidates: [cand], lang: "zh-CN" })).failed, "model-no-reply");
+  const w3 = fakeWorld(() => [msg("不是 json 围栏"), { type: "turn/end", data: { reason: { kind: "completed" } } }]);
+  assert.equal((await runTriage(w3, { candidates: [cand], lang: "zh-CN" })).failed, "triage-parse-failed");
+});
+
+test("runTriage：turn/end 带 reason.error.code 的额度码/登录码经 classifyFailure 同表归码（P-21）", async () => {
+  const quota = fakeWorld(() => [msg("x"), { type: "turn/end", data: { reason: { kind: "error", error: { code: "QUOTA", message: "quota" } } } }]);
+  assert.equal((await runTriage(quota, { candidates: [cand], lang: "zh-CN" })).failed, "model-quota");
+  const login = fakeWorld(() => [msg("x"), { type: "turn/end", data: { reason: { kind: "error", error: { code: "ACCOUNT_SIGN_IN_REQUIRED", message: "login" } } } }]);
+  assert.equal((await runTriage(login, { candidates: [cand], lang: "zh-CN" })).failed, "model-login-required");
 });

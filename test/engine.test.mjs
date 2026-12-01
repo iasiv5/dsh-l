@@ -65,6 +65,7 @@ test("全链：build(agent)→verify(script)→G2 挂起→pass→deliver→run 
   assert.equal(nodeState(store, runId, "verify"), "running");
   executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] });
   await drain();
+  executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "src/b.ts A", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   assert.equal(nodeState(store, runId, "g2"), "waiting");
   assert.equal(store.getCandidate(key).stage, "gating");
   engine.applyGateDecision(runId, "g2", "pass");
@@ -183,7 +184,7 @@ test("M7 T4 断言①：回炉成功后 error=null（评审建议9——成功�
   executor.inflight.get(runId + ":verify").resolve({ ok: false, error: "red v1", artifacts: [] }); await drain();
   assert.equal(store.getRun(runId).nodeStates.verify.error, "red v1");   // 失败态 error 在位
   executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
-  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   assert.equal(nodeState(store, runId, "verify"), "succeeded");
   assert.equal(store.getRun(runId).nodeStates.verify.error, null);   // M7 断言①：成功清 stale error（现状残留 "red v1" → 红）
 });
@@ -193,7 +194,7 @@ test("钉例②retry：failed run → retryNode → attempt+1 → ready 且 run.
   const { runId } = engine.startRun(key, {});
   await drain();
   executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
-  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   engine.applyGateDecision(runId, "g2", "pass"); await drain();
   executor.inflight.get(runId + ":mr-open").resolve({ ok: true, error: null, artifacts: [] }); await drain();
   executor.inflight.get(runId + ":mr-push-check").resolve({ ok: true, error: null, artifacts: [] }); await drain();
@@ -231,7 +232,7 @@ test("钉例⑤failed run 上重试 succeeded 节点 → 节点级守卫 409（�
   const { runId } = engine.startRun(key, {});
   await drain();
   executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
-  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   engine.applyGateDecision(runId, "g2", "pass"); await drain();
   executor.inflight.get(runId + ":mr-open").resolve({ ok: true, error: null, artifacts: [] }); await drain();
   executor.inflight.get(runId + ":mr-push-check").resolve({ ok: true, error: null, artifacts: [] }); await drain();
@@ -267,7 +268,7 @@ test("recover：run.status=running 但无 running 节点的窄窗状态也被拾
   const { runId } = engine.startRun(key, {});
   await drain();
   executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
-  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   engine.applyGateDecision(runId, "g2", "pass"); await drain();
   executor.inflight.get(runId + ":mr-open").resolve({ ok: true, error: null, artifacts: [] }); await drain();
   executor.inflight.get(runId + ":mr-push-check").resolve({ ok: true, error: null, artifacts: [] }); await drain();
@@ -297,7 +298,7 @@ test("emit：G2 挂起与 run failed 各一条；成功路径零通知", async (
   await drain();
   executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
   assert.deepEqual(events.map((e) => e.type), []);   // 评审 P3①：成功零通知断言前移——此时 verify 在跑、闸未到达
-  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   const gateEvt = events.find((e) => e.type === "gate");
   assert.equal(gateEvt.nodeId, "g2");   // 评审 P3②：nodeId=闸节点 id，与 waitingGate/api.runGate 同域
   engine.applyGateDecision(runId, "g2", "pass");
@@ -342,6 +343,7 @@ test("devflow-lite 全链钉例（M4 T8）：requirement(gate)→design→implem
   executor.inflight.get(runId + ":review").resolve({ ok: true, error: null, artifacts: [] }); await drain();
   assert.equal(nodeState(store, runId, "test"), "running");
   executor.inflight.get(runId + ":test").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   assert.equal(nodeState(store, runId, "g2"), "waiting");
   engineDev.applyGateDecision(runId, "g2", "pass");
   await drain();
@@ -370,7 +372,7 @@ test("M6 钉例(a)：mr-push-check 失败 → build 重臂 + 后代 skipped（�
   const { runId } = engine.startRun("o/r#issue#1", {});
   await drain();
   executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
-  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   engine.applyGateDecision(runId, "g2", "pass"); await drain();
   executor.inflight.get(runId + ":mr-open").resolve({ ok: true, error: null, artifacts: [] }); await drain();
   executor.inflight.get(runId + ":mr-push-check").resolve({ ok: false, error: "存在未提交改动: x.ts", artifacts: [] }); await drain();
@@ -388,14 +390,14 @@ test("M6 钉例(b)：全链恢复——build 重跑 → skipped 重激活 → g2
   const { runId } = engine.startRun("o/r#issue#1", {});
   await drain();
   executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
-  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   engine.applyGateDecision(runId, "g2", "pass"); await drain();
   executor.inflight.get(runId + ":mr-open").resolve({ ok: true, error: null, artifacts: [] }); await drain();
   executor.inflight.get(runId + ":mr-push-check").resolve({ ok: false, error: "存在未提交改动", artifacts: [] }); await drain();
   // build 重跑（带反馈）→ verify 重走 → g2 重过（人工）→ 三件 → deliver
   executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
   assert.equal(nodeState(store, runId, "verify"), "running");   // skipped 重激活
-  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   assert.equal(nodeState(store, runId, "g2"), "waiting");   // 人工重放行（§17.9 语义明示）
   engine.applyGateDecision(runId, "g2", "pass"); await drain();
   executor.inflight.get(runId + ":mr-open").resolve({ ok: true, error: null, artifacts: [] }); await drain();
@@ -412,7 +414,7 @@ test("M6 钉例(c)：mr-open 失败（maxReworks:2，评审 R2）→ rework 回 
   const { runId } = engine.startRun("o/r#issue#1", {});
   await drain();
   executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
-  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   engine.applyGateDecision(runId, "g2", "pass"); await drain();
   executor.inflight.get(runId + ":mr-open").resolve({ ok: false, error: "gh: 凭据无效", artifacts: [] }); await drain();
   assert.equal(store.getRun(runId).status, "running");   // 首败在预算内（R2 修复前此处即 failed）
@@ -423,7 +425,7 @@ test("M6 钉例(d)：rework 反馈文本进 build prompt（upstreamOf error 优�
   const { runId } = engine.startRun("o/r#issue#1", {});
   await drain();
   executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
-  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
   engine.applyGateDecision(runId, "g2", "pass"); await drain();
   executor.inflight.get(runId + ":mr-open").resolve({ ok: true, error: null, artifacts: [] }); await drain();
   executor.inflight.get(runId + ":mr-push-check").resolve({ ok: false, error: "存在未提交改动: a.ts", artifacts: [] }); await drain();
@@ -440,13 +442,13 @@ test("run.history：run.started / node.start / node.done / gate.arrive / gate.pa
   const { runId } = engine.startRun("o/r#issue#1", {});
   const ev = (name) => store.getRun(runId).history.filter((h) => h.event === name);
   await drain();
-  for (const node of ["build", "verify"]) { executor.inflight.get(runId + ":" + node).resolve({ ok: true, error: null, artifacts: [] }); await drain(); }
+  for (const node of ["build", "verify", "diff-stat"]) { executor.inflight.get(runId + ":" + node).resolve({ ok: true, error: null, artifacts: [] }); await drain(); }
   assert.equal(ev("gate.arrive").length, 1); assert.equal(ev("gate.arrive")[0].detail, "g2");
   engine.applyGateDecision(runId, "g2", "pass"); await drain();
   for (const node of ["mr-open", "mr-push-check", "mr-open-check", "deliver"]) { executor.inflight.get(runId + ":" + node).resolve({ ok: true, error: null, artifacts: [] }); await drain(); }
   assert.equal(ev("run.started").length, 1); assert.ok(ev("run.started")[0].detail.startsWith("loop-v1 " + runId));
-  assert.equal(ev("node.start").length, 6); assert.equal(ev("node.start")[0].detail, "build attempt=1");
-  assert.equal(ev("node.done").length, 6); assert.equal(ev("node.done")[0].detail, "build ok");
+  assert.equal(ev("node.start").length, 7); assert.equal(ev("node.start")[0].detail, "build attempt=1");   // C Task 5：+diff-stat
+  assert.equal(ev("node.done").length, 7); assert.equal(ev("node.done")[0].detail, "build ok");   // C Task 5：+diff-stat
   assert.equal(ev("gate.pass")[0].detail, "g2"); assert.equal(ev("node.rework").length, 0);
   assert.equal(ev("run.terminal").length, 1); assert.equal(ev("run.terminal")[0].detail, "succeeded");
 });
@@ -470,9 +472,9 @@ test("run.history：G1 驳回经 applyGateDecision 取消 run → gate.reject �
   const { runId } = engine.startRun("o/r#issue#1", {});
   const ev = (name) => store.getRun(runId).history.filter((h) => h.event === name);
   await drain();
-  engine.applyGateDecision(runId, "g1", "reject");
+  engine.applyGateDecision(runId, "g1", "reject", null, "不做");   // C Task 3（P-28）：驳回必须带一句
   assert.equal(store.getRun(runId).status, "cancelled");
-  assert.equal(ev("gate.reject").length, 1); assert.equal(ev("gate.reject")[0].detail, "g1");
+  assert.equal(ev("gate.reject").length, 1); assert.equal(ev("gate.reject")[0].detail, "g1 | note:不做");   // C Task 3：历史带备注
   assert.equal(ev("run.terminal").length, 1); assert.equal(ev("run.terminal")[0].detail, "cancelled (g1-rejected)");
 });
 
@@ -481,7 +483,7 @@ test("deliver 成功 → 来源候选 delivery 记 PR 号与链接；链接仓�
     const { store, engine, executor } = setup();
     const { runId } = engine.startRun("o/r#issue#1", {});
     await drain();
-    for (const node of ["build", "verify"]) { executor.inflight.get(runId + ":" + node).resolve({ ok: true, error: null, artifacts: [] }); await drain(); }
+    for (const node of ["build", "verify", "diff-stat"]) { executor.inflight.get(runId + ":" + node).resolve({ ok: true, error: null, artifacts: [] }); await drain(); }
     engine.applyGateDecision(runId, "g2", "pass"); await drain();
     for (const node of ["mr-open", "mr-push-check", "mr-open-check"]) { executor.inflight.get(runId + ":" + node).resolve({ ok: true, error: null, artifacts: [] }); await drain(); }
     executor.inflight.get(runId + ":deliver").resolve({ ok: true, error: null, artifacts: ["url title state\n" + lastLine] });
@@ -519,4 +521,124 @@ test("blockByGate：肇事节点记 failed(blocked-by-gate)、本 run 失败且�
   assert.equal(s.store.getCandidate("o/r#issue#2").stage, "triaged", "取消 → 已分诊");
   assert.equal(events.filter((e) => e.type === "failed" && e.runId === runId && e.nodeId === "build" && e.error === "blocked-by-gate").length, 1, "failed 通知一条");
   assert.deepEqual(engine.blockByGate(runId, "build", "blocked-by-gate"), [], "已终态：不动");
+});
+// ---- C 计划 Task 2：clone 归码、errorDetail 落节点与投影（design-v2 §21 C-5/C-2）----
+test("clone 失败归码：build 节点 error=clone-failed、errorDetail 保留原始串；failed 事件 error=clone-failed", async () => {
+  const events = [];
+  const s = setup({ failClone: true });
+  const engine = makeEngine({ store: s.store, workspace: s.workspace, executor: s.executor, now: () => new Date(), concurrencyOf: () => 2, emit: (e) => { events.push(e); } });
+  const { runId } = engine.startRun("o/r#issue#1", {});
+  await drain(); await drain();
+  const run = s.store.getRun(runId);
+  assert.deepEqual([run.status, run.nodeStates.build.error, run.nodeStates.build.errorDetail], ["failed", "clone-failed", "workspace clone: clone down"]);
+  assert.equal(events.at(-1).error, "clone-failed");
+});
+
+test("upstreamOf 读 errorDetail 优先：回炉反馈保留原始串（C-5：摘要=码，反馈要原文）", async () => {
+  const { store, engine, executor } = setup();
+  const key = "o/r#issue#1";
+  const { runId } = engine.startRun(key, {});
+  await drain();
+  executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: false, error: "script-failed", errorDetail: "exit 1: 存在未提交改动\n", artifacts: [] }); await drain();
+  assert.equal(nodeState(store, runId, "build"), "running");
+  assert.ok(executor.lastArgs.upstream.some((u) => u.node === "verify" && u.text.includes("exit 1: 存在未提交改动")), "反馈拿的是 errorDetail 原文，不是码");
+  assert.ok(!executor.lastArgs.upstream.some((u) => u.node === "verify" && u.text === "script-failed"), "码不进反馈");
+});
+
+test("summarizeRun：投影 cancelReason 与 errorDetail（C-2 行文案与失败卡「更多」的数据源）", async () => {
+  const { summarizeRun } = await import("../src/engine/scheduler.mjs");
+  const run = { id: "r", candidateKey: "k", status: "cancelled", cancelReason: "blocked-by-gate", waitingGate: null,
+    nodeStates: { build: { status: "failed", error: "blocked-by-gate", errorDetail: "blocked-by-gate: 工具不在放行清单里：gh", attempt: 1, reworkCount: 0 } },
+    snapshot: { nodes: [{ id: "build", name: "build", type: "agent" }], edges: [] }, history: [] };
+  const s = summarizeRun(run);
+  assert.equal(s.cancelReason, "blocked-by-gate");
+  assert.equal(s.nodeStatuses[0].errorDetail, "blocked-by-gate: 工具不在放行清单里：gh");
+  assert.equal(s.errorDetail, "blocked-by-gate: 工具不在放行清单里：gh", "顶层 errorDetail=首个失败节点的细节");
+  const ok = summarizeRun({ ...run, status: "succeeded", cancelReason: undefined, nodeStates: { build: { status: "succeeded", error: null } } });
+  assert.deepEqual([ok.cancelReason, ok.errorDetail, ok.nodeStatuses[0].errorDetail], [null, null, null], "无失败/无原因时三个新字段都是 null");
+});
+// ---- C 计划 Task 3：驳回备注通路 + P-28 引擎层断言（design-v2 §21 C-3/D27）----
+test("applyGateDecision：驳回备注 → run.rejectNote + 下一轮构建拿到 rejectNote + 历史留痕；pass 清掉；空白驳回引擎层抛 gate-note-required（P-28）", async () => {
+  const { store, engine, executor } = setup();
+  const { runId } = engine.startRun("o/r#issue#1", {});
+  await drain();
+  executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
+  assert.equal(nodeState(store, runId, "g2"), "waiting", "build/verify 过后停在 G2");
+  // P-28 引擎层：驳回没备注 → 抛 gate-note-required，且什么都没动
+  assert.throws(() => engine.applyGateDecision(runId, "g2", "reject", null, "   "), /gate-note-required/);
+  assert.equal(nodeState(store, runId, "g2"), "waiting", "空白驳回不生效");
+  assert.equal(store.getRun(runId).rejectNote, undefined, "空白驳回不落备注");
+  // 带备注驳回：落 run、交下一轮构建、历史留痕
+  engine.applyGateDecision(runId, "g2", "reject", null, "  把日志打全  "); await drain();
+  assert.equal(store.getRun(runId).rejectNote, "把日志打全", "去首尾空白");
+  assert.equal(executor.lastArgs.rejectNote, "把日志打全", "备注交给下一轮构建（runAgentNode 入参）");
+  assert.equal(nodeState(store, runId, "build"), "running", "驳回按 rejectTarget 回炉重派");
+  assert.ok(store.getRun(runId).history.some((h) => h.event === "gate.reject" && h.detail === "g2 -> build | note:把日志打全"), "历史留痕带备注");
+  assert.equal(summarizeRun(store.getRun(runId)).rejectNote, "把日志打全", "卡片回显的数据源");
+  // 回炉后再到 G2，pass → rejectNote 清掉；pass 的备注也留痕
+  executor.inflight.get(runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  executor.inflight.get(runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drain(); executor.inflight.get(runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "---", "3 files changed"] }); await drain();   // C Task 5：改动清单节点
+  assert.equal(nodeState(store, runId, "g2"), "waiting");
+  engine.applyGateDecision(runId, "g2", "pass", null, "LGTM");
+  assert.equal(store.getRun(runId).rejectNote, null, "pass 清掉已消费的反馈");
+  assert.ok(store.getRun(runId).history.some((h) => h.event === "gate.pass" && h.detail === "g2 | note:LGTM"), "pass 的备注也留痕");
+});
+// ---- C 计划 Task 6（P-24/P-22/G-10）：cancelRun 终态守卫 + resumeBlocked 免计次 + 派发令牌守卫 ----
+test("cancelRun 终态守卫：对 failed 的执行再取消 → run-already-terminal，编排与历史不被改写（P-24）", async () => {
+  const s = setup();
+  const engine = makeEngine({ store: s.store, workspace: s.workspace, executor: s.executor, now: () => new Date(), concurrencyOf: () => 2 });
+  const { runId } = engine.startRun("o/r#issue#1", {});
+  await drain();
+  s.executor.inflight.get(runId + ":build").resolve({ ok: false, error: "boom", artifacts: [] }); await drain();
+  assert.equal(s.store.getRun(runId).status, "failed");
+  const histBefore = s.store.getRun(runId).history.length;
+  assert.throws(() => engine.cancelRun(runId, "user"), /run-already-terminal/);
+  const run = s.store.getRun(runId);
+  assert.deepEqual([run.status, run.history.length], ["failed", histBefore], "失败记录不被改写");
+});
+
+test("resumeBlocked：被全停连带的执行「继续」免计次重派——attempt 顶到 99 也不加一、不抛 attempt-exhausted、run 回 running；非被全停取消的 run 409（P-22）", async () => {
+  const s = setup();
+  s.store.upsertCandidates([{ repo: "o/r", type: "issue", number: 2, title: "t2", author: "a", labels: [], createdAt: "", updatedAt: "", url: "U", meta: {}, pull: null, bodyExcerpt: "" }]);
+  s.store.setStage("o/r#issue#2", "gating", "");
+  const engine = makeEngine({ store: s.store, workspace: s.workspace, executor: s.executor, now: () => new Date(), concurrencyOf: () => 2 });
+  const guilty = engine.startRun("o/r#issue#1", {});
+  const linked = engine.startRun("o/r#issue#2", {});
+  await drain();
+  engine.blockByGate(guilty.runId, "build", "blocked-by-gate"); await drain();
+  assert.equal(s.store.getRun(linked.runId).status, "cancelled");
+  assert.equal(s.store.getRun(linked.runId).cancelReason, "blocked-by-gate", "连带取消，原因码 blocked-by-gate");
+  const before = s.store.getRun(linked.runId);
+  s.store.saveRun({ ...before, nodeStates: { ...before.nodeStates, build: { ...before.nodeStates.build, attempt: 99 } } });   // 次数早用完也一样
+  engine.resumeBlocked(linked.runId); await drain();
+  const run = s.store.getRun(linked.runId);
+  assert.equal(run.status, "running");
+  assert.equal(run.nodeStates.build.status, "running");
+  assert.equal(run.nodeStates.build.attempt, 99, "attempt 不加一（免计次）");
+  assert.equal(run.cancelReason, null);
+  assert.ok(run.history.some((h) => h.event === "run.resumed" && h.detail === "blocked-by-gate"), "留痕 run.resumed");
+  assert.equal(s.store.getCandidate("o/r#issue#2").stage, "building", "候选阶段随 run 回 building");
+  engine.cancelRun(linked.runId, "user");
+  assert.throws(() => engine.resumeBlocked(linked.runId), /resume-requires-blocked-cancelled/, "非被全停取消的 run 不可 resume");
+});
+
+test("resumeBlocked 后被取消节点迟到的 cancelled 结果被忽略：run 不被打回 failed，新派发的在途句柄仍在（G-10 派发令牌）", async () => {
+  const s = setup();
+  s.store.upsertCandidates([{ repo: "o/r", type: "issue", number: 2, title: "t2", author: "a", labels: [], createdAt: "", updatedAt: "", url: "U", meta: {}, pull: null, bodyExcerpt: "" }]);
+  s.store.setStage("o/r#issue#2", "gating", "");
+  const engine = makeEngine({ store: s.store, workspace: s.workspace, executor: s.executor, now: () => new Date(), concurrencyOf: () => 2 });
+  const guilty = engine.startRun("o/r#issue#1", {});
+  const linked = engine.startRun("o/r#issue#2", {});
+  await drain();
+  engine.blockByGate(guilty.runId, "build", "blocked-by-gate");   // 不先 drain：连带 run 的 cancelled 结果还在微任务里排队
+  engine.resumeBlocked(linked.runId);
+  await drain();
+  const run = s.store.getRun(linked.runId);
+  assert.equal(run.status, "running", "迟到的 cancelled 不把刚恢复的 run 打回 failed");
+  assert.equal(run.nodeStates.build.status, "running", "节点仍是新派发的 running");
+  assert.ok(s.executor.inflight.has(linked.runId + ":build"), "新派发的在途句柄在（可放行，未被旧结果误删）");
+  s.executor.inflight.get(linked.runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drain();
+  assert.equal(s.store.getRun(linked.runId).nodeStates.verify.status, "running", "放行后链路照常推进");
 });

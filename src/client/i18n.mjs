@@ -36,3 +36,10 @@ export function createLangSource(ctx, nav = globalThis.navigator) {
     subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn); },
   };
 }
+
+// C Task 8（design-v2 §21 C-6，评审 P-29）：通知语言跟随界面语言。
+// write 在首挂时写一次当前语言（订阅回调只在变化时触发——浏览器已英文的新用户否则永远中文通知），此后每次变化再写；onChange 只在变化时回调（重贴标签用）。
+export function bindNoticeLang(lang, { write, onChange = () => {} } = {}) {
+  write(lang.get());
+  return lang.subscribe((l) => { onChange(l); write(l); });
+}

@@ -176,14 +176,51 @@ function renderGateDetail(detail, item, ctx) {
     }
   }
   line(detail, "nxline", t("review.gateRejectGeneric"));
+  // C Task 7（design-v2 §21 C-3/C-4）：三问——改了什么 / 怎么验的 / 可以这样试；上次驳回回显；按钮下后果句
+  const stats = r.nodeStatuses ?? [];
+  // P-25：取闸门之前最后一个「带收尾行」的 agent 节点（DEVFLOW_LITE 的 implement 晚于 design、早于评审）；都没有收尾行时退回最后一个有文字的 agent 节点
+  const agentsWith = stats.filter((n) => n.type === "agent" && n.lastText);
+  const buildNode = [...agentsWith].reverse().find((n) => /^可以这样试：/m.test(String(n.lastText))) ?? agentsWith.at(-1) ?? null;
+  const lastText = String(buildNode?.lastText ?? "");
+  if (lastText) line(detail, "nxline", lastText.split("\n").filter((l) => !/^可以这样试：/.test(l)).join(" "));
+  const tryLine = lastText.split("\n").find((l) => /^可以这样试：/.test(l));
+  if (tryLine) line(detail, "nxline nxtry", tryLine);
+  const verifyNode = stats.find((n) => n.id === "verify") ?? null;
+  if (verifyNode && ["succeeded", "failed"].includes(verifyNode.status)) {
+    const passed = verifyNode.status === "succeeded";
+    const testLine = el("div", "nxline nxtest");
+    testLine.append(el("span", null, t("next.card.howTested").replace("{result}", passed ? t("next.card.testPassed") : t("next.card.testFailed"))));
+    const testOut = el("details", "nxtestout");
+    testOut.append(el("summary", null, t("next.card.testOutput")));
+    testOut.append(el("code", null, (verifyNode.artifacts ?? []).join("\n").slice(0, 800) || "—"));
+    testLine.append(testOut);
+    detail.append(testLine);
+  }
+  const diffNode = stats.find((n) => n.id === "diff-stat") ?? null;
+  if (diffNode) {
+    const files = String((diffNode.artifacts ?? []).join("\n")).split("\n---\n")[0].split("\n").filter((l) => l.trim());   // P-43：数量按行计（投影侧 diff-stat 首条放宽到 4000）
+    const filesWrap = el("div", "nxline nxfiles");
+    filesWrap.append(el("span", null, t("next.card.changedFiles") + " · " + files.length));
+    const list = el("details", "nxfilelist");
+    list.append(el("summary", null, t("next.card.changedFiles")));
+    list.append(el("code", null, files.join("\n").slice(0, 4000)));
+    filesWrap.append(list);
+    detail.append(filesWrap);
+  }
+  if (r.rejectNote) line(detail, "nxline nxreject", t("next.card.lastReject").replace("{note}", r.rejectNote));
+  line(detail, "nxline nxgateeffect", t("next.card.gateEffect"));
   const note = el("input", "nxnote");
   note.type = "text";
   note.placeholder = t("review.notePlaceholder");
   detail.append(note);
   const acts = el("div", "nxacts");
+  const rejectBtn = btn(t("review.rejectBtn"), () => go(() => api.runGate(r.id, r.waitingGate, "reject", note.value ?? ""), { announce: t("announce.reject") }));
+  // P-28/D27：要改必须写一句——备注为空时按钮不可点（路由 / 引擎同样拦截，三层防御）
+  const syncReject = () => { rejectBtn.disabled = !String(note.value ?? "").trim(); };
+  note.oninput = syncReject; syncReject();
   acts.append(
     btn(t("review.passBtn"), () => go(() => api.runGate(r.id, r.waitingGate, "pass", note.value ?? ""), { announce: t("announce.pass") })),
-    btn(t("review.rejectBtn"), () => go(() => api.runGate(r.id, r.waitingGate, "reject", note.value ?? ""), { announce: t("announce.reject") })),
+    rejectBtn,
     btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"), { announce: t("announce.cancel") })),
   );
   detail.append(acts);
@@ -195,11 +232,48 @@ function renderGateDetail(detail, item, ctx) {
 function renderFailedDetail(detail, item, ctx) {
   const { t, api } = ctx;
   const r = item.run;
+  const c = item.candidate;
   const go = rowAct(detail, ctx);
-  if (r.error) line(detail, "nxline nxerrtext", r.error).style.color = "color-mix(in srgb,#d1242f 85%,currentColor)";
+  // C Task 6（design-v2 §21 C-1/C-5）：错误行=码翻人话；原文进「更多」细节（P-40：script-failed 按节点区分文案）
+  const raw = (r.errorDetail ?? null) ?? (r.error ?? null);
+  let human = r.error ? (errorText(r.error, t) ?? t("errors.generic")) : t("errors.generic");
+  if (r.error === "script-failed") {
+    const bad = (r.failedNodeIds ?? [])[0] ?? "";
+    const name = (r.nodeStatuses ?? []).find((n) => n.id === bad)?.name ?? bad;
+    human = /^(verify|test)$/.test(bad) ? t("errors.codes.script-failed") : t("next.fail.scriptOther").replace("{node}", name || bad);
+  }
+  line(detail, "nxline nxerrtext", human).style.color = "color-mix(in srgb,#d1242f 85%,currentColor)";
+  const rawText = String(raw ?? "") !== String(r.error ?? "") ? String(raw ?? "") : (r.nodeStatuses ?? []).map((n) => n.errorDetail ?? n.error).filter(Boolean).join("\n");
+  let more = null;
+  if (rawText) {
+    more = el("details", "nxmore");
+    more.append(el("summary", null, t("actions.more")));
+    more.append(el("code", "nxerrdetail", String(rawText).slice(0, 800)));
+    detail.append(more);
+  }
+  // 三按钮（O20）：额度/限流→晚点再试；次数用完→归已分诊再从头新开（不让主人看到「次数已用完」）；上下文超长重试无用→不出再试一次，主按钮就是我来做
+  const firstBad = (r.failedNodeIds ?? []).concat(r.cancelledNodeIds ?? [])[0] ?? "";
+  const tryAgain = async () => {
+    try { await api.runRetry(r.id, firstBad); } catch (e) {
+      if (String(e?.message ?? e) === "attempt-exhausted") { await api.stage(c.key, "triaged", ""); await api.runStart(c.key, ""); return; }
+      throw e;
+    }
+  };
+  const quota = r.error === "model-quota" || r.error === "model-rate-limited";
+  const mine = async () => { await api.runDismiss(c.key, r.id); await ctx.startWork?.(c, { t, view: ctx.view, lang: ctx.lang ?? "zh-CN" }); };   // P-24：dismiss（执行留档）→ 开工会话
   const acts = el("div", "nxacts");
-  for (const nid of r.failedNodeIds ?? []) acts.append(btn(t("actions.retryRun") + " " + nid, () => go(() => api.runRetry(r.id, nid), { announce: t("announce.retry") })));
-  acts.append(btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"), { announce: t("announce.cancel") })));
+  if (r.error !== "model-context-overflow") acts.append(btn(quota ? t("next.fail.retryLater") : t("next.fail.retry"), () => go(tryAgain, { announce: t("announce.retry") })));   // A2 D44：操作结果进朗读区
+  acts.append(btn(t("next.fail.mine"), () => go(mine, { announce: t("announce.done") })));
+  acts.append(btn(t("next.fail.drop"), () => go(async () => {
+    await api.runDismiss(c.key, r.id);
+    await api.stage(c.key, "closed", "");   // P-23：归 closed（不做）；closed 不因新回复回「等你定」
+    const outcome = el("div", "nxoutcome");
+    outcome.append(el("span", null, t("next.fail.dropped")));
+    outcome.append(btn(t("next.card.undo"), () => go(async () => { await api.stage(c.key, "triaged", ""); }, { announce: t("announce.undo") })));   // 撤销：回已分诊并重载
+    detail.insertBefore(outcome, acts);
+    acts.remove();
+    more?.remove();
+  }, { reload: false, announce: t("announce.drop") })));
   detail.append(acts);
 }
 
@@ -207,7 +281,11 @@ function renderFailedDetail(detail, item, ctx) {
 const appendStatus = (rowEl, text) => {
   if (text) rowEl.append(el("span", "chip nxstatus", text));
 };
+ROW_DECORATORS.decide = (rowEl, item, ctx) => {
+  if (item.run?.cancelReason === "blocked-by-gate") appendStatus(rowEl, ctx.t("next.stopped.row"));   // C Task 6（C-2）
+};
 ROW_DECORATORS.gate = (rowEl, item, ctx) => {
+
   if (upstreamGone(item.candidate)) { appendStatus(rowEl, ctx.t("sessions.badgeGone")); return; }   // 上游已关闭：行尾不写「待你放行」
   const waited = formatDuration(item.run.waitingSince && ctx.nowMs ? ctx.nowMs - Date.parse(item.run.waitingSince) : NaN);
   appendStatus(rowEl, ctx.t("run.status.waiting") + (waited ? " · " + ctx.t("review.waited").replace("{d}", waited) : ""));
@@ -371,6 +449,13 @@ export function renderDecideDetail(detail, item, ctx) {
   }, { reload: false, announce: verb === "hold" ? t("announce.hold") : t("announce.drop") });   // 先放着 / 不做各读各的句子
   const decide = el("div", "nxdecide nxacts");
   // 「开始 │ … ▾」与就地两问（D12、D20–D23）：开工之后这一块换成一句结果。
+  // C Task 6（C-2/P-22）：被全停的执行——展开区顶部「继续」（免计次重派）
+  if (item.run?.cancelReason === "blocked-by-gate") {
+    const stopped = el("div", "nxline nxstopped");
+    stopped.append(el("span", null, t("next.stopped.row")));
+    stopped.append(btn(t("next.fail.continue"), () => go(() => api.runResume(item.run.id), { announce: t("announce.resumed") })));   // A2 D44：操作结果进朗读区
+    detail.append(stopped);
+  }
   const startCtl = renderStartControl(decide, { c, ctx, go, onStarted: (node) => { detail.insertBefore(node, decide); decide.remove(); } });
   decide.append(
     startCtl.split,

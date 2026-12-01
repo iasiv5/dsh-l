@@ -37,8 +37,8 @@ test("revision 稳定且内容敏感", () => {
 test("loop-v1 golden：形状锁", () => {
   assert.equal(LOOP_V1.id, "loop-v1");
   assert.equal(LOOP_V1.builtin, true);
-  assert.deepEqual(LOOP_V1.nodes.map((n) => n.id), ["g1", "build", "verify", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);
-  assert.deepEqual(LOOP_V1.nodes.map((n) => n.type), ["gate", "agent", "script", "gate", "agent", "script", "script", "script"]);
+  assert.deepEqual(LOOP_V1.nodes.map((n) => n.id), ["g1", "build", "verify", "diff-stat", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);   // C Task 5
+  assert.deepEqual(LOOP_V1.nodes.map((n) => n.type), ["gate", "agent", "script", "script", "gate", "agent", "script", "script", "script"]);   // C Task 5
   const byId = Object.fromEntries(LOOP_V1.nodes.map((n) => [n.id, n]));
   assert.equal(byId.g1.gateId, "G1");
   assert.equal(byId.build.executionPolicy, "auto");
@@ -63,7 +63,7 @@ test("loop-v1 golden：形状锁", () => {
   assert.equal(byId.deliver.script, 'gh pr view --json url,title,state --jq \'"\\(.url) \\(.title) [\\(.state)]"\'');
   assert.equal(LOOP_V1.deliverEvidence, "deliver");   // D4 落痕字段
   assert.deepEqual(LOOP_V1.edges.map((e) => [e.source, e.target, e.kind]),
-    [["g1","build","success"],["build","verify","success"],["verify","build","rework"],["verify","g2","success"],
+    [["g1","build","success"],["build","verify","success"],["verify","build","rework"],["verify","diff-stat","success"],["diff-stat","g2","success"],
      ["g2","mr-open","success"],["mr-open","mr-push-check","success"],["mr-push-check","mr-open-check","success"],["mr-open-check","deliver","success"],
      ["mr-open","build","rework"],["mr-push-check","build","rework"],["mr-open-check","build","rework"]]);
   assert.equal(validateTemplate(LOOP_V1).ok, true);
@@ -72,7 +72,7 @@ test("loop-v1 golden：形状锁", () => {
 test("devflow-lite golden：形状锁（评审 D2/D3 + M6 三件套）", () => {
   assert.equal(DEVFLOW_LITE.id, "devflow-lite");
   assert.equal(DEVFLOW_LITE.builtin, true);
-  assert.deepEqual(DEVFLOW_LITE.nodes.map((n) => n.id), ["requirement", "design", "implement", "review", "test", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);
+  assert.deepEqual(DEVFLOW_LITE.nodes.map((n) => n.id), ["requirement", "design", "implement", "review", "test", "diff-stat", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);
   const byId = Object.fromEntries(DEVFLOW_LITE.nodes.map((n) => [n.id, n]));
   assert.equal(byId.requirement.gateId, "G1");
   assert.equal(byId.design.roleId, "devflow-architect");
@@ -183,4 +183,42 @@ test("needsCredential：只有 mr-open-check 与 deliver 两个固定脚本标 t
     for (const n of tpl.nodes.filter((x) => x.type === "script" && !["deliver", "mr-open-check"].includes(x.id))) assert.equal("needsCredential" in n, false, tpl.id + " 脚本节点不得带该字段：" + n.id);
     assert.match(tpl.revision, /^[0-9a-f]{40}$/, "加字段后修订值仍是 40 位十六进制（内容指纹会变；没有测试锁旧值）");
   }
+});
+// ---- C 计划 Task 5：diff-stat 固定脚本节点（P-44/P-27 脚本形态）----
+test("diff-stat：两内置模板在验证与 G2 之间插固定脚本节点，边成对；既有脚本正文一字不动；修订值仍是 40 位格式", () => {
+  for (const tpl of [LOOP_V1, DEVFLOW_LITE]) {
+    const idx = tpl.nodes.findIndex((n) => n.id === "diff-stat");
+    assert.ok(idx > 0, tpl.id + " 有 diff-stat 节点");
+    const before = tpl.nodes[idx - 1];
+    const after = tpl.nodes[idx + 1];
+    assert.equal(before.id, tpl.id === "loop-v1" ? "verify" : "test", tpl.id + " 前驱是验证节点");
+    assert.equal(after.gateId, "G2", tpl.id + " 后继是 G2 闸门");
+    assert.equal(tpl.nodes[idx].type, "script");
+    assert.ok(tpl.nodes[idx].script.includes("git status --porcelain"), "porcelain 优先（P-44）");
+    assert.ok(tpl.nodes[idx].script.includes("--no-pager diff --no-textconv --no-ext-diff"), "P-27 三旗标纵深防御");
+    assert.ok(tpl.edges.some((e) => e.source === before.id && e.target === "diff-stat" && e.kind === "success"), "入边");
+    assert.ok(tpl.edges.some((e) => e.source === "diff-stat" && e.target === after.id && e.kind === "success"), "出边");
+    assert.ok(!tpl.edges.some((e) => e.source === before.id && e.target === after.id), "直连边已删");
+    assert.match(tpl.revision, /^[0-9a-f]{40}$/, "修订值仍是 40 位十六进制");
+    assert.equal(validateTemplate(tpl).ok, true, tpl.id + " 仍是合法模板");
+  }
+  assert.equal(LOOP_V1.nodes.find((n) => n.id === "diff-stat").script, DEVFLOW_LITE.nodes.find((n) => n.id === "diff-stat").script, "两模板脚本逐字一致");
+});
+
+test("diff-stat 脚本实跑：有未提交/未跟踪改动走 porcelain 优先；工作区干净时回落到与基线的 diff；退出码保留", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const script = LOOP_V1.nodes.find((n) => n.id === "diff-stat").script;
+  const dir = mkdtempSync(join(tmpdir(), "dsh-l-diffstat-"));
+  const git = (...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" });
+  const run = () => execFileSync("sh", ["-c", script], { cwd: dir, encoding: "utf8" });
+  git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t");
+  writeFileSync(join(dir, "a.txt"), "1\n"); git("add", "."); git("commit", "-qm", "base");
+  assert.equal(run(), "", "干净工作区（无 origin/HEAD）：回落到与 HEAD 比，空输出、退出码 0");
+  writeFileSync(join(dir, "b.txt"), "new\n"); writeFileSync(join(dir, "a.txt"), "2\n");
+  const out = run();
+  assert.match(out, / M a\.txt/, "已改文件在清单里");
+  assert.match(out, /\?\? b\.txt/, "未跟踪文件也在清单里（P-44）");
 });

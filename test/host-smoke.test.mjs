@@ -294,7 +294,7 @@ test("host 冒烟⑩：分诊会话不装工具——setup 先 restrict({ allow:
     const triage = makeTriage(ctx, join(mkdtempSync(join(tmpdir(), "dsh-l-t10-")), "ws"));
     const CAND = { key: "o/r#issue#1", type: "issue", repo: "o/r", number: 1, title: "t", labels: [], meta: {}, pull: null, bodyExcerpt: "" };
     const r = await triage.runTriage({ candidates: [CAND], lang: "zh-CN", timeoutMs: 5 });   // 假 agent 不回事件 → 走超时收尾，只为走完一次 createAgent
-    assert.equal(r.failed, "timeout");
+    assert.equal(r.failed, "agent-timeout");   // C Task 4：归码
     assert.equal(created.length, 1);
     const order = [];
     const agentCtx = { tools: {

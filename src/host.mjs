@@ -178,7 +178,7 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     store, workspace, executor, concurrencyOf: () => store.getSettings().engineConcurrency ?? 2,
     templates: templateDefs,
     listRoles: () => Object.fromEntries(store.listRoles().map((r) => [r.id, r])),
-    emit: (evt) => { Promise.resolve(notifier.sendNotice(formatNotice(evt))).catch(() => {}); },
+    emit: (evt) => { Promise.resolve(notifier.sendNotice(formatNotice(evt, store.getSettings().noticeLang ?? "zh-CN"))).catch(() => {}); },   // C Task 8：语言随 settings.noticeLang
   });
   const handlers = makeHandlers({
     store, provider: github,
@@ -235,6 +235,9 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     "/dsh-l/run/gate": { POST: handlers.postRunGate },
     "/dsh-l/run/cancel": { POST: handlers.postRunCancel },
     "/dsh-l/run/retry": { POST: handlers.postRunRetry },
+    "/dsh-l/run/dismiss": { POST: handlers.postRunDismiss },
+    "/dsh-l/run/resume": { POST: handlers.postRunResume },
+
     "/dsh-l/release/confirm": { POST: handlers.postReleaseConfirm },
     "/dsh-l/roles": { GET: handlers.getRoles, POST: handlers.postRolesUpsert },
     "/dsh-l/roles/delete": { POST: handlers.postRolesDelete },

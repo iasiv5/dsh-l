@@ -42,7 +42,7 @@ const emptyDoc = (now) => ({
   snapshots: { lastIngestAt: null, perRepo: {} },
   repos: {},          // "owner/repo" → { defaultBranch, cloneUrl, fetchedAt }，任务包 repo 块数据源
   ingestLog: [],      // 每次摄取一条（上限 50，FIFO）——「刷新有历史可回溯」的载体
-  settings: { intervalMinutes: 0, triageModel: null, engineConcurrency: 2, workspaceRetentionDays: 7, workSessionModel: null, workSessionPreset: null, workSessionApprovalPolicy: null, autonomy: null },
+  settings: { intervalMinutes: 0, triageModel: null, engineConcurrency: 2, workspaceRetentionDays: 7, workSessionModel: null, workSessionPreset: null, workSessionApprovalPolicy: null, autonomy: null, noticeLang: null },
   auth: { account: null, login: null, verifiedAt: null },  // 收活绑定：工作台级 GitHub 账号连接；退出=清空（不动本机 gh 登录态）
   credential: { ...EMPTY_CREDENTIAL },  // 凭据元数据（GLOSSARY「凭据」，gh-as-source）：来源/权限/校验健康；token 只存 gh 凭据库
 });
@@ -85,6 +85,8 @@ export function createStore({ filePath, now = () => new Date() }) {
   doc.settings.workDirs ??= {};                    // 收敛 M2 Task 13：按仓库记住的开工目录（repo → 目录 | "managed"）
   doc.settings.workSessionApprovalPolicy ??= null;  // 开工会话初始审批策略，null=宿主部署默认（零 setPolicy）
   doc.settings.autonomy ??= null;                   // 放手到哪一步（design-v2 §21 D20）：null=还没选；这一批只有 "me" / "ask"
+  doc.settings.noticeLang ??= null;                 // 通知语言（design-v2 §21 C-6）：null=跟随 zh；client 在界面语言变化与首挂时写入
+
   doc.workSessions ??= {};                          // 开工会话索引：candidateKey → 行数组（活跃行 = 自末位向前最近一条无 endedAt 的行）
   const need = (key) => {
     const c = doc.candidates[key];
@@ -248,6 +250,15 @@ export function createStore({ filePath, now = () => new Date() }) {
     // 仓库事实（任务包 repo 块数据源）。
     setRepoFacts(repo, facts) { doc.repos[repo] = { ...facts, fetchedAt: now().toISOString() }; persist(); },
     getRepoFacts: (repo) => doc.repos[repo] ?? null,
+    // C Task 6（P-24）：收掉失败的执行——执行记录原样留档，候选执行指针清空、阶段回已分诊、历史记 run.dismissed。
+    dismissRun(key, runId) {
+      const c = doc.candidates[key]; if (!c) throw Object.assign(new Error("candidate not found: " + key), { status: 404 });
+      const run = doc.runs[runId]; if (!run || run.candidateKey !== key) throw Object.assign(new Error("run not found"), { status: 404 });
+      c.currentRunId = null;
+      c.stage = "triaged";
+      touch(c, "run.dismissed", runId);
+    },
+
     // 「先放着」的候选有了新回复 → 回已分诊（design-v2 §21 D14）：先放着时阶段备注记着当时的评论数（watch:<n>，不改存储结构），
     // 摄取后评论数变多就挪回去，备注记 replied:<n>，行上据此写「有新回复了」。「不做」（closed）不走这里，不回来。
     releaseHeldWithReplies() {

@@ -1,11 +1,18 @@
 // 飞书单向通知（design-v2 §13.3/§13.4）：自定义机器人 webhook（open.feishu.cn），msg_type=text。
 // 尽力而为：未配置 webhook（getWebhook 空值/抛错）或网络失败 → {sent:false} 静默返回，绝不 throw、
 // 绝不阻塞引擎；webhook URL 含 secret，仅经 credentials 读取（getWebhook 注入），不落日志。
-export function formatNotice(evt) {
-  if (evt?.type === "gate") {
-    return "待拍板：" + (evt.key ?? "") + " " + (evt.title ?? "") + "（" + (evt.nodeId ?? "") + "）";
-  }
-  return "执行失败：" + (evt?.key ?? "") + " " + String(evt?.error ?? "").slice(0, 200);
+// C Task 8（design-v2 §21 C-6/D42/D46）：文案进词典（notices + errors.codes），语言取 settings.noticeLang。
+import { zhCN } from "./client/locale/zh-CN.mjs";
+import { en } from "./client/locale/en.mjs";
+const TABLES = { "zh-CN": zhCN, en };
+
+export function formatNotice(evt, lang = "zh-CN") {
+  const dict = TABLES[lang] ?? TABLES["zh-CN"];
+  const fill = (tpl, vars) => Object.entries(vars ?? {}).reduce((s, [k, v]) => s.split("{" + k + "}").join(v), tpl);
+  if (evt?.type === "gate") return fill(dict.notices.doneWait, { title: String(evt.title ?? evt.key ?? "") });
+  const code = String(evt?.error ?? "");
+  const reason = dict.errors.codes[code] ?? dict.errors.generic;
+  return fill(dict.notices.stopped, { reason });
 }
 
 export function makeFeishu({ fetch: f = globalThis.fetch, getWebhook } = {}) {

@@ -40,3 +40,10 @@ test("resolveRole：用户角色优先于内置（store.roles 优先）", () => 
   assert.equal(resolveRole("nope", user), null);
   assert.equal(resolveRole(undefined, user), null);
 });
+// ---- C 计划 Task 5（P-25）：两个实现角色都有「可以这样试」收尾行 ----
+test("loop-builder 与 devflow-developer 收尾行：prompt 都含『可以这样试：』，loop-builder 与 builtin 逐字锁仍在", () => {
+  for (const roleId of ["loop-builder", "devflow-developer"]) {
+    assert.ok(BUILTIN_ROLES[roleId].prompt.includes("可以这样试："), roleId + " 收尾要求在场");
+  }
+  assert.equal(BUILTIN_ROLES["loop-builder"].prompt, LOOP_V1.nodes.find((n) => n.id === "build").prefix, "loop-builder 与 builtin 原子同步（P12 逐字锁）");
+});

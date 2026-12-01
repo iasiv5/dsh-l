@@ -1,3 +1,5 @@
+import { classifyFailure } from "./engine/executor.mjs";   // C Task 4（P-21）：读侧与执行侧同一张归码表
+
 const LIMIT = 10;
 const FENCE = "\u0060\u0060\u0060";
 const TAG = "【Loop 分诊】";
@@ -55,11 +57,15 @@ export async function runTriage(world, { candidates, lang = "zh-CN", model = nul
   const sessionId = "dsh-l-triage-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
   let lastText = "";
   let endKind = null;
+  let endErrCode = null;
   // 先订阅后创建：不漏任何本会话事件。
   const off = world.onSessionEvent((sid, event) => {
     if (sid !== sessionId) return;
     if (event?.type === "assistant/message" && !event.data?.interrupted) lastText = textOf(event.data?.message);
-    if (event?.type === "turn/end") endKind = kindOf(event.data?.reason ?? event.data);
+    if (event?.type === "turn/end") {
+      endKind = kindOf(event.data?.reason ?? event.data);
+      endErrCode = event.data?.reason?.error?.code ?? null;   // P-21：分诊通道与执行器同一条 turn/end，载荷同带宿主码
+    }
   });
   let handle = null;
   try {
@@ -71,11 +77,11 @@ export async function runTriage(world, { candidates, lang = "zh-CN", model = nul
     while (endKind === null && Date.now() < deadline) await world.sleep(500);
     if (endKind === null) {
       try { await handle.agent.cancel?.({ kind: "hook", reason: "dsh-l triage timeout" }); } catch {}
-      return { updated: [], failed: "timeout" };
+      return { updated: [], failed: "agent-timeout" };
     }
-    if (endKind !== "completed") return { updated: [], failed: "turn-end:" + endKind };
+    if (endKind !== "completed") return { updated: [], failed: classifyFailure("turn-end:" + endKind, { turnErrCode: endErrCode }) };   // P-21：额度/限流/登录类按宿主码归码
     const parsed = parseTriageOutput(lastText);
-    return parsed ? { updated: parsed, failed: null } : { updated: [], failed: "parse-failed" };
+    return parsed ? { updated: parsed, failed: null } : { updated: [], failed: "triage-parse-failed" };
   } finally {
     off?.();
     // 收敛 M1 Task 7（design-v2 §20 第 16 条）：dispose 不删存储，分诊会话会以冷会话残留侧栏——批次结束即归档；

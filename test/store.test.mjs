@@ -422,3 +422,22 @@ test("releaseHeldWithReplies：先放着时记着评论数的候选，评论数�
   assert.deepEqual(s.releaseHeldWithReplies(), [], "再跑一次：没有新的可放回");
   assert.equal(createStore({ filePath }).getCandidate(key(1)).stage, "triaged", "落盘可读回");
 });
+// ---- C 计划 Task 6（P-23）：「不要了」= closed，不做，可撤销；closed 不因新回复回「等你定」 ----
+test("「不要了」归 closed：评论数涨了 releaseHeldWithReplies 也不处理、阶段不变", () => {
+  const s = open();
+  s.upsertCandidates([raw(1)]);
+  s.setStage(candidateKey("iasiv5/dsh-skins", "issue", 1), "closed", "");   // 不要了
+  s.upsertCandidates([{ ...raw(1), meta: { comments: 99, reactionsTotal: 0 } }]);
+  assert.equal(s.releaseHeldWithReplies().length, 0, "closed 不在处理范围");
+  assert.equal(s.getCandidate(candidateKey("iasiv5/dsh-skins", "issue", 1)).stage, "closed", "评论数涨了也不回来");
+});
+// ---- C 计划 Task 8：settings.noticeLang 缺省/回填/可写（C-6）----
+test("settings.noticeLang：新档缺省 null，旧档回填 null，可写回", () => {
+  const fresh = open();
+  assert.equal(fresh.getSettings().noticeLang, null);
+  fresh.setSettings({ noticeLang: "en" });
+  assert.equal(fresh.getSettings().noticeLang, "en");
+  const file = join(mkdtempSync(join(tmpdir(), "dsh-l-nl-")), "store.json");
+  writeFileSync(file, JSON.stringify({ version: 1, watch: { repos: [], updatedAt: "T" }, candidates: {}, snapshots: {}, settings: {} }));
+  assert.equal(createStore({ filePath: file }).getSettings().noticeLang, null, "旧档回填 null");
+});

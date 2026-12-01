@@ -755,7 +755,7 @@ test("run 路由：start 链/409/gate/cancel/retry/engine 缺省 503", async () 
   assert.equal((await h.postRunStart({ key: "o/r#issue#1" })).error, "run-already-active");
   await drainRun();
   executor.inflight.get(r.runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drainRun();
-  executor.inflight.get(r.runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drainRun();
+  executor.inflight.get(r.runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drainRun(); executor.inflight.get(r.runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "3 files changed"] }); await drainRun();   // C Task 5：改动清单节点
   assert.equal(store.getRun(r.runId).nodeStates.g2.status, "waiting");
   assert.equal((await h.postRunGate({ runId: r.runId, nodeId: "g2", decision: "pass" })).ok, true);
   await drainRun();
@@ -1363,4 +1363,107 @@ test("postSettingsWorkdir：改某仓库目录记忆、null 删除；repo 形态
   assert.equal((await h.postSettingsWorkdir({ repo: "bad repo", cwd: "/x" })).error, "invalid repo");
   assert.equal((await h.postSettingsWorkdir({ repo: "o/r", cwd: "  " })).error, "invalid cwd");
   assert.equal((await h.postSettingsWorkdir({ repo: "o/r" })).error, "invalid cwd");
+});
+// ---- C 计划 Task 3：驳回备注通路（design-v2 §21 C-3）——body.note 要到引擎、落 run.rejectNote 与 history ----
+test("postRunGate：备注作第五参传给引擎；空白驳回路由层 400 gate-note-required 不触达引擎（P-28 路由层）", async () => {
+  const store = openStore(); login(store); seed(store);
+  store.upsertCandidates([{ repo: "o/r", type: "issue", number: 3, title: "t3", author: "a", labels: [], createdAt: "2026-11-01T00:00:00Z", updatedAt: "T", url: "U", meta: {}, pull: null, bodyExcerpt: "" }]);
+  store.createRun({ id: "run-c3", candidateKey: "o/r#issue#3", templateId: "loop-v1", templateRevision: "r", snapshot: { nodes: [], edges: [] },
+    nodeStates: {}, status: "waiting", waitingGate: "g2", cancelReason: null, createdAt: "2026-11-22T00:00:00Z", updatedAt: "2026-11-22T00:00:00Z", history: [] });
+  const applied = [];
+  const engine = { applyGateDecision: (...a) => { applied.push(a); return { ok: true }; } };
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
+  assert.deepEqual((await h.postRunGate({ runId: "run-c3", nodeId: "g2", decision: "reject", note: "  " })).error, "gate-note-required", "空白驳回：路由层拦");
+  assert.deepEqual((await h.postRunGate({ runId: "run-c3", nodeId: "g2", decision: "reject" })).error, "gate-note-required", "没带备注：路由层拦");
+  assert.equal(applied.length, 0, "两次都没触达引擎");
+  assert.equal((await h.postRunGate({ runId: "run-c3", nodeId: "g2", decision: "reject", note: "把日志打全" })).ok, true);
+  assert.deepEqual(applied[0], ["run-c3", "g2", "reject", null, "把日志打全"], "note 作第五参到引擎");
+});
+
+test("postRunGate 真引擎链：停在 G2 时驳回 → 备注落 run.rejectNote 与 history；pass 清掉（C-3）", async () => {
+  const store = openStore(); login(store); seed(store);
+  const { makeEngine } = await import("../src/engine/engine.mjs");
+  const executor = fakeRunExecutor();
+  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor, concurrencyOf: () => 2 });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
+  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
+  const r = await h.postRunStart({ key: "o/r#issue#1" });
+  await drainRun();
+  executor.inflight.get(r.runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drainRun();
+  executor.inflight.get(r.runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drainRun(); executor.inflight.get(r.runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "3 files changed"] }); await drainRun();   // C Task 5：改动清单节点
+  assert.equal(store.getRun(r.runId).nodeStates.g2.status, "waiting", "build、verify 放行后停在 G2");
+  assert.equal((await h.postRunGate({ runId: r.runId, nodeId: "g2", decision: "reject", note: "把日志打全" })).ok, true);
+  await drainRun();
+  const run = store.getRun(r.runId);
+  assert.equal(run.rejectNote, "把日志打全", "rejectNote 落 run（卡片回显 + 下一轮构建反馈的数据源）");
+  assert.ok(run.history.some((x) => x.event === "gate.reject" && x.detail.includes("note:把日志打全")), "history 留痕带备注");
+  executor.inflight.get(r.runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drainRun();
+  executor.inflight.get(r.runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drainRun(); executor.inflight.get(r.runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "3 files changed"] }); await drainRun();   // C Task 5：改动清单节点
+  assert.equal(store.getRun(r.runId).nodeStates.g2.status, "waiting", "回炉后再到 G2");
+  assert.equal((await h.postRunGate({ runId: r.runId, nodeId: "g2", decision: "pass", note: "LGTM" })).ok, true);
+  assert.equal(store.getRun(r.runId).rejectNote, null, "pass 清掉已消费的驳回反馈");
+  assert.ok(store.getRun(r.runId).history.some((x) => x.event === "gate.pass" && x.detail.includes("note:LGTM")), "pass 的备注也留痕");
+});
+// ---- C 计划 Task 6（P-24/P-22）：dismiss 路由、终态守卫、resume 路由 ----
+test("postRunDismiss：收掉失败执行——currentRunId 清空、阶段回已分诊、历史 run.dismissed；执行记录逐字段不变（P-24）", async () => {
+  const store = openStore(); login(store); seed(store);
+  const { makeEngine } = await import("../src/engine/engine.mjs");
+  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor: fakeRunExecutor(), concurrencyOf: () => 2 });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
+  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
+  const r = await h.postRunStart({ key: "o/r#issue#1" });
+  const before = store.getRun(r.runId);
+  store.saveRun({ ...before, status: "failed", nodeStates: { ...before.nodeStates, build: { status: "failed", error: "script-failed", errorDetail: "x", attempt: 2, reworkCount: 0 } } });
+  const failed = store.getRun(r.runId);
+  store.setStage("o/r#issue#1", "held", "");
+  assert.equal((await h.postRunDismiss({ key: "o/r#issue#1", runId: r.runId })).ok, true);
+  const c = store.getCandidate("o/r#issue#1");
+  assert.deepEqual([c.currentRunId, c.stage], [null, "triaged"], "指针清空、回已分诊");
+  assert.equal(c.history.at(-1).event, "run.dismissed");
+  assert.deepEqual(store.getRun(r.runId), failed, "执行记录逐字段不变（留档，不被 cancelled 改写）");
+  assert.equal((await h.postRunDismiss({ key: "o/r#ghost#issue#9", runId: r.runId })).error, "candidate-not-found");
+  assert.equal((await h.postRunDismiss({ key: "o/r#issue#1", runId: "run-nope" })).status, 404);
+});
+
+test("postRunCancel：对已失败的执行取消 → 409 run-already-terminal（P-24 终态守卫；收掉失败走 dismiss）", async () => {
+  const store = openStore(); login(store); seed(store);
+  const { makeEngine } = await import("../src/engine/engine.mjs");
+  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor: fakeRunExecutor(), concurrencyOf: () => 2 });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
+  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
+  const r = await h.postRunStart({ key: "o/r#issue#1" });
+  store.saveRun({ ...store.getRun(r.runId), status: "failed" });
+  assert.deepEqual(await h.postRunCancel({ runId: r.runId, reason: "user" }), { error: "run-already-terminal", status: 409 });
+  assert.equal(store.getRun(r.runId).status, "failed");
+});
+
+test("postRunResume：被全停连带取消的执行「继续」→ ok、run 回 running、重派在途；running 的 run 不可再 resume（P-22）", async () => {
+  const store = openStore(); login(store); seed(store); seed(store, 2);
+  const { makeEngine } = await import("../src/engine/engine.mjs");
+  const executor = fakeRunExecutor();
+  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor, concurrencyOf: () => 2 });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
+  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
+  await h.postStage({ key: "o/r#issue#2", stage: "gating" });
+  const r1 = await h.postRunStart({ key: "o/r#issue#1" });
+  const r2 = await h.postRunStart({ key: "o/r#issue#2" });
+  await drainRun();
+  engine.blockByGate(r1.runId, "build", "blocked-by-gate"); await drainRun();
+  assert.equal(store.getRun(r2.runId).cancelReason, "blocked-by-gate", "连带取消");
+  assert.equal((await h.postRunResume({ runId: r2.runId })).ok, true);
+  assert.equal(store.getRun(r2.runId).status, "running");
+  assert.ok(executor.inflight.has(r2.runId + ":build"), "重派在途");
+  assert.equal((await h.postRunResume({ runId: r2.runId })).error, "resume-requires-blocked-cancelled");
+});
+// ---- C 计划 Task 8：putSettings noticeLang 校验（C-6）----
+test("putSettings noticeLang：null / zh-CN / en 接受，其它拒绝", async () => {
+  const store = openStore(); login(store);
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
+  for (const v of ["zh-CN", "en", null]) {
+    assert.equal((await wsSettings(h, { noticeLang: v })).error, undefined, String(v));
+    assert.equal(store.getSettings().noticeLang, v);
+  }
+  assert.equal((await wsSettings(h, { noticeLang: "fr" })).error, "invalid settings");
+  assert.equal((await wsSettings(h, { noticeLang: "" })).error, "invalid settings");
+  assert.equal(store.getSettings().noticeLang, null, "被拒的写不落盘");
 });

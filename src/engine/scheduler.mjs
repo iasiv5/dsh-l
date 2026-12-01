@@ -82,12 +82,12 @@ export function cancelRun(run, reason) {
 // 节点失败：记 error；有 rework 出边 → reworkCount+1 并把目标重置 ready（回炉）；
 // reworkCount > maxReworks（回炉限次用尽）或无 rework 出边 → run failed（onFailure==="hold" 时 hold=true，
 // 候选层映射 held 人工接管）。
-export function applyFailure(run, nodeId, error) {
+export function applyFailure(run, nodeId, error, errorDetail = null) {
   const node = (run.snapshot.nodes ?? []).find((n) => n.id === nodeId) ?? {};
   const reworkEdges = (run.snapshot.edges ?? []).filter((e) => e.kind === "rework" && e.source === nodeId);
   const s = run.nodeStates[nodeId];
   const reworkCount = (s.reworkCount ?? 0) + (reworkEdges.length ? 1 : 0);
-  const nodeStates = { ...run.nodeStates, [nodeId]: { ...s, status: "failed", error, reworkCount } };
+  const nodeStates = { ...run.nodeStates, [nodeId]: { ...s, status: "failed", error, errorDetail: errorDetail ?? s.errorDetail ?? null, reworkCount } };
   let status = run.status;
   let hold = run.hold ?? false;
   const exhausted = reworkEdges.length === 0 || reworkCount > (node.maxReworks ?? 0);
@@ -149,6 +149,7 @@ export function summarizeRun(run) {
     .filter(([, s]) => s.status === "failed")
     .map(([id]) => id);   // 产出评审问题 1：重试按钮的目标来源（currentNodeIds 永不含 failed）
   const error = Object.values(run.nodeStates).find((s) => s.status === "failed")?.error ?? null;
+  const errorDetail = Object.values(run.nodeStates).find((s) => s.status === "failed")?.errorDetail ?? null;   // C Task 2：首个失败节点的原文（失败卡「更多」数据源）
   // 评审 R2-1①：waitingGate 孰 nodeId，快照节点 gateId 才是 gates.* 键空间的语义键（devflow requirement ≠ "G1" 字面上标）
   const waitingGateId = run.snapshot?.nodes?.find((n) => n.id === (run.waitingGate ?? null))?.gateId ?? null;
   const cancelledNodeIds = Object.entries(run.nodeStates).filter(([, s]) => s.status === "cancelled").map(([id]) => id);   // M7/D3：cancelled 重试入口数据源
@@ -166,11 +167,13 @@ export function summarizeRun(run) {
     id: n.id, name: n.name, type: n.type,
     status: run.nodeStates[n.id]?.status ?? "pending",
     error: run.nodeStates[n.id]?.error ?? null,
-    artifacts: (run.nodeStates[n.id]?.artifacts ?? []).slice(0, 2).map((a) => String(a ?? "").slice(0, 500)),   // P2 Task 4：工件投影（截 2 条/每条 500 字符，与上游摘要同口径）
+    errorDetail: run.nodeStates[n.id]?.errorDetail ?? null,
+    lastText: run.nodeStates[n.id]?.lastText ?? null,
+    artifacts: (run.nodeStates[n.id]?.artifacts ?? []).slice(0, 2).map((a, i) => String(a ?? "").slice(0, n.id === "diff-stat" && i === 0 ? 4000 : 500)),   // P-43：改动清单不受 500 截断（数量按行计）   // P2 Task 4：工件投影（截 2 条/每条 500 字符，与上游摘要同口径）
   }));
   // 收敛 M1 Task 4：run 会话摘要（最近在前）；无 sessionLog 的旧 run 回退到各节点的 nodeStates[*].sessionId。
   const nameOf = Object.fromEntries((run.snapshot?.nodes ?? []).map((n) => [n.id, n.name]));
   const log = run.sessionLog ?? Object.entries(run.nodeStates ?? {}).filter(([, s]) => s?.sessionId).map(([nodeId, s]) => ({ nodeId, sessionId: s.sessionId }));
   const sessions = log.map((e) => ({ nodeId: e.nodeId, nodeName: nameOf[e.nodeId] ?? e.nodeId, sessionId: e.sessionId, at: e.at ?? null })).reverse();
-  return { id: run.id, candidateKey: run.candidateKey, status: run.status, waitingGate: run.waitingGate ?? null, waitingGateId, currentNodeIds, failedNodeIds, cancelledNodeIds, models, templateId: run.templateId ?? null, error, waitingSince, history, nodeStatuses, sessions };
+  return { id: run.id, candidateKey: run.candidateKey, status: run.status, cancelReason: run.cancelReason ?? null, rejectNote: run.rejectNote ?? null, waitingGate: run.waitingGate ?? null, waitingGateId, currentNodeIds, failedNodeIds, cancelledNodeIds, models, templateId: run.templateId ?? null, error, errorDetail, waitingSince, history, nodeStatuses, sessions };
 }

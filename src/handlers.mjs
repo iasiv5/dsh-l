@@ -566,11 +566,13 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       const gate = requireAuth(); if (gate) return gate;
       const { runId, nodeId, decision, note, targetNode } = body ?? {};
       if (!["pass", "reject"].includes(decision)) return fail("invalid gate");
+      // C Task 3（P-28/D27 路由层）：要改必须写一句——驳回备注空白直接拦，不触达引擎
+      if (decision === "reject" && !String(note ?? "").trim()) return fail("gate-note-required", 400);
       // 引擎只服务 issue（ADR-0003）的补全：存量 PR run 也不得放行——按 run 归属的候选类型拦，先于触达引擎。
       // run 从 store 读（引擎未对外暴露 getRun；测试桩须在 store 里真实建 run，不得靠桩上的假方法过测试）。
       const run = store.getRun?.(runId) ?? null;
       if (run && store.getCandidate(run.candidateKey)?.type !== "issue") return fail("engine-issue-only", 409);
-      try { engine.applyGateDecision(runId, nodeId, decision, targetNode ?? null); return { ok: true }; }
+      try { engine.applyGateDecision(runId, nodeId, decision, targetNode ?? null, note ?? ""); return { ok: true }; }
       catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
     },
     async postRunCancel(body) {
@@ -583,6 +585,21 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       if (!engine) return fail("engine-not-wired", 503);
       const gate = requireAuth(); if (gate) return gate;
       try { engine.retryNode(body?.runId, body?.nodeId); return { ok: true }; }
+      catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
+    },
+    // C Task 6（P-24）：收掉失败的执行——执行记录原样留档，候选指针清空回已分诊
+    async postRunDismiss(body) {
+      const gate = requireAuth(); if (gate) return gate;
+      const c = store.getCandidate(body?.key); if (!c) return fail("candidate-not-found", 404);
+      const runId = body?.runId ?? c.currentRunId; if (!runId) return fail("run not found", 404);
+      try { store.dismissRun(body?.key, runId); return { ok: true }; }
+      catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
+    },
+    // C Task 6（P-22）：被全停的执行「继续」——免计次重派
+    async postRunResume(body) {
+      if (!engine) return fail("engine-not-wired", 503);
+      const gate = requireAuth(); if (gate) return gate;
+      try { engine.resumeBlocked(body?.runId); return { ok: true }; }
       catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
     },
     // G3 发版闸人工确认（design-v2 §13.5）：只落痕，不代跑发版；重复确认 409。
@@ -794,6 +811,12 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
         const v = body.autonomy;
         if (v !== null && v !== "me" && v !== "ask") return fail("invalid settings");
         patch.autonomy = v;
+      }
+      // C Task 8（C-6）：通知语言 null/"zh-CN"/"en"；client 在界面语言变化与首挂时写入
+      if (body && "noticeLang" in body) {
+        const v = body.noticeLang;
+        if (v !== null && v !== "zh-CN" && v !== "en") return fail("invalid settings");
+        patch.noticeLang = v;
       }
       if (Object.keys(patch).length === 0) return fail("invalid settings");
       store.setSettings(patch);

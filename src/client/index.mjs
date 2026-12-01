@@ -1,4 +1,6 @@
-import { makeT, createLangSource } from "./i18n.mjs";
+import { makeT, createLangSource, bindNoticeLang } from "./i18n.mjs";
+import { api } from "./api.mjs";   // C Task 8（P-29）：界面语言变化与首挂时写 noticeLang（尽力而为）
+
 import { badge } from "./badge.mjs";
 import { installKeyboardPrototypeShim } from "./keyboard-shim.mjs";
 import { mountWorkbench } from "./components/workbench.mjs";
@@ -65,7 +67,7 @@ export function apply(ctx) {
           } catch (e) { console.warn("[dsh-l] sessionsFeed:", e); return []; }
         },
       }) });
-      const off = lang.subscribe(() => view.relabel());
+      const off = bindNoticeLang(lang, { write: (l) => api.putSettings({ noticeLang: l }).catch(() => {}), onChange: () => view.relabel() });   // C Task 8（P-29）：变化与首挂都写
       return () => { off(); view.dispose(); };
     }, []);
     return h("div", { ref, style: { width: "100%", height: "100%", overflow: "hidden", position: "relative" } });

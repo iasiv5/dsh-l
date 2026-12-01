@@ -17,7 +17,7 @@ const upstreamOf = (run, nodeId) => {
   const inIds = [...new Set((run.snapshot.edges ?? []).filter((e) => e.target === nodeId).map((e) => e.source))];
   return inIds.map((id) => {
     const s = run.nodeStates[id] ?? {};
-    const text = s.error ?? s.artifacts?.[0] ?? "";   // 评审 R3 连带/M6：error 优先、状态无关——skipped 化检查节点反馈不丢
+    const text = s.errorDetail ?? s.error ?? s.artifacts?.[0] ?? "";   // 评审 R3 连带/M6：error 优先、状态无关；C Task 2：errorDetail（原文）优先于码——回炉反馈要原文
     return { node: id, text: String(text).slice(0, 500) };
   }).filter((u) => u.text);
 };
@@ -34,6 +34,8 @@ const stageOf = (run) => run.status === "succeeded" ? "shipped" : run.status ===
 
 export function makeEngine({ store, workspace, executor, template = LOOP_V1, templates = {}, now = () => new Date(), concurrencyOf = () => 2, emit = null, listRoles = () => ({}) }) {
   const inflight = new Map();   // "runId:nodeId" → cancel
+  const tokens = new Map(); let dispatchSeq = 0;   // G-10：派发令牌——结果所属派发 ≠ 当前派发则忽略（resume 不加 attempt，光看 attempt 挡不住迟到的 cancelled 结果）
+
   const clone = (v) => JSON.parse(JSON.stringify(v));
   const titleOf = (key) => store.getCandidate(key)?.title ?? "";
   // 事件发射（design-v2 §13.4）：尽力而为——emit 抛错被吞，通知永不阻塞引擎。三触发点：gate 挂起 / run failed / clone 失败。
@@ -76,12 +78,12 @@ export function makeEngine({ store, workspace, executor, template = LOOP_V1, tem
         const msg = "workspace clone: " + String(err?.message ?? err);
         // 评审 P18 泛化：clone 失败标记「首个 pending 非 gate 节点」（LOOP_V1=build / devflow=design），找不到则仅 run failed
         const firstPending = (run.snapshot.nodes ?? []).find((n) => n.type !== "gate" && run.nodeStates[n.id]?.status === "pending");
-        if (firstPending) run.nodeStates[firstPending.id] = { ...run.nodeStates[firstPending.id], status: "failed", error: msg };
+        if (firstPending) run.nodeStates[firstPending.id] = { ...run.nodeStates[firstPending.id], status: "failed", error: "clone-failed", errorDetail: msg };   // C Task 2：摘要=码，原文进 errorDetail
         run.status = "failed";                       // 评审 R1-3①/D2：clone 失败 → run failed
         store.saveRun(run);
         store.appendRunHistory(rid, "workspace.clone-failed", msg);   // 评审 R1-14
         store.appendRunHistory(rid, "run.terminal", "failed");
-        try { emit?.({ type: "failed", key, runId: rid, error: msg, title: titleOf(key) }); } catch {}
+        try { emit?.({ type: "failed", key, runId: rid, error: "clone-failed", title: titleOf(key) }); } catch {}   // C Task 2：事件摘要=码
         store.setStage(key, "held", "workspace-clone-failed");
       });
       return { runId: rid };
@@ -121,19 +123,24 @@ export function makeEngine({ store, workspace, executor, template = LOOP_V1, tem
         store.appendRunHistory(runId, "node.start", nodeId + " attempt=" + ns[nodeId].attempt);
         if (resume) store.appendRunHistory(runId, "node.resumed", `${nodeId} seq=${resumeSeq}`);   // M7/§18.4（评审建议10：循环内每 ready 节点各一条）
         const job = node.type === "agent"
-          ? executor.runAgentNode({ run, node, cwd: workspace.dirOf(key), taskPackage, upstream, rolePrompt, executionPolicy: execPolicy, model: roleModel, resume, resumeSeq })
+          ? executor.runAgentNode({ run, node, cwd: workspace.dirOf(key), taskPackage, upstream, rolePrompt, executionPolicy: execPolicy, model: roleModel, resume, resumeSeq, rejectNote: run.rejectNote ?? null })
           : executor.runScriptNode({ run, node, cwd: workspace.dirOf(key) });
         inflight.set(runId + ":" + nodeId, job.cancel);
-        job.promise.then((result) => { inflight.delete(runId + ":" + nodeId); engine.onNodeDone(runId, nodeId, result); })
-          .catch((err) => { inflight.delete(runId + ":" + nodeId); engine.onNodeDone(runId, nodeId, { ok: false, error: String(err?.message ?? err), artifacts: [] }); });
+        const token = ++dispatchSeq; tokens.set(runId + ":" + nodeId, token);   // G-10：本次派发的令牌
+        job.promise.then((result) => engine.onNodeDone(runId, nodeId, result, token),
+          (err) => engine.onNodeDone(runId, nodeId, { ok: false, error: String(err?.message ?? err), artifacts: [] }, token));
       }
     },
-    onNodeDone(runId, nodeId, result) {
+    onNodeDone(runId, nodeId, result, token = null) {
+      const key = runId + ":" + nodeId;
+      // G-10：结果所属派发 ≠ 当前派发 → 忽略，且不动新派发的在途句柄（被全停后「继续」重派的节点，不被上一派发迟到的 cancelled 打回 failed）
+      if (token !== null && tokens.get(key) !== token) return;
+      inflight.delete(key); tokens.delete(key);
       const run0 = store.getRun(runId);
       if (!run0 || ["succeeded", "failed", "cancelled"].includes(run0.status)) return;   // 迟到结果忽略
       let run = result.ok
-        ? { ...run0, nodeStates: { ...run0.nodeStates, [nodeId]: { ...run0.nodeStates[nodeId], status: "succeeded", error: null, artifacts: result.artifacts ?? [] } } }   // M7/§18.2：成功清 stale error（语义=节点最新一次失败；skipped 态 error 保留）
-        : applyFailure(run0, nodeId, result.error);
+        ? { ...run0, nodeStates: { ...run0.nodeStates, [nodeId]: { ...run0.nodeStates[nodeId], status: "succeeded", error: null, artifacts: result.artifacts ?? [], ...(result.lastText !== undefined ? { lastText: String(result.lastText).slice(0, 500) } : {}) } } }   // M7/§18.2：成功清 stale error（语义=节点最新一次失败；skipped 态 error 保留）
+        : applyFailure(run0, nodeId, result.error, result.errorDetail ?? null);   // C Task 2：errorDetail 原文随失败落节点
       // M6 D4：deliverEvidence 命中节点成功 → 落 deliver.mr 事件（G3 证据源；stdout 末行）
       if (result.ok && run0.snapshot?.deliverEvidence === nodeId) {
         const line = String(result.artifacts?.[0] ?? "").trim().split("\n").pop();
@@ -162,18 +169,24 @@ export function makeEngine({ store, workspace, executor, template = LOOP_V1, tem
       engine.dispatchAlive();   // 并发名额释放后全局拾起其余存活 run 的排队节点
     },
     dispatchAlive() { for (const r of store.listRuns()) if (r.status === "running") engine.dispatch(r.id); },
-    simulateRestart() { inflight.clear(); },   // 测试钩子（评审 R1-17）：模拟宿主重启丢内存态，无生产调用方
-    applyGateDecision(runId, nodeId, decision, overrideTarget = null) {
+    simulateRestart() { inflight.clear(); tokens.clear(); },   // 测试钩子（评审 R1-17）：模拟宿主重启丢内存态，无生产调用方
+    applyGateDecision(runId, nodeId, decision, overrideTarget = null, note = "") {
       const run = store.getRun(runId); if (!run) throw Object.assign(new Error("run not found"), { status: 404 });
+      // C Task 3（design-v2 §21 C-3）：驳回备注落 run.rejectNote——卡片回显「你上次说要改」+ 下一轮构建反馈的数据源。
+      // P-28/D27 三层强制之引擎层：驳回没备注就抛 gate-note-required（路由层已拦，这里是纵深防御）。
+      const trimmed = String(note ?? "").trim();
+      if (decision === "reject" && !trimmed) throw Object.assign(new Error("gate-note-required"), { status: 400 });
       // M6/R3 连带：pass 后过 advanceRun——skipped 后代（rework 失效扫掠产生）的重激活在此，dispatch 前必须推进
       const prevStatus = run.status;
       const gateNode = (run.snapshot?.nodes ?? []).find((n) => n.id === nodeId) ?? {};
       let next = applyGateDecision(run, nodeId, decision, overrideTarget);
       next = advanceRun(next);
+      if (decision === "reject") next = { ...next, rejectNote: trimmed.slice(0, 200) };   // 备注原文（最多 200 字）
+      if (decision === "pass") next = { ...next, rejectNote: null };                        // pass 清掉已消费的反馈
       store.saveRun(next);
       // 收敛 M1 Task 3：裁决留痕；驳回无回退目标（G1）只写 nodeId。G1 驳回在 scheduler 里直接 cancelRun，不经 cancelRun 方法，终态在此补记。
       const target = decision === "reject" ? (overrideTarget ?? gateNode.rejectTarget) : null;
-      store.appendRunHistory(runId, decision === "pass" ? "gate.pass" : "gate.reject", target ? nodeId + " -> " + target : nodeId);
+      store.appendRunHistory(runId, decision === "pass" ? "gate.pass" : "gate.reject", (target ? nodeId + " -> " + target : nodeId) + (trimmed ? " | note:" + trimmed.slice(0, 200) : ""));
       if (["succeeded", "failed", "cancelled"].includes(next.status) && next.status !== prevStatus) {
         store.appendRunHistory(runId, "run.terminal", next.status === "cancelled" ? "cancelled (" + next.cancelReason + ")" : next.status);
       }
@@ -181,11 +194,30 @@ export function makeEngine({ store, workspace, executor, template = LOOP_V1, tem
       return next;
     },
     cancelRun(runId, reason) {
+      const run0 = store.getRun(runId); if (!run0) throw Object.assign(new Error("run not found"), { status: 404 });
+      // C Task 6（P-24）：终态守卫——已终态的执行再取消是空操作（失败记录不得被 cancelled 改写；「收掉这次失败」走 dismiss）
+      if (["succeeded", "failed", "cancelled"].includes(run0.status)) throw Object.assign(new Error("run-already-terminal"), { status: 409 });
       for (const [k, cancel] of inflight) if (k.startsWith(runId + ":")) cancel();   // 在途 agent dispose / script kill
-      const run = store.getRun(runId); if (!run) throw Object.assign(new Error("run not found"), { status: 404 });
-      const next = schedCancelRun(run, reason);
+      const next = schedCancelRun(run0, reason);
       store.saveRun(next); syncStage(next.candidateKey, next);
       store.appendRunHistory(runId, "run.terminal", "cancelled (" + reason + ")");
+    },
+    // C Task 6（P-22）：被全停连带的执行「继续」——免计次重派（连带不是节点的错，不白吃尝试次数）。
+    // 仅认 cancelReason=blocked-by-gate 的 cancelled run；cancelled 节点回 pending、failed 节点回 ready，run 回 running 并 resume 重派。
+    resumeBlocked(runId) {
+      const run = store.getRun(runId); if (!run) throw Object.assign(new Error("run not found"), { status: 404 });
+      if (run.status !== "cancelled" || run.cancelReason !== "blocked-by-gate") throw Object.assign(new Error("resume-requires-blocked-cancelled"), { status: 409 });
+      const ns = { ...run.nodeStates };
+      for (const [id, st] of Object.entries(ns)) {
+        if (st.status === "cancelled") ns[id] = { ...st, status: "pending" };
+        if (st.status === "failed") ns[id] = { ...st, status: "ready" };   // 肇事节点：免计次重派（attempt 不加一）
+      }
+      // 被取消节点的旧派发可能还没结算：清掉它的在途句柄让重派通过；旧结果由 G-10 的令牌挡住
+      for (const k of [...inflight.keys()]) if (k.startsWith(runId + ":")) { inflight.delete(k); tokens.delete(k); }
+      const next = { ...run, nodeStates: ns, status: "running", cancelReason: null, waitingGate: null };
+      store.saveRun(next); syncStage(next.candidateKey, next);
+      store.appendRunHistory(runId, "run.resumed", "blocked-by-gate");
+      engine.dispatch(runId, { resume: true });   // P-22：免计次重派（attempt 不加一）
     },
     // 命令闸门止血（design-v2 §21 D61 / D63）：被拦一次全停。肇事节点记 failed（error = 码，不走回炉）、本 run 直接失败；
     // 其余 running / waiting 的执行一律取消，原因用同一个码。返回停下的 runId（肇事者在前）。

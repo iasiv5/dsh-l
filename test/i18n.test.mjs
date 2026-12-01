@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeT, normalizeLang, createLangSource } from "../src/client/i18n.mjs";
+import { makeT, normalizeLang, createLangSource, bindNoticeLang } from "../src/client/i18n.mjs";
 
 test("normalizeLang", () => {
   assert.equal(normalizeLang("en"), "en");
@@ -92,7 +92,7 @@ test("i18n 动态前缀键白名单守护（M5 T6，评审 R-3）：源码动态
     validity: ["high", "medium", "low", "none"],
     recommendedActions: ["start", "feedback", "close", "hold"],
     "run.status": ["running", "waiting", "succeeded", "failed", "cancelled"],
-    "errors.codes": ["gate-requires-gating", "engine-issue-only", "run-already-active", "workspace-not-found", "managed-dir-explicit", "work-cwd-conflict", "no-work-session", "deliver-requires-building", "engine-not-wired", "work-not-wired", "gh-not-installed", "gh-not-authorized", "gh-not-ours", "credential-unhealthy", "credential-missing", "credential-invalid", "credential-format", "token-invalid", "auth-required", "already-authorized", "model-not-in-catalog", "preset-not-in-roster", "release-requires-shipped", "release-already-confirmed", "refresh-in-progress", "feishu-not-wired", "invalid-path", "gate-not-available-in-v1", "candidate-not-found", "kickoff-failed", "retry-requires-failed-or-cancelled", "retry-requires-failed", "attempt-exhausted", "blocked-by-gate"],
+    "errors.codes": ["gate-requires-gating", "engine-issue-only", "run-already-active", "workspace-not-found", "managed-dir-explicit", "work-cwd-conflict", "no-work-session", "deliver-requires-building", "engine-not-wired", "work-not-wired", "gh-not-installed", "gh-not-authorized", "gh-not-ours", "credential-unhealthy", "credential-missing", "credential-invalid", "credential-format", "token-invalid", "auth-required", "already-authorized", "model-not-in-catalog", "preset-not-in-roster", "release-requires-shipped", "release-already-confirmed", "refresh-in-progress", "feishu-not-wired", "invalid-path", "gate-not-available-in-v1", "candidate-not-found", "kickoff-failed", "retry-requires-failed-or-cancelled", "retry-requires-failed", "attempt-exhausted", "blocked-by-gate", "agent-timeout", "model-quota", "model-rate-limited", "model-no-reply", "clone-failed", "script-failed", "script-timeout", "triage-parse-failed", "gate-note-required", "model-login-required", "model-context-overflow", "stopped", "run-already-terminal"],
     stages: ["ingest", "backlog", "triage", "feedback", "build", "verify", "ship"],
   };
   const clientDir = path.resolve(import.meta.dirname, "../src/client");
@@ -122,4 +122,22 @@ test("i18n 动态前缀键白名单守护（M5 T6，评审 R-3）：源码动态
     }
   }
   assert.deepEqual(problems, []);
+});
+// ---- C 计划 Task 8（P-29）：通知语言跟随界面语言——首挂即写一次，变化再写 ----
+test("bindNoticeLang：首挂就写当前语言（浏览器已英文的新用户否则永远中文通知）；变化再写并回调 onChange；同一语言不重复；退订后停", () => {
+  let change = null;   // 模拟宿主 locale/change 事件
+  const lang = createLangSource({ inject: (deps, fn) => fn({ locale: { getSnapshot: () => ({ active: "en-US" }) }, on: (evt, handler) => { if (evt === "locale/change") change = handler; } }) });
+  assert.equal(lang.get(), "en", "浏览器已是英文");
+  const written = []; let changes = 0;
+  const off = bindNoticeLang(lang, { write: (l) => written.push(l), onChange: () => { changes++; } });
+  assert.deepEqual(written, ["en"], "首挂即写");
+  assert.equal(changes, 0, "首挂不重贴标签（首渲染本来就按当前语言）");
+  change({ active: "zh-CN" });
+  assert.deepEqual(written, ["en", "zh-CN"], "变化再写");
+  assert.equal(changes, 1);
+  change({ active: "zh-CN" });
+  assert.equal(written.length, 2, "同一语言不重复写");
+  off();
+  change({ active: "en" });
+  assert.equal(written.length, 2, "退订后不再写");
 });
