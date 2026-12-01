@@ -152,7 +152,13 @@ export function createStore({ filePath, now = () => new Date() }) {
     getSettings: () => doc.settings,
     setSettings(patch) { doc.settings = { ...doc.settings, ...patch }; persist(); },
     // 开工目录记忆（design-v2 §20 第 13 条）：postWorkStart 成功后按仓库写入。
-    setWorkDir(repo, cwd) { (doc.settings.workDirs ??= {})[repo] = cwd; persist(); },
+    // A2 设置面板（§21 补充 A-5）：cwd=null 删除该仓库的目录记忆（下次开工回落选择器）。
+    setWorkDir(repo, cwd) {
+      (doc.settings.workDirs ??= {});
+      if (cwd === null) delete doc.settings.workDirs[repo];
+      else doc.settings.workDirs[repo] = cwd;
+      persist();
+    },
     // 开工会话索引（GLOSSARY「开工会话」）：append 追加行；get 取自末位向前最近一条无 endedAt 的行（候选不存在不炸——
     // 读路径无候选校验，写路径 need(key) 404）。
     getWorkSession: (key) => activeRowOf(key),

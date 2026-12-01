@@ -248,6 +248,7 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     "/dsh-l/credential": { PUT: handlers.putCredential, DELETE: handlers.deleteCredential },
     "/dsh-l/credential/verify": { POST: handlers.postCredentialVerify },
     "/dsh-l/settings": { GET: handlers.getSettings, PUT: handlers.putSettings },
+    "/dsh-l/settings/workdir": { POST: handlers.postSettingsWorkdir },   // A2 设置面板：按仓库目录记忆的改/删
     "/dsh-l/models": { GET: handlers.getModels },
   };
   // 命令闸门与引擎同一装配期挂上；拆卸函数随 runtime 交给 apply 的清理。

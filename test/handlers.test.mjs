@@ -1352,3 +1352,15 @@ test("postRefresh：先放着的候选有了新回复 → 回已分诊并记 rep
   const log = (await h2.getState()).ingestLog;
   assert.deepEqual(Object.keys(log.at(-1)).sort(), ["at", "authenticated", "closed", "failedRepos", "flagged", "partial", "total"], "ingestLog 的字段没变（不改存储结构）");
 });
+
+test("postSettingsWorkdir：改某仓库目录记忆、null 删除；repo 形态校验、未知仓库也接受（预填）不合法 cwd 拒绝（design-v2 §21 补充 A-5）", async () => {
+  const store = openStore(); login(store);
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
+  assert.equal((await h.postSettingsWorkdir({ repo: "o/r", cwd: "/w/r" })).ok, true);
+  assert.equal(store.getSettings().workDirs["o/r"], "/w/r");
+  assert.equal((await h.postSettingsWorkdir({ repo: "o/r", cwd: null })).ok, true);
+  assert.equal("o/r" in (store.getSettings().workDirs ?? {}), false, "null 删除键");
+  assert.equal((await h.postSettingsWorkdir({ repo: "bad repo", cwd: "/x" })).error, "invalid repo");
+  assert.equal((await h.postSettingsWorkdir({ repo: "o/r", cwd: "  " })).error, "invalid cwd");
+  assert.equal((await h.postSettingsWorkdir({ repo: "o/r" })).error, "invalid cwd");
+});

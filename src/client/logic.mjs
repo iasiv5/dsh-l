@@ -357,3 +357,8 @@ export function nextCount({ candidates, runs = [] } = {}) {
 // 上游关闭的留痕（GLOSSARY「上游关闭」）：sweepUpstream 对已拍板、在途的候选不代作主，只在 history 追加一次 upstream-gone。
 // 放行卡据此带出「上游已关闭」标记并只给取消执行（A1 第一批补钉）。
 export const upstreamGone = (candidate) => (candidate?.history ?? []).some((h) => h.event === "upstream-gone");
+
+// 自动读（design-v2 §21 补充 A-1）：inbox 总数——「再读 10 条」在不在的依据（pickTriageBatch 给的是这一批的 10 条）。
+export function triageRemaining(list) {
+  return (list ?? []).filter((c) => c?.stage === "inbox").length;
+}

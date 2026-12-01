@@ -542,116 +542,7 @@ test("pickWorkspace：选择目录 → 脏态警示行 + confirm 双分支", asy
 
 // ---- 开工会话（Work Session）Task 12：renderSessionsView（合并/徽章/兜底/空态） ----
 
-test("renderSessionsView：running 置顶 + 四类徽章 + 打开/另开动作 + 不在列表仅另开", async () => {
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const items = [
-    { kind: "work", key: "o/r#issue#1", sessionId: "dsh-l:work-a", runId: null, cwd: "/w/a", approvalPolicy: "never", createdAt: 1, updatedAt: 100, candidate: { repo: "o/r", number: 1, title: "T1", stage: "closed" } },
-    { kind: "work", key: "o/r#issue#2", sessionId: "dsh-l:work-b", runId: null, cwd: "/w/b", approvalPolicy: null, createdAt: 1, updatedAt: 200, candidate: { repo: "o/r", number: 2, title: "T2", stage: "building" } },
-    { kind: "work", key: "o/r#issue#3", sessionId: "dsh-l:work-missing", runId: null, cwd: "/w/c", approvalPolicy: null, createdAt: 1, updatedAt: 150, candidate: { repo: "o/r", number: 3, title: "T3", stage: "building" } },
-    { kind: "run", key: "o/r#issue#4", sessionId: "dsh-l:run:x:1", runId: "run-1", cwd: null, approvalPolicy: null, createdAt: 1, updatedAt: 50, candidate: { repo: "o/r", number: 4, title: "T4", stage: "building" } },
-  ];
-  const summaries = [
-    { id: "dsh-l:work-b", displayTitle: "[dsh-l] o/r#2 issue · T2", running: true },
-    { id: "dsh-l:run:x:1", displayTitle: "x", running: false },
-  ];   // work-a 与 work-missing 不在 ids → missing
-  const root = new FakeElement("div");
-  const opens = []; const anothers = [];
-  renderSessionsView(root, { t, items, summaries, onOpen: (id) => opens.push(id), onAnother: (key, cwd) => anothers.push({ key, cwd }) });
-  const text = root.textContent;
-  assert.ok(text.includes(t("sessions.badgeWork")));
-  assert.ok(text.includes(t("sessions.badgeRun")));
-  assert.ok(text.includes(t("sessions.badgeAuto")));
-  assert.ok(text.includes(t("sessions.badgeGone")));
-  assert.ok(text.includes(t("sessions.badgeMissing")));
-  assert.ok(text.includes(t("sessions.badgeRunning")));
-  // 不在列表行：只留另开
-  const missingRowBtns = root.children.filter((n) => n._rowId === "dsh-l:work-missing")[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
-  assert.ok(missingRowBtns.some((x) => x.includes(t("sessions.another"))), "missing 行有另开");
-  assert.ok(!missingRowBtns.some((x) => x.includes(t("sessions.open"))), "missing 行无打开");
-  root.children.filter((n) => n._rowId === "dsh-l:work-missing")[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("sessions.another"))).onclick();
-  assert.deepEqual(anothers, [{ key: "o/r#issue#3", cwd: "/w/c" }]);
-  // 打开：正常行
-  const normalRow = root.children.filter((n) => n._rowId === "dsh-l:work-b")[0];
-  normalRow.children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("sessions.open"))).onclick();
-  assert.deepEqual(opens, ["dsh-l:work-b"]);
-});
-
-test("renderSessionsView：兜底行（锚行反解/反解失败/run 孤儿仅打开）与空态", async () => {
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const items = [];
-  const summaries = [
-    { id: "dsh-l:work-zz", displayTitle: "[dsh-l] x/y#7 PR · Some fix", running: false },
-    { id: "dsh-l:work-q", displayTitle: "无锚行标题", running: false },
-    { id: "dsh-l:run:r:1:1", displayTitle: "run 孤儿", running: false },
-  ];
-  const root = new FakeElement("div");
-  const opens = [];
-  renderSessionsView(root, { t, items, summaries, onOpen: (id) => opens.push(id), onAnother: () => {} });
-  const text = root.textContent;
-  assert.ok(text.includes("x/y#7 PR"), "锚行反解候选标识");
-  assert.ok(text.includes("无锚行标题"), "反解失败只显标题");
-  assert.ok(text.includes(t("sessions.badgeWork")));
-  const runOrphanRow = root.children.filter((n) => n._rowId === "dsh-l:run:r:1:1")[0];
-  const runBtns = runOrphanRow.children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
-  assert.ok(runBtns.some((x) => x.includes(t("sessions.open"))));
-  assert.ok(!runBtns.some((x) => x.includes(t("sessions.another"))), "run 孤儿无另开");
-  runOrphanRow.children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("sessions.open"))).onclick();
-  assert.deepEqual(opens, ["dsh-l:run:r:1:1"]);
-  // 空态
-  const emptyRoot = new FakeElement("div");
-  renderSessionsView(emptyRoot, { t, items: [], summaries: [], onOpen: () => {}, onAnother: () => {} });
-  assert.ok(emptyRoot.textContent.includes(t("sessions.empty")));
-  // 评审实施 I4：M2 之后行内没有「G1 放行」按钮，主动作叫「开工」——空态文案不能再教旧机制
-  assert.ok(emptyRoot.textContent.includes(t("work.startBtn")), "空态指向「开工」");
-  assert.ok(!/G1 放行|我来开/.test(emptyRoot.textContent), "空态不再教旧机制");
-});
-
-test("renderSessionsView：确认交付按钮仅 building/verifying 工作行出现，点击回调 onDeliver", async () => {
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const items = [
-    { kind: "work", key: "o/r#issue#1", sessionId: "dsh-l:work-a", runId: null, cwd: "/w/a", approvalPolicy: null, createdAt: 1, updatedAt: 100, candidate: { repo: "o/r", number: 1, title: "T1", stage: "building" } },
-    { kind: "work", key: "o/r#issue#2", sessionId: "dsh-l:work-b", runId: null, cwd: "/w/b", approvalPolicy: null, createdAt: 1, updatedAt: 90, candidate: { repo: "o/r", number: 2, title: "T2", stage: "triaged" } },
-  ];
-  const summaries = [{ id: "dsh-l:work-a", displayTitle: "[dsh-l] o/r#1 issue · T1", running: true }, { id: "dsh-l:work-b", displayTitle: "[dsh-l] o/r#2 issue · T2", running: false }];
-  const root = new FakeElement("div");
-  const delivers = [];
-  renderSessionsView(root, { t, items, summaries, onOpen: () => {}, onAnother: () => {}, onDeliver: (key) => delivers.push(key) });
-  const rowA = root.children.filter((n) => n._rowId === "dsh-l:work-a")[0];
-  const rowB = root.children.filter((n) => n._rowId === "dsh-l:work-b")[0];
-  const btnTexts = (row) => row.children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
-  assert.ok(btnTexts(rowA).some((x) => x.includes(t("sessions.deliver"))), "building 行有确认交付");
-  assert.ok(!btnTexts(rowB).some((x) => x.includes(t("sessions.deliver"))), "triaged 行无确认交付");
-  rowA.children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("sessions.deliver"))).onclick();
-  assert.deepEqual(delivers, ["o/r#issue#1"]);
-});
-
 // ---- 开工会话（Work Session）评审 impl#O1/O2：missing 行交付语义钉例 + 交付失败就地反馈 ----
-
-test("renderSessionsView：missing+building 行保留确认交付（候选级拍板语义，impl#O1 钉例）；交付失败行内呈现错误（impl#O2）", async () => {
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const items = [
-    { kind: "work", key: "o/r#issue#9", sessionId: "dsh-l:work-gone", runId: null, cwd: "/w/g", approvalPolicy: null, createdAt: 1, updatedAt: 100, candidate: { repo: "o/r", number: 9, title: "T9", stage: "building" } },
-  ];
-  const summaries = [{ id: "dsh-l:work-other", displayTitle: "[dsh-l] o/r#8 issue · T8", running: false }];   // 非空但不匹配 → missing（R1-11：空 summaries=feed 不可用不误标）
-  const root = new FakeElement("div");
-  const delivers = [];
-  renderSessionsView(root, { t, items, summaries, onOpen: () => {}, onAnother: () => {}, onDeliver: (key) => { delivers.push(key); return "boom"; } });
-  const row = root.children.filter((n) => n._rowId === "dsh-l:work-gone")[0];
-  const btns = () => row.children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
-  assert.ok(btns().some((x) => x.includes(t("sessions.another"))), "missing 行有另开");
-  assert.ok(btns().some((x) => x.includes(t("sessions.deliver"))), "missing+building 仍有确认交付（候选级拍板，路由守卫护住）");
-  const deliverBtn = row.children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("sessions.deliver")));
-  deliverBtn.onclick();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(delivers, ["o/r#issue#9"]);
-  assert.ok(row.textContent.includes("boom"), "交付失败错误就地呈现");
-  // R1-11 退化语义钉例：summaries 空（feed 不可用）→ 不误标 missing、无另开（打开按钮因无 summary 也不出）
-  const root2 = new FakeElement("div");
-  renderSessionsView(root2, { t, items, summaries: [], onOpen: () => {}, onAnother: () => {}, onDeliver: () => null });
-  const row2Btns = root2.children.filter((n) => n._rowId === "dsh-l:work-gone")[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
-  assert.ok(!row2Btns.some((x) => x.includes(t("sessions.another"))), "feed 不可用不误标 missing");
-  assert.ok(root2.children.filter((n) => n._rowId === "dsh-l:work-gone")[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").some((b) => b.textContent.includes(t("sessions.deliver"))), "交付不依赖 summaries");
-});
 
 // ---- 开工会话（Work Session）评审计划外建议②：gating+活跃行 → 只出「打开会话」，不再弹选择器后忽略 ----
 
@@ -690,7 +581,7 @@ const mkCandidate = (stage, work = null, g1 = null) => ({
 
 const rowBtnTexts = (detail) => [...detail.children].filter((n) => String(n.tagName).toUpperCase() === "DIV" && n.className.includes("ux-narrow")).flatMap((n) => [...n.children[0].children].filter((x) => String(x.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent));
 
-test("rowActions 状态映射：待拍板=开工（issue 另有自动执行）；活跃行=打开会话唯一；重试态=开工", async () => {
+test("rowActions 状态映射：待拍板=开工；活跃行=打开会话唯一；重试态=开工（A-6：自动执行已删）", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
   const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [] });
   const view = { reload: async () => {}, shadow: new FakeElement("shadow") };
@@ -699,7 +590,6 @@ test("rowActions 状态映射：待拍板=开工（issue 另有自动执行）�
   hooks.rowActions(detail, mkCandidate("gating"), { t, view, lang: "zh-CN" });
   let btns = rowBtnTexts(detail);
   assert.ok(btns.some((x) => x.includes(t("work.startBtn"))), "待拍板有开工");
-  assert.ok(btns.some((x) => x.includes(t("work.autoRun"))), "issue 行有自动执行（design-v2 §20 第 28 条）");
   assert.equal(btns.some((x) => x.includes("G1 ")), false, "G1 放行 / 驳回按钮对不再渲染");
   assert.ok(!btns.some((x) => x.includes(t("work.openBtn"))), "无活跃行无打开会话");
   // 有活跃行（任意 stage）→ 打开会话唯一
@@ -713,7 +603,6 @@ test("rowActions 状态映射：待拍板=开工（issue 另有自动执行）�
   hooks.rowActions(detail, mkCandidate("building", null, { decision: "pass", note: "", via: "workbench-ui", at: "t" }), { t, view, lang: "zh-CN" });
   btns = rowBtnTexts(detail);
   assert.ok(btns.some((x) => x.includes(t("work.startBtn"))), "重试态有开工");
-  assert.ok(!btns.some((x) => x.includes(t("work.autoRun"))), "重试态无自动执行");
 });
 
 test("rowActions 开工路径映射（disc Task 1）：inbox/held/closed/shipped 首位=移到 待拍板；triaged 首位=开工；building/gating 不含", async () => {
@@ -878,155 +767,6 @@ test("candidateRow：delivery.prNumber → 脚注出『PR #n · 待合并』链�
   assert.ok(find(root2, (n) => n.className === "rowmeta")[0].textContent.includes(t("delivery.merged")), "已合并标记");
 });
 
-test("kanban 分组列表化：列头/卡片信息集/推进/移至/空列引导（P0-1）", async () => {
-  const { renderKanban } = await import("../src/client/components/kanban.mjs");
-  const calls = [];
-  const stageStub = async (...args) => { calls.push(args); return {}; };
-  const c1 = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "T1", stage: "inbox", meta: { ageDays: 3, comments: 4, reactionsTotal: 2 }, triage: { urgency: "P1", validity: "high", action: "start" } };
-  const c2 = { key: "o/r#pull#2", repo: "o/r", type: "pull", number: 2, title: "T2", stage: "building", currentRunId: "run-1" };
-  const c3 = { key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "T3", stage: "held" };
-  const wrap = new FakeElement("div");
-  renderKanban(wrap, { t, candidates: [c1, c2, c3], view: { reload: async () => {} }, deps: { api: { stage: stageStub } } });
-  const heads = find(wrap, (n) => n.className === "kbhead");
-  assert.equal(heads.length, 6, "六列列头");
-  assert.ok(heads[0].textContent.includes(t("groups.inbox")) && heads[0].textContent.includes("1"), "列头=列名+计数");
-  assert.ok(find(wrap, (n) => typeof n.className === "string" && String(n.className).includes("kbdot")).length >= 6, "列色点在场");
-  const cards = find(wrap, (n) => n.className === "kbcard");
-  assert.equal(cards.length, 3, "三张卡");
-  assert.ok(cards[0].textContent.includes("o/r#1"), "卡标题含 repo#number");
-  assert.ok(find(wrap, (n) => n.className === "rowmeta").length >= 1, "卡脚注复用 metaFootnote");
-  assert.ok(find(cards[0], (n) => String(n.className).includes("chip u-P1")).length >= 1, "紧急度 chip 在场");
-  assert.ok(find(cards[1], (n) => String(n.className).includes("st-running")).length >= 1, "building 卡状态点 running");
-  const advance = find(wrap, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("kanban.advance"));
-  assert.equal(advance.length, 1, "推进按钮只出现在有下一跳的卡（inbox）");
-  advance[0].onclick();
-  assert.deepEqual(calls[0], ["o/r#issue#1", "triaged", "看板推进"], "推进调用 stage(key, triaged, 留痕)");
-  const moves = find(wrap, (n) => n.className === "kbmove");
-  assert.equal(moves.length, 2, "movable 卡才有移至菜单（inbox+held；building 不可迁移）");
-  const inboxMenuBtns = find(moves[0], (n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
-  assert.ok(inboxMenuBtns.some((x) => x.includes(t("groups.gating"))), "菜单含待拍板");
-  assert.ok(inboxMenuBtns.every((x) => !x.includes(t("groups.inbox"))), "菜单不含当前列");
-  assert.equal(find(cards[1], (n) => String(n.tagName).toUpperCase() === "BUTTON").length, 0, "building 卡无任何迁移按钮");
-  const empties = find(wrap, (n) => n.className === "kbempty");
-  assert.ok(empties.length >= 1 && empties[0].textContent.includes(t("emptyStates.kanbanCol")), "空列引导文案");
-});
-
-test("sessionsView：行首六态状态点（P0-2b；DOM 断言住 client-render——sessions-view.test 无 document 桩）", async () => {
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const items = [
-    { kind: "work", key: "o/r#issue#1", sessionId: "dsh-l:work-a", runId: null, cwd: "/w/a", approvalPolicy: null, createdAt: 1, updatedAt: 100, candidate: { repo: "o/r", number: 1, title: "T1", stage: "gating" } },
-    { kind: "work", key: "o/r#issue#2", sessionId: "dsh-l:work-b", runId: null, cwd: "/w/b", approvalPolicy: null, createdAt: 1, updatedAt: 200, candidate: { repo: "o/r", number: 2, title: "T2", stage: "building" } },
-    { kind: "work", key: "o/r#issue#3", sessionId: "dsh-l:work-c", runId: null, cwd: "/w/c", approvalPolicy: null, createdAt: 1, updatedAt: 150, candidate: { repo: "o/r", number: 3, title: "T3", stage: "shipped" } },
-    { kind: "work", key: "o/r#issue#4", sessionId: "dsh-l:work-d", runId: null, cwd: "/w/d", approvalPolicy: null, createdAt: 1, updatedAt: 120, candidate: { repo: "o/r", number: 4, title: "T4", stage: "triaged" } },
-    { kind: "run", key: "o/r#issue#5", sessionId: "dsh-l:run:x:1", runId: "run-1", cwd: null, approvalPolicy: null, createdAt: 1, updatedAt: 50, candidate: { repo: "o/r", number: 5, title: "T5", stage: "building" } },
-  ];
-  const summaries = [
-    { id: "dsh-l:work-b", displayTitle: "b", running: true },
-    { id: "dsh-l:work-a", displayTitle: "a", running: false },
-    { id: "dsh-l:work-c", displayTitle: "c", running: false },
-    { id: "dsh-l:work-d", displayTitle: "d", running: false },
-    { id: "dsh-l:run:x:1", displayTitle: "x", running: false },
-  ];
-  const root = new FakeElement("div");
-  renderSessionsView(root, { t, items, summaries, onOpen: () => {}, onAnother: () => {}, onDeliver: null });
-  const rows = root.children.filter((n) => n._rowId);
-  const dotOf = (id) => { const row = rows.find((r) => r._rowId === id); return row?.children.find((n) => typeof n.className === "string" && String(n.className).includes("stdot")); };
-  assert.ok(String(dotOf("dsh-l:work-a").className).includes("st-gating"), "gating → st-gating");
-  assert.ok(String(dotOf("dsh-l:work-b").className).includes("st-running"), "building+running → st-running");
-  assert.ok(String(dotOf("dsh-l:work-c").className).includes("st-done"), "shipped → st-done");
-  assert.ok(String(dotOf("dsh-l:work-d").className).includes("st-idle"), "triaged → st-idle");
-  assert.ok(String(dotOf("dsh-l:run:x:1").className).includes("st-running"), "run 行 building → st-running");
-});
-
-test("review 待我确认卡片增强：人话标题/三行解释/备注传参/动词化按钮（P0-3）", async () => {
-  const { renderReview } = await import("../src/client/components/review.mjs");
-  const { LOOP_V1 } = await import("../src/workflows/builtin.mjs");
-  const calls = [];
-  const gateStub = {
-    runGate: async (...args) => { calls.push(["runGate", ...args]); return {}; },
-    releaseConfirm: async () => {},
-    runCancel: async () => {},
-  };
-  const tpl = { id: "loop-v1", name: "Loop v1", nodes: LOOP_V1.nodes.map(({ id, name, type }) => ({ id, name, type })) };
-  const cand = { key: "iasiv5/dsh-m#pull#12", repo: "iasiv5/dsh-m", type: "pull", number: 12, title: "修复发布脚本", stage: "building", currentRunId: "run-1" };
-  const run = { id: "run-1", candidateKey: "iasiv5/dsh-m#pull#12", status: "waiting", waitingGate: "g2", waitingGateId: "G2", currentNodeIds: ["g2"], failedNodeIds: [], cancelledNodeIds: [], templateId: "loop-v1", error: null };
-  const wrap = new FakeElement("div");
-  renderReview(wrap, { t, candidates: [cand], runs: [run], view: { reload: async () => {} }, templates: [tpl], deps: { api: gateStub } });
-  const card = find(wrap, (n) => n.className === "rvcard")[0];
-  assert.ok(card, "gate 卡在场");
-  assert.ok(card.textContent.includes("iasiv5/dsh-m#12") && card.textContent.includes("修复发布脚本"), "人话标题（prettyKey+title）");
-  assert.ok(!card.textContent.includes("#pull#"), "标题不含原键形态");
-  assert.ok(card.textContent.includes(t("gates.G2")), "解释含闸门名");
-  assert.ok(card.textContent.includes("build") && card.textContent.includes("verify"), "解释含上游节点名（逗号连接）");
-  assert.ok(card.textContent.includes("发起 MR"), "解释含后续节点名（箭头连接）");
-  assert.ok(card.textContent.includes(t("review.gateRejectGeneric")), "驳回后果行在场");
-  const note = find(card, (n) => n.className === "rvnote")[0];
-  assert.ok(note && note.attrs.placeholder === t("review.notePlaceholder"), "备注输入框在场（桩无 placeholder getter，读 attrs）");
-  note.value = "已核对 diff";
-  const passBtn = find(card, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(t("review.passBtn")))[0];
-  assert.ok(passBtn, "动词化放行按钮");
-  passBtn.onclick();
-  assert.deepEqual(calls[0], ["runGate", "run-1", "g2", "pass", "已核对 diff"], "放行带备注留痕");
-  const rejectBtn = find(card, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(t("review.rejectBtn")))[0];
-  rejectBtn.onclick();
-  assert.deepEqual(calls[1], ["runGate", "run-1", "g2", "reject", "已核对 diff"], "驳回带备注留痕");
-});
-
-test("review 模板未命中走 gateWaitGeneric 兜底；G3 卡人话标题+备注传参（P0-3）", async () => {
-  const { renderReview } = await import("../src/client/components/review.mjs");
-  const calls = [];
-  const gateStub = { runGate: async () => {}, releaseConfirm: async (...args) => { calls.push(args); return {}; } };
-  const cand = { key: "iasiv5/dsh-l#issue#7", repo: "iasiv5/dsh-l", type: "issue", number: 7, title: "发布 0.2.0", stage: "shipped" };
-  const run = { id: "run-9", candidateKey: "iasiv5/dsh-l#issue#7", status: "waiting", waitingGate: "g2", waitingGateId: "G2", currentNodeIds: ["g2"], failedNodeIds: [], cancelledNodeIds: [], templateId: "unknown-tpl", error: null };
-  const wrap = new FakeElement("div");
-  renderReview(wrap, { t, candidates: [{ ...cand, stage: "building", currentRunId: "run-9" }], runs: [run], view: { reload: async () => {} }, templates: [], deps: { api: gateStub } });
-  const gCard = find(wrap, (n) => n.className === "rvcard")[0];
-  assert.ok(gCard.textContent.includes(t("gates.G2")) && !gCard.textContent.includes("build"), "无模板 → 无上游名（generic 行）");
-  const wrap2 = new FakeElement("div");
-  renderReview(wrap2, { t, candidates: [cand], runs: [], view: { reload: async () => {} }, templates: [], deps: { api: gateStub } });
-  const card = find(wrap2, (n) => n.className === "rvcard")[0];
-  assert.ok(card.textContent.includes("iasiv5/dsh-l#7"), "G3 卡人话标题");
-  const note = find(card, (n) => n.className === "rvnote")[0];
-  note.value = "npm 已发";
-  find(card, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(t("review.confirm")))[0].onclick();
-  assert.deepEqual(calls[0], ["iasiv5/dsh-l#issue#7", "npm 已发"], "确认发版带备注");
-});
-
-test("workbench 清单双空态：过滤空给清除过滤按钮，真空给 backlog 文案（P0-4）", async () => {
-  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
-  const cand = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "inbox", triage: null };
-  const mkStub = (candidates) => ({
-    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential: { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null } }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates, runs: [], workflow: { templates: [] }, ingestLog: [] }),
-    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential: { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null } }),
-    workSessions: async () => ({ items: [] }),
-    refresh: async () => ({ authenticated: true }),
-  });
-  const settle = () => new Promise((r) => setTimeout(r, 5));
-  const mkShadow = () => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; };   // paint 写 shadow.host.dataset 指纹
-  // 过滤空：urgency=P0 而候选无 triage
-  const shadow1 = mkShadow();
-  const view1 = mountWorkbench(shadow1, { getLang: () => "zh-CN", build: "t", deps: { api: mkStub([cand]) } });
-  await settle();
-  assert.equal(find(shadow1, (n) => n.className === "empty").length, 0, "默认过滤下无空态");
-  const urgencySel = find(shadow1, (n) => String(n.tagName).toUpperCase() === "SELECT" && n.getAttribute("aria-label") === t("filters.urgency"))[0];
-  urgencySel.value = "P0";
-  urgencySel.onchange();
-  await settle();
-  const empties = find(shadow1, (n) => n.className === "empty");
-  assert.ok(empties.length === 1 && empties[0].textContent.includes(t("emptyStates.filtered")), "过滤空文案");
-  const clearBtn = find(empties[0], (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("emptyStates.clearFilters"))[0];
-  assert.ok(clearBtn, "清除过滤按钮在场");
-  clearBtn.onclick();
-  await settle();
-  assert.equal(find(shadow1, (n) => n.className === "empty").length, 0, "清除过滤后空态消失");
-  // 真空：无任何候选
-  const shadow2 = mkShadow();
-  mountWorkbench(shadow2, { getLang: () => "zh-CN", build: "t", deps: { api: mkStub([]) } });
-  await settle();
-  const empties2 = find(shadow2, (n) => n.className === "empty");
-  assert.ok(empties2.length === 1 && empties2[0].textContent.includes(t("emptyStates.backlog")), "真空态 backlog 文案");
-  assert.ok(!empties2[0].textContent.includes(t("emptyStates.filtered")), "真空态不出现过滤空文案");
-});
 
 test("rowActions 吞错就地呈现：stage 失败写 errLine 且不被重绘抹除，成功清除（P0-5c/rev-impl B1）", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
@@ -1058,96 +798,23 @@ test("rowActions 吞错就地呈现：stage 失败写 errLine 且不被重绘抹
   assert.equal(reloads, 1, "成功路径仍走 reload 刷新");
 });
 
-test("review/kanban 吞错就地呈现：rverr 与 kberr（P0-5c/rev-impl B1）", async () => {
-  const { renderReview } = await import("../src/client/components/review.mjs");
-  const { renderKanban } = await import("../src/client/components/kanban.mjs");
-  let fail = true;
-  let reviewReloads = 0;
-  const gateStub = { runGate: async () => { if (fail) throw new Error("boom"); }, releaseConfirm: async () => {}, runCancel: async () => {} };
-  const cand = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "building", currentRunId: "run-1" };
-  const run = { id: "run-1", candidateKey: "o/r#issue#1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", currentNodeIds: ["g2"], failedNodeIds: [], cancelledNodeIds: [], templateId: null, error: null };
-  const settle = () => new Promise((r) => setTimeout(r, 0));
-  const wrap = new FakeElement("div");
-  renderReview(wrap, { t, candidates: [cand], runs: [run], view: { reload: async () => { reviewReloads++; } }, templates: [], deps: { api: gateStub } });
-  const card = find(wrap, (n) => n.className === "rvcard")[0];
-  const errEls = () => find(card, (n) => n.className === "rverr");
-  const passBtn = find(card, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(t("review.passBtn")))[0];
-  passBtn.onclick();
-  await settle();
-  const shown = errEls().find((n) => n.style.display === "block");
-  assert.ok(shown && shown.textContent.includes(t("errors.actionFailed")), "runGate 失败写卡片 rverr");
-  assert.equal(reviewReloads, 0, "失败不触发重绘（rev-impl B1）");
-  fail = false;
-  passBtn.onclick();
-  await settle();
-  assert.ok(!errEls().some((n) => n.style.display === "block"), "成功后清除");
-  assert.equal(reviewReloads, 1, "成功路径仍走 reload 刷新");
-  // kanban：stage 失败 → 卡内 kberr chip；成功移除
-  let kfail = true;
-  const kwrap = new FakeElement("div");
-  renderKanban(kwrap, { t, candidates: [{ key: "o/r#issue#2", repo: "o/r", type: "issue", number: 2, title: "T", stage: "inbox", triage: null }], view: { reload: async () => {} }, deps: { api: { stage: async () => { if (kfail) throw new Error("boom"); return {}; } } } });
-  const kcard = find(kwrap, (n) => n.className === "kbcard")[0];
-  const adv = find(kcard, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("kanban.advance"))[0];
-  adv.onclick();
-  await settle();
-  const kberr = find(kcard, (n) => n.className === "kberr")[0];
-  assert.ok(kberr && kberr.textContent.includes(t("errors.actionFailed")), "stage 失败写 kberr");
-  kfail = false;
-  adv.onclick();
-  await settle();
-  assert.equal(find(kcard, (n) => n.className === "kberr").length, 0, "成功后移除 kberr");
-});
-
-test("review 等待时长行 + 最久优先排序（P1 小债 D）", async () => {
-  const { renderReview } = await import("../src/client/components/review.mjs");
-  const NOW = Date.parse("2026-01-01T02:00:00Z");
-  const mk = (id, since) => ({ id, candidateKey: "o/r#issue#1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", currentNodeIds: ["g2"], failedNodeIds: [], cancelledNodeIds: [], templateId: null, error: null, waitingSince: since });
-  const cand = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "building", currentRunId: "run-b" };
-  const runs = [mk("run-b", "2026-01-01T01:30:00Z"), mk("run-a", "2026-01-01T00:30:00Z")];   // run-a 等更久（1.5h → 2h）
-  const wrap = new FakeElement("div");
-  renderReview(wrap, { t, candidates: [cand], runs, view: { reload: async () => {} }, templates: [], deps: { api: {} }, nowMs: NOW });
-  const cards = find(wrap, (n) => n.className === "rvcard");
-  assert.equal(cards.length, 2);
-  assert.ok(cards[0].textContent.includes(t("review.waited").replace("{d}", "2h")), "最久等待卡在前（已等待 2h）");
-  assert.ok(cards[1].textContent.includes(t("review.waited").replace("{d}", "30m")), "次卡已等待 30m");
-});
-
-test("bar 批量分诊吞错就地呈现（P1 小债 A）", async () => {
+test("bar「分诊待分诊」按钮（P-16）：文字带 inbox 计数、没 inbox 时禁用、点击交给 view.triageInbox（与自动读共用 busy 闸与结果行）", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
-  let fail = true;
-  let reloads = 0;
-  const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api: { triage: async () => { if (fail) throw new Error("boom"); return {}; } } } });
+  const handed = [];
+  const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api: { triage: async () => { throw new Error("不该直接调 api.triage"); } } } });
   const bar = new FakeElement("div");
-  hooks.bar(bar, { t, state: { candidates: [{ key: "o/r#issue#1", stage: "inbox", type: "issue", repo: "o/r", triage: null }] }, filters: { type: "all", repo: "all", urgency: "all" }, view: { reload: async () => { reloads++; } } });
-  const settle = () => new Promise((r) => setTimeout(r, 0));
-  const errLine = () => find(bar, (n) => n.className === "rowerr")[0];
+  hooks.bar(bar, { t, state: { candidates: [{ key: "o/r#issue#1", stage: "inbox", type: "issue", repo: "o/r", triage: null }] }, filters: { type: "all", repo: "all", urgency: "all" }, view: { reload: async () => {}, triageInbox: async () => { handed.push(1); } } });
   const batchBtn = find(bar, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(t("actions.triageBatch")))[0];
+  assert.equal(batchBtn.textContent, t("actions.triageBatch") + " (1)", "文字带 inbox 计数");
   batchBtn.onclick();
-  await settle();
-  assert.ok(errLine().style.display === "block" && errLine().textContent.includes("boom"), "失败就地呈现");
-  assert.equal(reloads, 0, "失败不 reload");
-  fail = false;
-  batchBtn.onclick();
-  await settle();
-  assert.equal(errLine().style.display, "none", "成功清除");
-  assert.equal(reloads, 1, "成功 reload");
-});
-
-test("sessionsView 交付失败 chip 语义色统一（P1 小债 B）", async () => {
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const items = [{ kind: "work", key: "o/r#issue#1", sessionId: "dsh-l:work-a", runId: null, cwd: "/w", approvalPolicy: null, createdAt: 1, updatedAt: 100, candidate: { repo: "o/r", number: 1, title: "T", stage: "building" } }];
-  const summaries = [{ id: "dsh-l:work-a", displayTitle: "a", running: false }];
-  const root = new FakeElement("div");
-  renderSessionsView(root, { t, items, summaries, onOpen: () => {}, onAnother: () => {}, onDeliver: async () => "boom" });
-  const row = root.children.find((n) => n._rowId === "dsh-l:work-a");
-  const deliverBtn = row.children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("sessions.deliver")));
-  deliverBtn.onclick();
   await new Promise((r) => setTimeout(r, 0));
-  const errChip = row.children.find((n) => n.className === "chip" && String(n.style.color).includes("color-mix"));
-  assert.ok(errChip && errChip.textContent === "boom", "交付失败 chip 就地呈现且走 color-mix 语义色");
+  assert.deepEqual(handed, [1], "点击交给 view.triageInbox（不直接调 api.triage）");
+  const bar2 = new FakeElement("div");
+  hooks.bar(bar2, { t, state: { candidates: [] }, filters: { type: "all", repo: "all", urgency: "all" }, view: { reload: async () => {}, triageInbox: async () => {} } });
+  assert.equal(find(bar2, (n) => String(n.tagName).toUpperCase() === "BUTTON")[0].disabled, true, "没 inbox 时禁用");
 });
 
-test("过滤升级：type 计数 chips + stage 下拉 + strip 点击联动 + 清除含 stage（P1-3/P1-6/S4）", async () => {
+test("过滤升级：type 计数 chips + stage 下拉 + 清除含 stage（P1-3/P1-6/S4；A-6：顶部管线删，strip 联动随删）", async () => {
   const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
   const { installActions } = await import("../src/client/components/actions.mjs");
   const c1 = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t1", stage: "inbox", triage: null };
@@ -1194,16 +861,6 @@ test("过滤升级：type 计数 chips + stage 下拉 + strip 点击联动 + 清
   const stageSel2 = find(shadow, (n) => String(n.tagName).toUpperCase() === "SELECT" && n.getAttribute("aria-label") === t("filters.stage"))[0];
   assert.equal(stageSel2.value, "all", "清除过滤复位 stage");
   assert.equal(rows().length, 2, "清除后全量");
-  // strip 点击联动（backlog chip → stage=inbox，同值再点取消）
-  const backlogChip = find(shadow, (n) => typeof n.className === "string" && String(n.className).includes("stripchip") && n.textContent.includes(t("stages.backlog")))[0];
-  assert.ok(backlogChip, "strip backlog 可点 chip 在场");
-  backlogChip.onclick();
-  await settle();
-  assert.equal(rows().length, 1, "strip 联动 stage=inbox");
-  assert.ok(String(find(shadow, (n) => typeof n.className === "string" && String(n.className).includes("stripchip"))[0].className).includes("is-active"), "active 态");
-  find(shadow, (n) => typeof n.className === "string" && String(n.className).includes("stripchip"))[0].onclick();
-  await settle();
-  assert.equal(rows().length, 2, "同值再点取消");
 });
 
 test("pinned filters：保存/应用/删除/跨 mount 持久（P1-3 后半）", async () => {
@@ -1257,49 +914,6 @@ test("pinned filters：保存/应用/删除/跨 mount 持久（P1-3 后半）", 
   mountWorkbench(shadow2, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub }, storage });
   await settle();
   assert.equal(find(shadow2, (n) => typeof n.className === "string" && String(n.className).includes("pinchip")).length, 1, "跨 mount 持久");
-});
-
-test("sessionsView P1-4：相对时间/unread/在途节点/终态折叠/onOpen 扩参", async () => {
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const NOW = 1_000_000_000;
-  const mk = (n, kind, sessionId, runId, stage, extra = {}) => ({ kind, key: `o/r#issue#${n}`, sessionId, runId, cwd: "/w", approvalPolicy: null, createdAt: 1, updatedAt: NOW - 30 * 60_000, ...extra, candidate: { repo: "o/r", number: n, title: "T" + n, stage, ...(extra.candidate ?? {}) } });
-  const items = [
-    mk(1, "work", "dsh-l:work-a", null, "building"),
-    mk(2, "run", "dsh-l:run-ok", "run-ok", "building"),
-    mk(3, "run", "dsh-l:run-seen", "run-seen", "building"),
-    mk(4, "run", "dsh-l:run-new", "run-new", "building"),
-    mk(5, "work", "dsh-l:work-gone", null, "closed"),
-    mk(6, "work", "dsh-l:work-ship", null, "shipped", { candidate: { release: { confirmedAt: "x" } } }),
-    mk(7, "work", "dsh-l:work-act", null, "shipped"),
-  ];
-  const summaries = items.map((it) => ({ id: it.sessionId, displayTitle: it.sessionId, running: it.sessionId === "dsh-l:run-ok" }));
-  const runs = [
-    { id: "run-ok", status: "running", currentNodeIds: ["build"] },
-    { id: "run-seen", status: "succeeded", currentNodeIds: [] },
-    { id: "run-new", status: "succeeded", currentNodeIds: [] },
-  ];
-  const opens = [];
-  const root = new FakeElement("div");
-  renderSessionsView(root, { t, items, summaries, onOpen: (id, item) => opens.push([id, item]), onAnother: () => {}, onDeliver: null, runs, seenRunIds: ["run-seen"], nowMs: NOW });
-  const rowById = (id) => root.children.filter((n) => n._rowId === id)[0];
-  const archive = root.children.find((n) => typeof n.className === "string" && String(n.className).includes("ssarchive"));
-  assert.ok(archive, "终态折叠容器在场");
-  const archiveIds = find(archive, (n) => n._rowId).map((r) => r._rowId).sort().join(",");
-  assert.equal(archiveIds, "dsh-l:work-gone,dsh-l:work-ship", "closed+已确认 shipped 归档；未确认 shipped 保持活跃");
-  assert.ok(summary(archive).textContent.includes(t("sessions.archive")) && summary(archive).textContent.includes("2"), "归档 summary 含名与计数");
-  const rowA = rowById("dsh-l:work-a");
-  assert.ok(rowA.textContent.includes(t("sessions.ago").replace("{t}", "30m")), "相对时间 30m 前");
-  assert.ok(rowById("dsh-l:run-ok").textContent.includes("build"), "run-ok 在途节点 chip");
-  const unreadOf = (id) => { const r = rowById(id); return r ? r.children.filter((n) => typeof n.className === "string" && String(n.className).includes("st-unread")).length : -1; };
-  assert.equal(unreadOf("dsh-l:run-new"), 1, "succeeded 未读 → 蓝点");
-  assert.equal(unreadOf("dsh-l:run-seen"), 0, "已读无蓝点");
-  assert.equal(unreadOf("dsh-l:run-ok"), 0, "running 无蓝点");
-  const openBtn = rowById("dsh-l:work-a").children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("sessions.open")));
-  openBtn.onclick();
-  assert.equal(opens.length, 1, "onOpen 调用一次");
-  assert.equal(opens[0][0], "dsh-l:work-a", "onOpen 传 id");
-  assert.equal(opens[0][1].sessionId, "dsh-l:work-a", "onOpen 传 item（runId 记账数据源）");
-  function summary(el) { return el.children.find((n) => String(n.tagName).toUpperCase() === "SUMMARY"); }
 });
 
 test("runDetail 节点/历史两槽位：静态键标签/倒序/空态（P1-5）", async () => {
@@ -1435,6 +1049,8 @@ test("多选 + 批量动作：勾选/批量关闭/批量推翻统一理由/部�
   const shadow = new FakeElement("shadow"); shadow.host = new FakeElement("host");
   mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub }, extend: installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api: apiStub } }) });
   await settle();
+  find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("batch2.more"))[0].onclick();   // A2（A-4）：批量模式默认关，先开
+  await settle();
   const checks = find(shadow, (n) => String(n.getAttribute("role")) === "checkbox");
   assert.equal(checks.length, 2, "两行复选框");
   assert.equal(find(shadow, (n) => n.className === "batchbar").length, 0, "空选择无批量栏");
@@ -1444,7 +1060,7 @@ test("多选 + 批量动作：勾选/批量关闭/批量推翻统一理由/部�
   const batchBar = find(shadow, (n) => n.className === "batchbar")[0];
   assert.ok(batchBar && batchBar.textContent.includes(t("batch.selected").replace("{n}", "2")), "批量栏出现含计数");
   // 批量关闭（全成功 → reload + 清勾选）
-  find(batchBar, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("batch.close"))[0].onclick();
+  find(batchBar, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("batch2.drop"))[0].onclick();   // A2（A-4）：「关闭所选」并入「不做所选」
   await settle();
   assert.equal(calls.filter((x) => x[0] === "stage").length, 2, "逐 key stage");
   assert.ok(calls.filter((x) => x[0] === "stage").every((x) => x[2] === "closed"), "目标阶段 closed");
@@ -1498,15 +1114,14 @@ test("多选 + 批量动作：勾选/批量关闭/批量推翻统一理由/部�
   assert.equal(reasonKept.value, "统一理由", "部分失败草稿保留（闭包态）");
 });
 
-test("keynav 键位分派纯逻辑：j/k 钳位/Enter/x/数字/?/typing 忽略/修饰键忽略/pd 仅消费（P1-1）", async () => {
+test("keynav 键位分派纯逻辑：j/k 钳位/Enter/x/?/typing 忽略/修饰键忽略/pd 仅消费；数字键不再消费（P1-1；A-6）", async () => {
   const { createKeyHandler } = await import("../src/client/components/keynav.mjs");
   const ev = (key, over = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, target: { tagName: "DIV" }, preventDefaultCalls: 0, preventDefault() { this.preventDefaultCalls++; }, ...over });
   let cursor = -1;
-  const rowActions = []; const selects = []; const tabs = []; let helped = 0;
+  const rowActions = []; const selects = []; let helped = 0;
   const handler = createKeyHandler({
     getCursor: () => cursor, setCursor: (i) => { cursor = i; },
-    getRowCount: () => 3, rowAction: (i) => rowActions.push(i), rowSelect: (i) => selects.push(i),
-    tabSwitch: (i) => tabs.push(i), onHelp: () => { helped++; },
+    getRowCount: () => 3, rowAction: (i) => rowActions.push(i), rowSelect: (i) => selects.push(i), onHelp: () => { helped++; },
   });
   handler(ev("j")); handler(ev("j")); handler(ev("j"));
   assert.equal(cursor, 2, "j 下移并钳到末行");
@@ -1518,8 +1133,9 @@ test("keynav 键位分派纯逻辑：j/k 钳位/Enter/x/数字/?/typing 忽略/�
   assert.deepEqual(rowActions, [1, 1], "Space 同展开");
   handler(ev("x"));
   assert.deepEqual(selects, [1], "x 勾选当前行");
-  handler(ev("3"));
-  assert.deepEqual(tabs, [2], "数字 3 切第三视图");
+  const e4 = ev("3");
+  handler(e4);
+  assert.equal(e4.preventDefaultCalls, 0, "数字键不再消费（A-6：tabSwitch 已删）");
   handler(ev("?"));
   assert.equal(helped, 1, "? 打开帮助");
   handler(ev("j", { target: { tagName: "INPUT" } }));
@@ -1565,7 +1181,7 @@ test("workbench 键盘接线：host keydown 安装 + dispose 对称（P1-1/S5）
   assert.ok(!(shadow._listeners ?? []).some(([k]) => k === "keydown"), "dispose 对称移除（S5）");
 });
 
-test("motion token + reduced-motion 对账 + tab 指示条缺省退化（P1-8/S12）", async () => {
+test("motion token + reduced-motion 对账（P1-8/S12；A-6：tab 指示条随标签页删）", async () => {
   const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
   const cand = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "inbox", triage: null };
   const apiStub = {
@@ -1583,10 +1199,7 @@ test("motion token + reduced-motion 对账 + tab 指示条缺省退化（P1-8/S1
   assert.ok(css.includes("--dshl-dur-1") && css.includes("--dshl-dur-2") && css.includes("--dshl-ease"), "motion token 在场");
   assert.ok(css.includes("prefers-reduced-motion:reduce"), "reduced-motion 对账块在场");
   assert.ok(css.includes("--dshl-dur-1:0s") && css.includes("--dshl-dur-2:0s"), "reduced 块三 token 置 0s（B2 红线，断言升格）");
-  assert.ok(css.includes(".ssarchive summary{min-height:44px"), "ssarchive coarse 44px（B3/S7）");
-  const indicator = find(shadow, (n) => typeof n.className === "string" && n.className === "tabindicator")[0];
-  assert.ok(indicator, "tab 指示条元素在场");
-  assert.equal(indicator.style.display, "none", "无 ResizeObserver/matchMedia 环境缺省静态退化（S12）");
+  assert.equal(css.includes("tabindicator"), false, "指示条样式随标签页删");
 });
 
 test("keynav 空行守卫：j/k 在 rowCount=0 时不动不消费（P2 Task 1）", async () => {
@@ -1616,6 +1229,8 @@ test("批量表单闭包态 + crimson 清偿 + 死基建移除 + navKey 候选�
   const settle = () => new Promise((r) => setTimeout(r, 5));
   const shadow = new FakeElement("shadow"); shadow.host = new FakeElement("host");
   mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub }, extend: installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api: apiStub } }) });
+  await settle();
+  find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("batch2.more"))[0].onclick();   // A2（A-4）：批量模式默认关，先开
   await settle();
   // navKey 候选键收紧（S1）
   const rowTitle = find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.className === "title")[0];
@@ -1785,40 +1400,6 @@ test("runDetail 工件槽：有工件可切/全空 disabled（P2 Task 4）", asy
   assert.equal(artTab2.title, t("run.emptyArtifacts"), "disabled title 说明");
 });
 
-test("review G2 staged 逐节点列表 + 类型标签（P2 Task 5）", async () => {
-  const { renderReview } = await import("../src/client/components/review.mjs");
-  const { LOOP_V1 } = await import("../src/workflows/builtin.mjs");
-  const gateStub = { runGate: async () => {}, releaseConfirm: async () => {}, runCancel: async () => {} };
-  const tpl = { id: "loop-v1", name: "Loop v1", nodes: LOOP_V1.nodes.map(({ id, name, type }) => ({ id, name, type })) };
-  const cand = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "building", currentRunId: "run-1" };
-  const run = { id: "run-1", candidateKey: "o/r#issue#1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", currentNodeIds: ["g2"], failedNodeIds: [], cancelledNodeIds: [], templateId: "loop-v1", error: null };
-  const wrap = new FakeElement("div");
-  renderReview(wrap, { t, candidates: [cand], runs: [run], view: { reload: async () => {} }, templates: [tpl], deps: { api: gateStub } });
-  const card = find(wrap, (n) => n.className === "rvcard")[0];
-  const nodeRows = find(card, (n) => n.className === "rvnextnode");
-  assert.equal(nodeRows.length, 4, "四个后续节点行");
-  assert.ok(nodeRows[0].textContent.includes("发起 MR") && nodeRows[0].textContent.includes(t("nodeType.agent")), "类型标签 agent");
-  assert.ok(nodeRows[1].textContent.includes(t("nodeType.script")), "类型标签 script");
-  assert.ok(card.textContent.includes("发起 MR → 推送检查"), "gatePassEffect 汇总行保留（S6 裁决）");
-});
-
-test("sessionsView 卡住检测警示 chip（P2 Task 6）", async () => {
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const NOW = 1_000_000_000;
-  const items = [
-    { kind: "work", key: "k1", sessionId: "s-stalled", runId: null, cwd: "/w", approvalPolicy: null, createdAt: 1, updatedAt: NOW - 20 * 60_000, candidate: { repo: "o/r", number: 1, title: "T1", stage: "building" } },
-    { kind: "work", key: "k2", sessionId: "s-fresh", runId: null, cwd: "/w", approvalPolicy: null, createdAt: 1, updatedAt: NOW - 60_000, candidate: { repo: "o/r", number: 2, title: "T2", stage: "building" } },
-  ];
-  const summaries = [{ id: "s-stalled", displayTitle: "s1", running: true }, { id: "s-fresh", displayTitle: "s2", running: true }];
-  const root = new FakeElement("div");
-  renderSessionsView(root, { t, items, summaries, onOpen: () => {}, onAnother: () => {}, onDeliver: null, nowMs: NOW });
-  const stalledRow = root.children.filter((n) => n._rowId === "s-stalled")[0];
-  const freshRow = root.children.filter((n) => n._rowId === "s-fresh")[0];
-  const stalledChip = stalledRow.children.find((n) => n.getAttribute?.("title") === t("sessions.stalledTitle"));
-  assert.ok(stalledChip && stalledChip.textContent === t("sessions.stalled"), "卡住警示 chip（title=阈值说明）");
-  assert.ok(!freshRow.children.some((n) => n.getAttribute?.("title") === t("sessions.stalledTitle")), "未超时无 chip");
-});
-
 test("角色创建向导：三步/预设起步/预填/保存/取消不落库（P2 Task 7）", async () => {
   const { renderRolesTab } = await import("../src/client/components/rolesTab.mjs");
   const upserts = [];
@@ -1970,7 +1551,7 @@ test("pickWorkspace：去向提示三行（defaultDir 注入；未命中显示�
   assert.equal(await p2, "managed");
 });
 
-test("rowActions：可开工行出「开工」，issue 行另有「自动执行」，PR 行无；G1 放行与驳回按钮不再渲染", async () => {
+test("rowActions：可开工行出「开工」，PR 行也有，任何行都没有「自动执行」；G1 放行与驳回按钮不再渲染（A-6）", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
   const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [] });
   const view = { reload: async () => {}, shadow: new FakeElement("shadow") };
@@ -1978,44 +1559,11 @@ test("rowActions：可开工行出「开工」，issue 行另有「自动执行�
   const allBtns = (cand) => { const d = new FakeElement("div"); hooks.rowActions(d, cand, { t, view, lang: "zh-CN" }); return find(d, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent); };
   const issue = allBtns(mkCandidate("triaged"));
   assert.ok(issue.some((x) => x === t("work.startBtn")), "已分诊 issue 有开工");
-  assert.ok(issue.some((x) => x === t("work.autoRun")), "issue 有自动执行");
   const pr = allBtns({ ...mkCandidate("triaged"), type: "pull" });
   assert.ok(pr.some((x) => x === t("work.startBtn")), "PR 有开工");
-  assert.ok(!pr.some((x) => x === t("work.autoRun")), "PR 无自动执行（ADR-0003）");
   assert.ok(!pr.some((x) => x.includes("G1 ")), "G1 按钮对不再渲染");
-  assert.ok(allBtns(mkCandidate("inbox")).every((x) => x !== t("work.startBtn") && x !== t("work.autoRun")), "未分诊无开工与自动执行");
-});
-
-test("自动执行确认条：四行事实（含执行目录路径）+ 确认调 runStart + 取消收起", async () => {
-  const { installActions } = await import("../src/client/components/actions.mjs");
-  const runs = [];
-  const api = { runStart: async (key, note) => { runs.push({ key, note }); return { ok: true, runId: "run-1" }; } };
-  const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api } });
-  const view = { reload: async () => {}, shadow: new FakeElement("shadow") };
-  hooks.strip(new FakeElement("div"), { t, state: { candidates: [], runs: [], workflow: { templates: [] }, settings: { workDirs: {} }, paths: { workspacesDir: "/data/workspaces" } } });
-  const d = new FakeElement("div");
-  hooks.rowActions(d, mkCandidate("gating"), { t, view, lang: "zh-CN" });
-  const autoBtn = find(d, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("work.autoRun"))[0];
-  assert.ok(autoBtn, "自动执行按钮在场");
-  const settle = () => new Promise((r) => setTimeout(r, 10));
-  const blockOf = () => find(d, (n) => n.className === "autorun")[0];
-  const btnIn = (block, text) => find(block, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === text)[0];
-  // 取消：确认块收起
-  autoBtn.onclick(); await settle();
-  let block = blockOf();
-  assert.ok(block, "点击后出现确认块");
-  btnIn(block, t("work.pickCancel")).onclick(); await settle();
-  assert.equal(blockOf(), undefined, "取消后收起");
-  assert.deepEqual(runs, [], "取消不建 run");
-  // 确认：四行事实 → runStart(key, "")
-  autoBtn.onclick(); await settle();
-  block = blockOf();
-  assert.ok(block, "再次点击出现确认块");
-  const text = block.textContent;
-  for (const key of ["work.autoConfirmTitle", "work.autoFactMode", "work.autoFactSession", "work.autoFactShip"]) assert.ok(text.includes(t(key)), key);
-  assert.ok(text.includes(t("work.autoFactPath").replace("{dir}", "/data/workspaces/o_r_issue_1")), "执行目录路径");
-  btnIn(block, t("work.autoGo")).onclick(); await settle(); await settle();
-  assert.deepEqual(runs, [{ key: "o/r#issue#1", note: "" }]);
+  assert.ok(allBtns(mkCandidate("inbox")).every((x) => x !== t("work.startBtn")), "未分诊无开工");
+  assert.equal([...issue, ...pr].some((x) => x === "自动执行"), false, "任何行都没有「自动执行」（键已删，按字面查）");
 });
 
 test("存活执行行：无开工与自动执行，只有打开会话与取消执行，无 G1 按钮对", async () => {
@@ -2080,7 +1628,7 @@ test("更多折叠：可开工或有会话时在场；『换个目录开工…�
   assert.equal(calls.length, 0, "无记忆也不发起调用");
 });
 
-test("另开的目录守卫（评审 M9 / 第 5 轮，主人 2026-11-24 定：隐藏）：记住托管 → 行内无另开；会话页「不在列表」行无目录 → 无另开；startAnother(key, null) 不发起调用", async () => {
+test("另开的目录守卫（评审 M9 / 第 5 轮，主人 2026-11-24 定：隐藏）：记住托管 → 行内无另开；startAnother(key, null) 不发起调用（会话页部分随 A-6 删）", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
   const calls = [];
   const api = { workStart: async (...args) => { calls.push(args); return { ok: true, sessionId: "dsh-l:work-n", reused: false }; } };
@@ -2099,47 +1647,9 @@ test("另开的目录守卫（评审 M9 / 第 5 轮，主人 2026-11-24 定：�
   hooks.startAnother("o/r#issue#1", "/home/u/workspace/r");
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(calls.pop(), ["o/r#issue#1", "/home/u/workspace/r", true, "zh-CN"]);
-  // 会话页「不在列表」行：无目录 → 无另开；有目录 → 有另开
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const mkItem = (cwd) => ({ kind: "work", key: "o/r#issue#9", sessionId: "dsh-l:work-missing-" + String(cwd).length, runId: null, cwd, approvalPolicy: null, createdAt: 1, updatedAt: 1, candidate: { repo: "o/r", number: 9, title: "T9", stage: "building" } });
-  const summaries = [{ id: "dsh-l:work-other", displayTitle: "x", running: false }];
-  const root1 = new FakeElement("div");
-  renderSessionsView(root1, { t, items: [mkItem(null)], summaries, onOpen: () => {}, onAnother: () => {} });
-  assert.equal(find(root1, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(t("sessions.another"))).length, 0, "无目录的不在列表行无另开");
-  const root2 = new FakeElement("div");
-  renderSessionsView(root2, { t, items: [mkItem("/w/c")], summaries, onOpen: () => {}, onAnother: () => {} });
-  assert.equal(find(root2, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(t("sessions.another"))).length, 1, "有目录的不在列表行有另开");
 });
 
-test("会话页另开：托管根下的工具目录（托管克隆）不给另开；本地检出给另开；同前缀非托管根不误判（评审 K21 I8）", async () => {
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const summaries = [{ id: "dsh-l:work-other", displayTitle: "x", running: false }];
-  const mk = (cwd, id) => ({ kind: "work", key: "o/r#issue#9", sessionId: id, runId: null, cwd, approvalPolicy: null, createdAt: 1, updatedAt: 1, candidate: { repo: "o/r", number: 9, title: "T9", stage: "building" } });
-  const anotherCount = (root) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(t("sessions.another"))).length;
-  const managedRoot = "/data/dsh-l/workspaces";
-  const r1 = new FakeElement("div");
-  renderSessionsView(r1, { t, items: [mk("/data/dsh-l/workspaces/iasiv5_dsh-m_pull_82", "dsh-l:work-m1")], summaries, managedRoot, onOpen: () => {}, onAnother: () => {} });
-  assert.equal(anotherCount(r1), 0, "托管克隆的不在列表行无另开");
-  const r2 = new FakeElement("div");
-  renderSessionsView(r2, { t, items: [mk("/home/u/workspace/dsh-m", "dsh-l:work-l1")], summaries, managedRoot, onOpen: () => {}, onAnother: () => {} });
-  assert.equal(anotherCount(r2), 1, "本地检出的不在列表行有另开");
-  const r3 = new FakeElement("div");
-  renderSessionsView(r3, { t, items: [mk("/data/dsh-l/workspaces-other/x", "dsh-l:work-o1")], summaries, managedRoot, onOpen: () => {}, onAnother: () => {} });
-  assert.equal(anotherCount(r3), 1, "同前缀但不在托管根下（workspaces-other）不误判为托管");
-});
-
-test("会话页「另开」失败就地呈现原因；startAnother 把错误响应转成文案、成功返回 null（评审 K21 I15）", async () => {
-  const { renderSessionsView } = await import("../src/client/components/sessionsView.mjs");
-  const summaries = [{ id: "dsh-l:work-other", displayTitle: "x", running: false }];
-  const mk = (cwd, id) => ({ kind: "work", key: "o/r#issue#9", sessionId: id, runId: null, cwd, approvalPolicy: null, createdAt: 1, updatedAt: 1, candidate: { repo: "o/r", number: 9, title: "T9", stage: "building" } });
-  // 1) 会话页：onAnother 返回错误串 → 行内 chip
-  const root = new FakeElement("div");
-  renderSessionsView(root, { t, items: [mk("/home/u/workspace/r", "dsh-l:work-l1")], summaries, onOpen: () => {}, onAnother: () => t("sessions.anotherFailed") + " (gate-requires-gating)" });
-  const row = root.children.filter((n) => n._rowId === "dsh-l:work-l1")[0];
-  row.children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("sessions.another"))).onclick();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.ok(row.textContent.includes(t("sessions.anotherFailed")), "另开失败原因就地呈现");
-  // 2) startAnother：错误响应 → 文案；成功 → null
+test("startAnother 把错误响应转成文案、成功返回 null（评审 K21 I15；会话页随 A-6 删，钩子留作已记录的死代码）", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
   const api = { workStart: async () => ({ error: "managed-dir-explicit", status: 409 }) };
   const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api } });
@@ -2481,7 +1991,7 @@ test("nextRows 发版标记：做完了的行上，没确认发版是一枚可�
   assert.equal(reloads.length, 1, "失败不重载");
 });
 
-test("workbench 清单改按「下一步谁动」分组：等你看→等你定→在做的，做完了/先不做的各折成一行；角标与页头计数只算前两组；五个旧标签页仍在；只有等你定的行走旧 rowActions（design-v2 §21 D2/D6/D25，A1 第一批）", async () => {
+test("workbench 清单改按「下一步谁动」分组：等你看→等你定→在做的，做完了/先不做的各折成一行；侧栏角标只算前两组（页头跳转 chip 与五个旧标签页随 A-6 删）；只有等你定的行走旧 rowActions（design-v2 §21 D2/D6/D25，A1 第一批）", async () => {
   const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
   const { badge } = await import("../src/client/badge.mjs");
   const mkRun = (id, candidateKey, status, extra = {}) => ({ id, candidateKey, status, waitingGate: "g2", waitingGateId: "G2", currentNodeIds: [], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error: null, waitingSince: null, history: [], nodeStatuses: [], sessions: [], ...extra });
@@ -2527,10 +2037,7 @@ test("workbench 清单改按「下一步谁动」分组：等你看→等你定�
   assert.deepEqual(rows().map((r) => r.dataset.key), ["o/r#issue#2", "o/r#issue#1", "o/r#issue#3", "o/r#issue#4", "o/r#issue#5", "o/r#issue#6", "o/r#issue#7"], "七条候选各出现一次，次序跟组走；等你看里失败卡排在放行卡前面（D26）");
   assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "H3" && /^(待分诊|已分诊|待拍板|进行中|已交付) · /.test(n.textContent)).length, 0, "清单里不再有旧的六个阶段标题");
   assert.equal(badge.count, 3, "侧栏角标 = 等你看 2 + 等你定 1");
-  assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("badge.pending").replace("{n}", "3")).length, 1, "页头计数同一口径");
-  for (const label of [t("tabs.list"), t("tabs.board"), t("tabs.review"), t("tabs.sessions"), t("tabs.roles")]) {
-    assert.ok(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label).length >= 1, "旧标签页仍在：" + label);
-  }
+  assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && typeof n.textContent === "string" && n.textContent.startsWith("待确认")).length, 0, "页头不再有待确认跳转 chip（A-6）");
   const open = (key) => { find(shadow, (n) => n.dataset.navKey === "row-title:" + key)[0].onclick(); };
   const detailOf = (key) => { const row = rows().find((r) => r.dataset.key === key); const sib = row._parent.children; const det = sib[sib.indexOf(row) + 1]; assert.equal(det.className, "detail", key + " 的展开区紧跟其行"); return det; };
   const buttons = (root) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent);
@@ -2877,4 +2384,553 @@ test("workbench 等你定的行走新展开区：行第二行是一句人话；�
   click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "开始")[0]);
   await settle();
   assert.deepEqual(calls, [["runStart", "o/r#issue#1", ""]], "它做完问我：点开始调 run/start");
+});
+
+test("自动读（design-v2 §21 补充 A-1/A-2）：刷新成功后读一批 inbox（最多 10 条，语言跟随界面）；读的时候清单顶部「正在读 N 条…」；挂载的 reload 不触发；读不完留「再读 10 条」、点了再读一批", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const calls = [];
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  let n = 0;
+  const cand = () => ({ key: "o/r#issue#" + (++n), repo: "o/r", type: "issue", number: n, title: "T" + n, stage: "inbox", triage: null, currentRunId: null, gates: {}, history: [] });
+  let inbox = Array.from({ length: 12 }, cand);   // 12 条 inbox：一批最多 10，剩 2 条 → 「再读 10 条」
+  let release = null;   // 放行 triage 桩：读的途中先断言「正在读」
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates: [...inbox, { ...cand(), stage: "triaged" }], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+    triage: async (...args) => {
+      calls.push(["triage", ...args]);
+      await new Promise((r) => { release = r; });
+      const keys = args[0];
+      inbox = inbox.filter((c) => !keys.includes(c.key));   // 读过的离开 inbox（服务端把阶段改成已分诊）
+      return { updated: keys };
+    },
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 8));
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub } });
+  await settle();
+  assert.equal(calls.length, 0, "挂载的 reload 不触发自动读");
+  assert.equal(find(shadow, (n) => typeof n.className === "string" && n.className.includes("readline")).length, 0, "没刷新前没有读的提示行、也没有「再读 10 条」");
+  const refreshBtn = find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("refresh"))[0];
+  refreshBtn.onclick();
+  await settle();
+  assert.equal(calls.length, 1, "刷新成功后自动调分诊");
+  assert.equal(calls[0][1].length, 10, "一批最多 10 条");
+  assert.equal(calls[0][2], "zh-CN", "语言跟随界面");
+  const doing = find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("readline"))[0];
+  assert.equal(doing.textContent, t("read.doing").replace("{n}", "10"), "读的时候清单顶部「正在读 10 条…」");
+  release();
+  await settle();
+  assert.equal(find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("readline") && n.textContent.includes(t("read.doing").split("{n}")[0])).length, 0, "读完后「正在读」行消失");
+  const moreBtn = find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("read.more"))[0];
+  assert.ok(moreBtn, "读不完 → 「再读 10 条」按钮在场");
+  moreBtn.onclick();
+  await settle();
+  assert.equal(calls.length, 2, "点了再读 → 第二批");
+  assert.equal(calls[1][1].length, 2, "第二批是剩下的 inbox（本例 2 条）");
+  release();
+  await settle();
+  assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("read.more")).length, 0, "inbox 读完后不再出「再读 10 条」");
+});
+
+test("自动读空响应（P-53）：服务端 200 但 updated 为空当作读完了——不留「再读 10 条」，也不算失败", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const cand = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "inbox", triage: null, currentRunId: null, gates: {}, history: [] };
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates: [cand], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+    triage: async () => ({ updated: [] }),
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 8));
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub } });
+  await settle();
+  find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("refresh"))[0].onclick();
+  await settle();
+  assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("read.more")).length, 0, "空响应当作读完了：不留「再读 10 条」（inbox 里那条还在也不留）");
+  assert.equal(find(shadow, (n) => typeof n.className === "string" && n.className.includes("readline")).length, 0, "空响应不是失败：没有读的提示行");
+});
+
+test("自动读失败与 busy 闸（design-v2 §21 补充 A-1；P-53）：读失败就地一行「它没读成，稍后再试」带重试、原因只进 console；点重试再读一批；读的途中再刷（⌘K、仓库选择器保存后同走 view.refresh）与点「分诊待分诊」都不重复分诊", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const { installActions } = await import("../src/client/components/actions.mjs");
+  const calls = [];
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const cand = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "inbox", triage: null, currentRunId: null, gates: {}, history: [] };
+  let fail = true;
+  let release = null;
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => { warnings.push(args.map(String).join(" ")); };
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates: [cand], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+    triage: async (...args) => { calls.push(["triage", ...args]); if (fail) throw new Error("timeout"); await new Promise((r) => { release = r; }); return { updated: args[0] }; },
+  };
+  try {
+    const settle = () => new Promise((r) => setTimeout(r, 8));
+    const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+    const view = mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub }, extend: installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api: apiStub } }) });
+    await settle();
+    const barBtn = () => find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("actions.triageBatch") + " (1)")[0];
+    assert.ok(barBtn(), "筛选条「分诊待分诊 (1)」按钮在场、计数是 inbox 条数（P-16）");
+    view.refresh();   // 页头刷新、⌘K 刷新、仓库选择器保存后都走这一个入口
+    await settle();
+    assert.equal(calls.length, 1, "刷新后读一批（这批失败）");
+    const failLine = find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("readline-fail"))[0];
+    assert.ok(failLine && failLine.children[0].textContent === t("read.failed"), "读失败就地一行「它没读成，稍后再试」");
+    assert.ok(warnings.some((w) => w.includes("auto-triage failed") && w.includes("timeout")), "原因只进 console");
+    const retryBtn = find(failLine, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("read.retry"))[0];
+    assert.ok(retryBtn, "带重试按钮（界面给下一步）");
+    fail = false;
+    retryBtn.onclick();
+    await settle();
+    assert.equal(calls.length, 2, "点重试 → 再读一批");
+    assert.equal(find(shadow, (n) => typeof n.className === "string" && n.className.includes("readline-fail")).length, 0, "重试后失败行消失");
+    release();
+    await settle();
+    view.refresh();   // 第三批在读（triage 桩挂在 release 上）
+    await settle();
+    assert.equal(calls.length, 3, "再刷读一批");
+    view.refresh();   // 读的途中再刷
+    barBtn().onclick();   // 读的途中点「分诊待分诊」
+    await settle();
+    assert.equal(calls.length, 3, "busy 闸：同一批 keys 不重复分诊");
+    release();
+    await settle();
+  } finally { console.warn = origWarn; }
+});
+
+test("首句说明与空状态（design-v2 §21 补充 A-2/A-3）：从没读过=首句（列表非空也出）；读的时候首句让位给「正在读 N 条…」；读完清空=「都清完了」+刷新；没选仓库=引导+「从我的账号选」；筛选为空=清除筛选", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const cand = (stage, triage = null) => ({ key: "o/r#issue#" + Math.random().toString(36).slice(2, 6), repo: "o/r", type: "issue", number: 1, title: "t", stage, triage, currentRunId: null, gates: {}, history: [] });
+  const mkApi = (candidates, watchRepos, triage = async () => ({ updated: [] })) => ({
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: watchRepos }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates, runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+    triage,
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 8));
+  const mount = async (api) => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); mountWorkbench(s, { getLang: () => "zh-CN", build: "t", deps: { api } }); await settle(); return s; };
+  const intro = (s) => find(s, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("introline"))[0];
+  const empties = (s) => find(s, (n) => n.className === "empty");
+  const readlines = (s) => find(s, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("readline"));
+  // ① 从没读过：候选有、全部没有 triage → 首句说明（列表非空也出——首句跟「从没读过」走，不跟空列表走）
+  const s1 = await mount(mkApi([cand("inbox"), cand("triaged")], ["o/r"]));
+  assert.ok(intro(s1) && intro(s1).textContent === t("intro.neverRead"), "从没读过 → 首句说明");
+  assert.equal(empties(s1).length, 0, "列表非空：不出空态块");
+  // ② 读的时候：首句让位给「正在读 N 条…」（A-2）
+  let release = null;
+  const s1b = await mount(mkApi([cand("inbox")], ["o/r"], async () => { await new Promise((r) => { release = r; }); return { updated: [] }; }));
+  assert.ok(intro(s1b), "读之前首句在场");
+  find(s1b, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("refresh"))[0].onclick();
+  await settle();
+  assert.equal(intro(s1b), undefined, "读的时候首句不在");
+  assert.equal(readlines(s1b).length, 1, "读的时候只有一行「正在读」");
+  assert.equal(readlines(s1b)[0].textContent, t("read.doing").replace("{n}", "1"), "读的时候是「正在读 1 条…」");
+  release();
+  await settle();
+  assert.ok(intro(s1b), "读完（空响应当作读完）首句回来");
+  // ③ 读完清空：候选一个不剩 → 「都清完了」+ 刷新按钮；不出首句
+  const s2 = await mount(mkApi([], ["o/r"]));
+  assert.equal(intro(s2), undefined, "没有候选：不出首句");
+  assert.equal(empties(s2).length, 1, "都清完了：空态块");
+  assert.ok(empties(s2)[0].textContent.includes(t("emptyStates.allDone")), "「都清完了」");
+  assert.equal(find(empties(s2)[0], (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("refresh")).length, 1, "空态里的刷新按钮");
+  // ④ 没选仓库：一个仓库都没监看 → 引导 + 从我的账号选（点了开仓库选择器）
+  const s3 = await mount(mkApi([], []));
+  assert.equal(empties(s3).length, 1, "没选仓库：空态块");
+  assert.ok(empties(s3)[0].textContent.includes(t("emptyStates.noWatch")), "引导句");
+  const pick = find(empties(s3)[0], (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("emptyStates.pickRepos"))[0];
+  assert.ok(pick, "「从我的账号选」按钮");
+  pick.onclick();
+  assert.equal(find(s3, (n) => String(n.tagName).toUpperCase() === "DIV" && n.getAttribute("role") === "dialog" && n.getAttribute("aria-label") === t("repoPicker.title")).length, 1, "点了开仓库选择器");
+  // ⑤ 筛选为空：有候选但被筛选掉 → 清除筛选
+  const s4 = await mount(mkApi([cand("triaged", { validity: "high", urgency: "P1", action: "start", reason: "r" })], ["o/r"]));
+  assert.equal(intro(s4), undefined, "读过的候选：不出首句");
+  find(s4, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("typechip") && n.textContent.startsWith(t("filters.pullRequests")))[0].onclick();
+  await settle();
+  assert.equal(empties(s4).length, 1, "筛选为空：空态块");
+  assert.ok(empties(s4)[0].textContent.includes(t("emptyStates.filtered")), "「这个筛选下没有。」");
+  find(empties(s4)[0], (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("emptyStates.clearFilters"))[0].onclick();
+  await settle();
+  assert.equal(empties(s4).length, 0, "清除筛选后空态消失");
+});
+
+test("设置面板重做（design-v2 §21 补充 A-5）：首屏「放手到哪一步」三档（读写 autonomy）+「通知」行（测试前先保存）；「高级」折叠含目录表（改/删走 /dsh-l/settings/workdir）、保留天数（1–90 校验）、两枚模型（经 seam 取目录，保存写真实选项）、角色整块挂载；全部在点保存之前断言（保存成功会关面板）", async () => {
+  const { openSettings } = await import("../src/client/components/actions.mjs");
+  const { renderRolesTab } = await import("../src/client/components/rolesTab.mjs");
+  const calls = [];
+  const api = {
+    models: async () => ({ providers: [{ provider: "prov", name: "P", models: [{ id: "glm-5", name: "GLM 5" }, { id: "glm-4", name: "GLM 4" }] }], hostDefault: { provider: "prov", model: "glm-4" }, presets: ["fast"] }),
+    putSettings: async (patch) => { calls.push(["putSettings", patch]); return { ok: true }; },
+    postSettingsWorkdir: async (patch) => { calls.push(["workdir", patch]); return { ok: true }; },
+    putFeishuWebhook: async (url) => { calls.push(["feishu.put", url]); return { ok: true }; },
+    feishuTest: async () => { calls.push(["feishu.test"]); return { sent: true }; },
+    rolesList: async () => ({ roles: [] }),
+  };
+  const t2 = (key) => key.split(".").reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), zhCN) ?? key;
+  const current = { intervalMinutes: 0, autonomy: "ask", engineConcurrency: 2, workspaceRetentionDays: 7, workDirs: { "o/r": "/w/r" }, workSessionModel: null, workSessionPreset: null, workSessionApprovalPolicy: null, triageModel: null };
+  const mount = new FakeElement("div");
+  let saved = 0;
+  const workflow = { templates: [] };
+  openSettings(mount, {
+    t: t2, current,
+    onSaved: () => { saved++; },
+    pickDirectory: async () => "/picked",
+    workflow,
+    view: { reload: async () => {} },
+    deps: { api },
+    renderRoles: (box) => renderRolesTab(box, { t: t2, workflow, view: { reload: async () => {} }, deps: { api } }),
+  });
+  await new Promise((r) => setTimeout(r, 5));   // 等 models 桩落进下拉
+  const wait = () => new Promise((r) => setTimeout(r, 5));
+  const byCls = (c) => find(mount, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes(c));
+  const btnByText = (root, text) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === text)[0];
+  // 首屏一：放手到哪一步 segmented（三档；当前值回显 settings.autonomy）
+  const dial = byCls("dialseg")[0];
+  assert.ok(dial, "放手到哪一步 segmented 在场");
+  const dialRadios = find(dial, (n) => n.type === "radio");
+  assert.deepEqual(dialRadios.map((r) => r.value), ["me", "ask", "none"], "三档：我来做 / 做完问我 / 还没选");
+  assert.equal(dialRadios.find((r) => r.value === "ask").checked, true, "当前档位回显");
+  assert.equal(byCls("dialnote")[0].textContent, t2("settings2.dialAsk"), "档位说明跟当前值");
+  dialRadios.find((r) => r.value === "me").onchange();
+  assert.equal(byCls("dialnote")[0].textContent, t2("settings2.dialMe"), "换档后说明跟着换");
+  // 首屏二：通知行（飞书 webhook：测试前先保存，再发测试）
+  const feishuInput = byCls("feishuinput")[0];
+  assert.ok(feishuInput, "通知行：webhook 输入在场");
+  feishuInput.value = " https://hook.example/x ";
+  btnByText(mount, t2("feishu.test")).onclick();
+  await wait();
+  assert.deepEqual(calls.find((x) => x[0] === "feishu.put"), ["feishu.put", "https://hook.example/x"], "测试前先保存（去首尾空白）");
+  assert.ok(calls.some((x) => x[0] === "feishu.test"), "再发测试消息");
+  // 高级折叠：目录表（改 → 选目录；删 → cwd:null）、保留天数、模型、角色——都在点保存之前
+  const adv = find(mount, (n) => String(n.tagName).toUpperCase() === "DETAILS" && typeof n.className === "string" && n.className.split(/\s+/).includes("advanced"))[0];
+  assert.ok(adv, "高级折叠 details 在场");
+  const dirRow = () => byCls("dirrow").find((n) => n.textContent.includes("o/r"));
+  assert.ok(dirRow() && dirRow().textContent.includes("/w/r"), "目录表行在场（仓名 + 目录）");
+  btnByText(dirRow(), t2("settings2.dirChange")).onclick();
+  await wait();
+  assert.deepEqual(calls.find((x) => x[0] === "workdir"), ["workdir", { repo: "o/r", cwd: "/picked" }], "换目录走新路由");
+  assert.ok(dirRow().textContent.includes("/picked"), "换后表里是新目录");
+  btnByText(dirRow(), t2("settings2.dirDelete")).onclick();
+  await wait();
+  assert.deepEqual(calls.filter((x) => x[0] === "workdir").at(-1), ["workdir", { repo: "o/r", cwd: null }], "删目录走新路由（显式 null）");
+  assert.equal(byCls("dirrow").length, 0, "删后表里没有这一行");
+  const retention = byCls("retention")[0];
+  assert.ok(retention && String(retention.value) === "7", "保留天数输入在场、回显当前值");
+  const triageSel = find(adv, (n) => String(n.tagName).toUpperCase() === "SELECT" && n.getAttribute("aria-label") === t2("settings.triageModel"))[0];
+  assert.ok(triageSel && triageSel.value === "", "分诊模型下拉在场：没选过 → 跟随宿主默认");
+  assert.equal(find(triageSel, (n) => String(n.tagName).toUpperCase() === "OPTION").length, 3, "下拉装进了 seam 给的目录（跟随默认 + 两个模型）");
+  triageSel.value = "prov\nglm-5";
+  assert.ok(byCls("rolestab")[0], "角色整块挂载在场");
+  // 保留天数越界：就地报错、不保存
+  retention.value = "0";
+  btnByText(mount, t2("settings.save")).onclick();
+  await wait();
+  assert.equal(calls.filter((x) => x[0] === "putSettings").length, 0, "越界不提交");
+  assert.equal(byCls("settingserr")[0].textContent, t2("settings2.retentionRange"), "越界就地一句");
+  assert.equal(mount.children.length, 1, "面板没关");
+  // 保存：autonomy / 保留天数 / 所选模型写进同一份 putSettings；成功关面板并 onSaved
+  retention.value = "30";
+  btnByText(mount, t2("settings.save")).onclick();
+  await wait();
+  const patch = calls.find((x) => x[0] === "putSettings")[1];
+  assert.equal(patch.autonomy, "me", "保存写 autonomy");
+  assert.equal(patch.workspaceRetentionDays, 30, "保存写保留天数");
+  assert.deepEqual(patch.triageModel, { provider: "prov", model: "glm-5" }, "保存写所选模型（旧实现永远置空，现在是真实选项——缺陷修复）");
+  assert.equal(saved, 1, "保存成功 onSaved");
+  assert.equal(mount.children.length, 0, "保存成功关面板");
+});
+
+test("批量处理（design-v2 §21 补充 A-4）：默认关；开了只有等你定的行出勾选框；x 键只在批量模式生效、只勾有勾选框的行；勾了才出批量条（先放着所选带 watch 备注 / 不做所选 / 批量改它的判断；「移到 待拍板」已删）与「退出批量」", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const calls = [];
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const cand = (n, stage, over = {}) => ({ key: `o/r#issue#${n}`, repo: "o/r", type: "issue", number: n, title: "T" + n, stage, triage: null, currentRunId: null, gates: {}, history: [], meta: { comments: 4 }, ...over });
+  const candidates = [cand(1, "triaged"), cand(2, "triaged"), cand(3, "building", { currentRunId: "run-r" }), cand(4, "held", { currentRunId: "run-f" })];
+  const runs = [
+    { id: "run-r", candidateKey: "o/r#issue#3", status: "running", currentNodeIds: [], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error: null, waitingSince: null, history: [], nodeStatuses: [], sessions: [] },
+    { id: "run-f", candidateKey: "o/r#issue#4", status: "failed", currentNodeIds: [], failedNodeIds: ["verify"], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error: "boom", waitingSince: null, history: [], nodeStatuses: [], sessions: [] },
+  ];
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates, runs, workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+    stage: async (...args) => { calls.push(["stage", ...args]); return { ok: true }; },
+    override: async (...args) => { calls.push(["override", ...args]); return { ok: true }; },
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 8));
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub } });
+  await settle();
+  const checkboxes = () => find(shadow, (n) => n.getAttribute?.("role") === "checkbox");
+  const checked = () => checkboxes().filter((n) => n.getAttribute("aria-checked") === "true").map((n) => n.dataset.key);
+  const batchBar = () => find(shadow, (n) => n.className === "batchbar")[0];
+  const toggle = () => find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("batch2.more"))[0];
+  const dispatch = (key) => { for (const fn of (shadow._listeners ?? []).filter(([k]) => k === "keydown").map(([, fn]) => fn)) fn({ key, target: { tagName: "DIV" } }); };
+  // 默认关：没有勾选框；此时按 x 什么都不发生
+  assert.equal(checkboxes().length, 0, "默认关：没有勾选框");
+  dispatch("x");
+  await settle();
+  assert.equal(checkboxes().length, 0, "非批量模式按 x：没有勾选框");
+  assert.equal(batchBar(), undefined, "非批量模式按 x：不出批量条");
+  // 开批量：开关在场、aria-pressed 跟状态；只有等你定的两行出勾选框（等你看 / 在做的没有）
+  assert.ok(toggle(), "批量开关在场");
+  assert.equal(toggle().getAttribute("aria-pressed"), "false", "关着：aria-pressed=false");
+  toggle().onclick();
+  await settle();
+  assert.equal(toggle().getAttribute("aria-pressed"), "true", "开了：aria-pressed=true");
+  assert.deepEqual(checkboxes().map((n) => n.dataset.key), ["o/r#issue#1", "o/r#issue#2"], "只有等你定的两行出勾选框（在做 / 等你看不出）");
+  // x 键只在批量模式生效，且只勾有勾选框的行：游标 0 = 等你看那行（没勾选框）→ 无事；游标 1、2 = 等你定 → 勾上
+  dispatch("j");   // 游标 → 第 0 行（等你看）
+  dispatch("x");
+  await settle();
+  assert.deepEqual(checked(), [], "x 在没勾选框的行上无效");
+  assert.equal(batchBar(), undefined, "没勾选不出批量条");
+  dispatch("j");   // 游标 → 第 1 行（等你定 #1）
+  dispatch("x");
+  await settle();
+  assert.deepEqual(checked(), ["o/r#issue#1"], "x 勾上等你定的行");
+  assert.ok(batchBar(), "勾了才出批量条");
+  assert.equal(find(batchBar(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("batch2.exit")).length, 1, "有勾选才有「退出批量」");
+  dispatch("j");   // 游标 → 第 2 行（等你定 #2）
+  dispatch("x");
+  await settle();
+  assert.deepEqual(checked(), ["o/r#issue#1", "o/r#issue#2"], "x 勾上第二行");
+  assert.ok(batchBar().textContent.includes(t("batch.selected").replace("{n}", "2")), "批量条计数");
+  // 三动作在场、「移到 待拍板」已删
+  const barBtn = (text) => find(batchBar(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === text)[0];
+  assert.ok(barBtn(t("batch2.hold")) && barBtn(t("batch2.drop")) && barBtn(t("batch.override")), "先放着所选 / 不做所选 / 批量改它的判断");
+  assert.equal(find(batchBar(), (n) => typeof n.textContent === "string" && n.textContent.includes(t("actions.moveTo") + " " + t("groups.gating"))).length, 0, "「移到 待拍板」已删");
+  assert.equal(find(batchBar(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("batch.close")).length, 0, "「关闭所选」不再（并入「不做所选」）");
+  // 先放着所选：阶段备注带评论数（与单行先放着同一写法）；全成 → 清勾选 + reload，批量模式仍开着
+  barBtn(t("batch2.hold")).onclick();
+  await settle();
+  assert.deepEqual(calls, [["stage", "o/r#issue#1", "held", "watch:4"], ["stage", "o/r#issue#2", "held", "watch:4"]], "先放着所选：held + watch:<评论数>");
+  assert.equal(batchBar(), undefined, "全成后批量条消失（清勾选）");
+  assert.deepEqual(checked(), [], "勾选清空");
+  assert.equal(checkboxes().length, 2, "批量模式仍开着：勾选框保留");
+  // 不做所选：stage closed
+  checkboxes()[0].onclick();
+  await settle();
+  find(batchBar(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("batch2.drop"))[0].onclick();
+  await settle();
+  assert.deepEqual(calls.at(-1), ["stage", "o/r#issue#1", "closed", ""], "不做所选：closed");
+  // 退出批量：关开关、清勾选；之后 x 又无效
+  checkboxes()[1].onclick();
+  await settle();
+  find(batchBar(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("batch2.exit"))[0].onclick();
+  await settle();
+  assert.equal(checkboxes().length, 0, "退出批量：勾选框没了");
+  dispatch("x");
+  await settle();
+  assert.equal(checkboxes().length, 0, "退出后按 x 无效");
+});
+
+test("首屏筛选收敛（design-v2 §21 D7）：筛选条直接子级只有 type chips + 仓库下拉 + 「更多筛选」折叠；阶段、紧急度两个下拉与批量开关都在折叠里（全页恰一个「更多筛选」，页头无独立批量 chip）；两个下拉仍生效；折叠开合跨重绘保留", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const cand = (n, stage) => ({ key: `o/r#issue#${n}`, repo: "o/r", type: "issue", number: n, title: "t" + n, stage, triage: null, currentRunId: null, gates: {}, history: [] });
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates: [cand(1, "triaged"), cand(2, "inbox")], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 8));
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub } });
+  await settle();
+  const bar = () => find(shadow, (n) => n.className === "bar")[0];
+  const mf = () => find(shadow, (n) => String(n.tagName).toUpperCase() === "DETAILS" && typeof n.className === "string" && n.className.split(/\s+/).includes("morefilter"));
+  const rows = () => find(shadow, (n) => n.className === "row");
+  // 首屏直接子级：type chips + 仓库下拉 + 更多筛选；没有阶段/紧急度下拉
+  const directSelects = bar().children.filter((n) => String(n.tagName).toUpperCase() === "SELECT");
+  assert.equal(directSelects.length, 1, "首屏直接子级只有仓库下拉（现状 3 个 select 直接在 bar 里）");
+  assert.equal(directSelects[0].getAttribute("aria-label"), t("filters.repo"), "且是仓库下拉");
+  assert.equal(mf().length, 1, "全页恰一个「更多筛选」折叠");
+  assert.equal(mf()[0].children[0].textContent, t("filters.more"), "折叠标题「更多筛选」");
+  // 折叠里：阶段、紧急度两个下拉 + 批量开关
+  const hiddenSelects = find(mf()[0], (n) => String(n.tagName).toUpperCase() === "SELECT");
+  assert.deepEqual(hiddenSelects.map((n) => n.getAttribute("aria-label")), [t("filters.stage"), t("filters.urgency")], "折叠里两个下拉（阶段 + 紧急度）");
+  assert.ok(find(mf()[0], (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("batchtoggle"))[0], "批量开关也在折叠里");
+  assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "HEADER")[0].children.filter((n) => typeof n.className === "string" && n.className.includes("batchtoggle")).length, 0, "页头无独立批量 chip");
+  // 两个下拉仍生效
+  hiddenSelects[0].value = "inbox";
+  hiddenSelects[0].onchange();
+  await settle();
+  assert.equal(rows().length, 1, "阶段下拉仍生效（只剩 inbox 那行）");
+  // 折叠开合跨重绘保留（与做完了/先不做的折叠同一做法）
+  assert.equal(mf()[0].open, false, "默认合着");
+  mf()[0].open = true;
+  mf()[0].ontoggle();
+  find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("typechip"))[0].onclick();   // 任意一次重绘
+  await settle();
+  assert.equal(mf()[0].open, true, "重绘后仍开着");
+});
+
+test("单视图（design-v2 §21 补充 A-6）：只有清单——标签条、顶部管线、看板列、页头「待确认」跳转 chip 都不在；⌘K 面板只剩刷新与帮助（切页项已删）；数字键无动作；Peek 保留", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const cand = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "triaged", triage: { validity: "high", urgency: "P1", action: "start", reason: "r" }, currentRunId: null, gates: {}, history: [] };
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates: [cand], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 8));
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub } });
+  await settle();
+  const dispatch = (e) => { for (const fn of (shadow._listeners ?? []).filter(([k]) => k === "keydown").map(([, fn]) => fn)) fn({ target: { tagName: "DIV" }, preventDefault() {}, ...e }); };
+  assert.equal(find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("tabsbar")).length, 0, "标签条不在");
+  assert.equal(find(shadow, (n) => n.className === "strip").length, 0, "顶部管线不在");
+  assert.equal(find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("kbcol")).length, 0, "看板列不在");
+  assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && typeof n.textContent === "string" && n.textContent.startsWith(t("badge.pending").split(" ")[0])).length, 0, "页头「待确认」跳转 chip 不在");
+  assert.equal(find(shadow, (n) => n.className === "row").length, 1, "清单行在场");
+  // ⌘K：面板只剩 刷新 与 帮助（切页项已删）
+  dispatch({ key: "k", ctrlKey: true });
+  const items = () => find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("paletteitem"));
+  assert.deepEqual(items().map((n) => n.textContent), [t("refresh"), t("kbd.title")], "⌘K 面板里没有切页项");
+  dispatch({ key: "Escape" });
+  assert.equal(items().length, 0, "Esc 关面板");
+  // 数字键：无动作（清单原样、不抛）
+  dispatch({ key: "1" });
+  dispatch({ key: "5" });
+  assert.equal(find(shadow, (n) => n.className === "row").length, 1, "数字键后清单原样");
+  // Peek 保留：p 键出预览浮层
+  dispatch({ key: "j" });
+  dispatch({ key: "p" });
+  assert.ok(find(shadow, (n) => String(n.className).includes("peekoverlay"))[0], "Peek 保留");
+});
+
+test("焦点与朗读区（design-v2 §21 补充 A-7）：朗读区常驻（aria-live=polite，整页恰一个）；焦点在行标题上重绘 → 新树的同键标题被 focus；展开区动作按钮带稳定导航键 row-action:<key>:<i>、重绘后不变；点「开始」后重绘完成、朗读区才写结果", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const calls = [];
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const cand = (n, stage) => ({ key: `o/r#issue#${n}`, repo: "o/r", type: "issue", number: n, title: "T" + n, stage, triage: { validity: "high", urgency: "P1", action: "start", reason: "r" }, currentRunId: null, gates: {}, history: [], url: "https://github.com/o/r/issues/" + n });
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0, autonomy: "ask" }, paths: { workspacesDir: "/w" }, candidates: [cand(1, "triaged")], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+    runStart: async (...args) => { calls.push(["runStart", ...args]); return { runId: "run-1" }; },
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 8));
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub } });
+  await settle();
+  // 朗读区常驻：role=status、aria-live=polite，整页恰一个
+  const live = () => find(shadow, (n) => n.getAttribute?.("aria-live") === "polite");
+  assert.equal(live().length, 1, "朗读区在场（aria-live=polite）");
+  assert.equal(live()[0].getAttribute("role"), "status", "role=status");
+  // 焦点在行标题上重绘 → 新树的同键标题被 focus（P1-2 恢复块 + 稳定键）
+  const title = () => find(shadow, (n) => n.dataset.navKey === "row-title:o/r#issue#1")[0];
+  const first = title();
+  shadow.activeElement = first;   // 模拟焦点在行标题（真实 DOM 由 shadow.activeElement 提供）
+  find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("typechip"))[0].onclick();   // 任意一次重绘
+  await settle();
+  const second = title();
+  assert.ok(second !== first && (second.focusCalls ?? 0) >= 1, "重绘后焦点回同一行标题（新树的同键元素被 focus）");
+  // 展开：动作按钮带稳定导航键，序号从 0 起连续
+  second.onclick();
+  await settle();
+  const detail = () => find(shadow, (n) => n.className === "detail")[0];
+  const actionKeys = () => { const out = []; const walk = (n) => { for (const c of n.children ?? []) { if (typeof c.dataset?.navKey === "string" && c.dataset.navKey.startsWith("row-action:o/r#issue#1:")) out.push(c.dataset.navKey); walk(c); } }; walk(detail()); return out; };
+  assert.ok(actionKeys().length >= 3, "动作按钮稳定导航键（row-action:<key>:<i>）：" + actionKeys().join(","));
+  assert.deepEqual(actionKeys(), actionKeys().map((k, i) => "row-action:o/r#issue#1:" + i), "序号从 0 起连续");
+  const before = actionKeys();
+  find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("typechip"))[0].onclick();   // 再重绘一次
+  await settle();
+  assert.deepEqual(actionKeys(), before, "重绘后导航键不变");
+  // 点开始（它做完问我）→ run/start → 重绘之后朗读区才写结果
+  assert.equal(live()[0].textContent, "", "动作前朗读区为空");
+  find(detail(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("next.start.go"))[0].onclick();
+  await settle();
+  assert.deepEqual(calls, [["runStart", "o/r#issue#1", ""]], "它做完问我：点开始调 run/start");
+  assert.equal(live()[0].textContent, t("announce.done"), "动作结果写入朗读区（重绘之后写，没被重绘抹掉）：" + live()[0].textContent);
+});
+
+test("朗读区逐动作（design-v2 §21 补充 A-7；D44）：每个动作读出各自的句子，播报在重绘之后；reload:false 的先放着 / 不做 / 记下也播报；三处「取消执行」都读同一句；发版标记自己也播报", async () => {
+  const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
+  const said = []; const order = [];
+  const mkApi = (over = {}) => ({ runGate: async () => {}, runCancel: async () => {}, runRetry: async () => {}, workDeliver: async () => {}, workEnd: async () => {}, stage: async () => {}, override: async () => {}, runStart: async () => ({ runId: "r" }), putSettings: async () => {}, releaseConfirm: async () => {}, ...over });
+  const mkView = () => ({ reload: async () => { order.push("reload"); } });
+  const mkAnnounce = () => (m) => { order.push("announce:" + m); said.push(m); };
+  const ctx = (api, extra = {}) => ({ t, lang: "zh-CN", api, runs: [], templates: [], nowMs: Date.now(), view: mkView(), announce: mkAnnounce(), settings: { autonomy: "ask" }, paths: {}, repos: [], startWork: async () => undefined, ...extra });
+  const cand = (over = {}) => ({ key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "T", stage: "building", triage: { validity: "high", urgency: "P1", action: "start", reason: "r" }, meta: { comments: 2 }, history: [], gates: {}, currentRunId: "run-1", url: "https://github.com/o/r/issues/1", ...over });
+  const run = { id: "run-1", candidateKey: "o/r#issue#1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", currentNodeIds: ["g2"], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error: null, waitingSince: null, history: [], nodeStatuses: [], sessions: [] };
+  const btn = (root, text) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === text)[0];
+  const render = (item, api = mkApi()) => { const d = new FakeElement("div"); nextDetail(d, item, ctx(api)); return d; };
+  const wait = () => new Promise((r) => setTimeout(r, 8));
+  const gate = { kind: "gate", candidate: cand(), run };
+  // 放行卡：放行 / 驳回 / 取消执行 → 先 reload 再播报各自的句子
+  btn(render(gate), t("review.passBtn")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.pass")], "放行：先重绘再播报");
+  btn(render(gate), t("review.rejectBtn")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.reject")], "驳回");
+  btn(render(gate), t("actions.cancelRun")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.cancel")], "放行卡的取消执行");
+  // 上游已关闭的卡：只有取消执行，也读同一句
+  btn(render({ kind: "gate", candidate: cand({ history: [{ at: "h1", event: "upstream-gone", detail: "" }] }), run }), t("actions.cancelRun")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.cancel")], "上游已关闭卡的取消执行");
+  // 失败区：重试该节点
+  btn(render({ kind: "failed", candidate: cand({ stage: "held" }), run: { ...run, status: "failed", failedNodeIds: ["verify"], error: "boom" } }), t("actions.retryRun") + " verify").onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.retry")], "重试该节点");
+  // 在做：让它停下
+  btn(render({ kind: "run", candidate: cand(), run: { ...run, status: "running", waitingGate: null, waitingGateId: null, currentNodeIds: [] } }), t("next.stop")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.cancel")], "让它停下");
+  // 你在做：交付了 / 不做了
+  const session = { kind: "session", candidate: cand({ work: { sessionId: "s1", cwd: "/w", createdAt: new Date().toISOString() } }), run: null };
+  btn(render(session), t("next.deliver")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.deliver")], "交付了");
+  btn(render(session), t("next.wontDo")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.drop")], "不做了");
+  // 等你定：先放着 / 撤销 / 记下 / 不做 / 保存人工判断 / 开始
+  const decide = { kind: "decide", candidate: cand({ stage: "triaged" }), run: null };
+  let d = render(decide);
+  btn(d, t("next.card.holdBtn")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["announce:" + t("announce.hold")], "先放着：reload:false 也播报");
+  btn(d, t("next.card.noteWhy")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["announce:" + t("announce.noted")], "记下：reload:false 也播报");
+  btn(d, t("next.card.undo")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.undo")], "撤销");
+  btn(render(decide), t("next.card.dropBtn")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["announce:" + t("announce.drop")], "不做：reload:false 也播报");
+  btn(render(decide), t("actions.override")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.override")], "保存人工判断");
+  btn(render(decide), t("next.start.go")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.done")], "开始（它做完问我）");
+  // 做完了行上的发版标记不走 go，自己也播报
+  const row = new FakeElement("div");
+  decorateNextRow(row, { kind: "done", candidate: cand({ stage: "shipped", currentRunId: null }), run: null }, { t, api: mkApi(), view: mkView(), announce: mkAnnounce(), nowMs: Date.now() });
+  find(row, (n) => n.className === "nxrelease")[0].onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.release")], "确认已发版");
+  assert.deepEqual([...new Set(said)].sort(), ["announce.pass", "announce.reject", "announce.cancel", "announce.retry", "announce.deliver", "announce.drop", "announce.hold", "announce.undo", "announce.noted", "announce.override", "announce.done", "announce.release"].map(t).sort(), "十二个句子都读到过");
+});
+
+test("rowActions 执行错误 chip 接人话（K0 留给界面的顺手件）：收录的码显示人话，未收录的保持原串", async () => {
+  const { installActions } = await import("../src/client/components/actions.mjs");
+  const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api: {} } });
+  const view = { reload: async () => {}, shadow: new FakeElement("shadow") };
+  const mk = (error) => {
+    hooks.strip(new FakeElement("div"), { t, state: { candidates: [], runs: [{ id: "run-1", candidateKey: "o/r#issue#1", status: "failed", waitingGate: null, waitingGateId: null, currentNodeIds: [], failedNodeIds: ["build"], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error, waitingSince: null, history: [], nodeStatuses: [], sessions: [] }], workflow: { templates: [] }, settings: { workDirs: {} } } });
+    const d = new FakeElement("div");
+    hooks.rowActions(d, { ...mkCandidate("building"), currentRunId: "run-1" }, { t, view, lang: "zh-CN" });
+    return find(d, (n) => n.className === "chip" && String(n.style.color).includes("color-mix"))[0];
+  };
+  assert.equal(mk("blocked-by-gate").textContent, t("errors.codes.blocked-by-gate"), "收录的码 → 人话");
+  assert.equal(mk("weird-code").textContent, "weird-code", "未收录的码保持原串");
 });

@@ -47,4 +47,5 @@ export const api = {
   putFeishuWebhook: (url) => send("dsh-l/feishu/webhook", { url }, "PUT"),
   settings: () => get("dsh-l/settings"),
   putSettings: (patch) => send("dsh-l/settings", patch, "PUT"),
+  postSettingsWorkdir: (patch) => send("dsh-l/settings/workdir", patch),
 };

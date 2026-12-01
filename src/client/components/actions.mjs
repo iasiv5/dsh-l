@@ -1,39 +1,143 @@
 import { api } from "../api.mjs";
 import { makeT } from "../i18n.mjs";
-import { pickTriageBatch, gateState, settingsPatch, workSessionSettingsPatch, runBlock, startable, runDirName, errorText } from "../logic.mjs";
+import { pickTriageBatch, gateState, settingsPatch, workSessionSettingsPatch, runBlock, startable, errorText } from "../logic.mjs";
 import { renderRunDetail } from "./runDetail.mjs";
 import { withPending } from "./uiFeedback.mjs";
 import { openRepoPicker } from "./repoPicker.mjs";
-import { renderStrip } from "./pipelineStrip.mjs";
+import { renderRolesTab } from "./rolesTab.mjs";
 
-export function openSettings(shadow, { t, current, onSaved }) {
+// 设置面板（design-v2 §21 补充 A-5，D24）：入口只有页头「设置」。首屏两行——「放手到哪一步」（三档 segmented，读写 settings.autonomy）
+// 与「通知」（飞书 webhook：保存 / 测试，测试前自动保存——评审 Q5-C）；其余全部收进「高级」折叠：按仓库的目录表（改/删走 POST /dsh-l/settings/workdir）、
+// 保留天数、并发、刷新间隔、分诊模型、开工会话模型、Preset、审批策略、角色（rolesTab 整块经 renderRoles 挂入，本文件不 import 它）。
+// deps.api 是 seam（design-lint R4）：models / putSettings / postSettingsWorkdir / 飞书都从它取。
+export function openSettings(shadow, { t, current = {}, onSaved, pickDirectory = null, workflow = { templates: [] }, view = { reload: async () => {} }, deps = {}, renderRoles = null } = {}) {
+  const a = deps.api ?? api;
+  current = current ?? {};
   const overlay = document.createElement("div");
+  overlay.className = "settingsoverlay";
   overlay.style.cssText = "position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;padding-top:10vh;background:color-mix(in srgb,canvas 55%,transparent)";
   const dialog = document.createElement("div");
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-label", t("settings.title"));
-  dialog.style.cssText = "width:min(360px,92%);display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:10px;background:canvas;color:canvastext;border:1px solid color-mix(in srgb,currentColor 18%,transparent)";
+  dialog.style.cssText = "width:min(420px,92%);max-height:84vh;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:10px;background:canvas;color:canvastext;border:1px solid color-mix(in srgb,currentColor 18%,transparent)";
   const title = document.createElement("h3");
   title.textContent = t("settings.title");
   title.style.margin = "0";
-  // M8 T1/评审问题3：并发上限（1–4 实文双钉）；硬编码 zh-CN 字面量（D7 零新键直接后果——i18n 权衡已声明）
-  const concLabel = document.createElement("label");
-  concLabel.textContent = t("settings.concurrency");
+  const label = (text) => { const l = document.createElement("label"); l.textContent = text; return l; };
+  const err = document.createElement("div");
+  err.className = "settingserr";
+  err.style.cssText = "font-size:12px;display:none;color:color-mix(in srgb,#d1242f 85%,currentColor)";
+  let dirsTouched = false;   // 目录表改/删过：关面板时 onSaved（清单下一次开工要拿到新的目录记忆；面板开着时不能 reload——paint 会把面板抹掉）
+  const close = () => { overlay.remove(); if (dirsTouched) onSaved?.(); };
+
+  // ── 首屏一：放手到哪一步（三档；「还没选」提交 null；说明句跟档位换）──
+  dialog.append(title, label(t("settings2.dialTitle")));
+  const dial = document.createElement("div");
+  dial.className = "dialseg";
+  dial.setAttribute("role", "radiogroup");
+  dial.setAttribute("aria-label", t("settings2.dialTitle"));
+  const dialNote = document.createElement("div");
+  dialNote.className = "dialnote";
+  dialNote.style.cssText = "font-size:12px;opacity:.75";
+  let autonomy = current.autonomy ?? null;   // null | "me" | "ask"
+  const DIAL_NOTE = { me: t("settings2.dialMe"), ask: t("settings2.dialAsk"), none: t("settings2.dialUnset") };
+  const dialRadios = [];
+  const setDial = (v) => {
+    autonomy = v === "none" ? null : v;
+    dialNote.textContent = DIAL_NOTE[v];
+    for (const r of dialRadios) r.checked = r.value === v;
+  };
+  for (const [v, text] of [["me", t("settings2.dialMeShort")], ["ask", t("settings2.dialAskShort")], ["none", t("settings2.dialUnsetShort")]]) {
+    const one = document.createElement("label");
+    one.className = "dialopt";
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "dsh-l-autonomy";
+    input.value = v;
+    const span = document.createElement("span");
+    span.textContent = text;
+    input.onchange = () => setDial(v);
+    dialRadios.push(input);
+    one.append(input, span);
+    dial.append(one);
+  }
+  setDial(autonomy ?? "none");
+  dialog.append(dial, dialNote);
+
+  // ── 首屏二：通知（飞书 webhook；测试前自动保存）──
+  dialog.append(label(t("settings2.notifyTitle")));
+  const feishuInput = document.createElement("input");
+  feishuInput.className = "feishuinput";
+  feishuInput.type = "url";
+  feishuInput.placeholder = "https://open.feishu.cn/open-apis/bot/v2/hook/…";
+  feishuInput.setAttribute("aria-label", t("feishu.url"));
+  const feishuMsg = document.createElement("span");
+  feishuMsg.className = "feishumsg";
+  feishuMsg.style.cssText = "font-size:12px;opacity:.75";
+  const feishuSave = async () => { await a.putFeishuWebhook(feishuInput.value.trim()); feishuMsg.textContent = t("feishu.saveOk"); };
+  const feishuRow = row();
+  feishuRow.append(
+    btn(t("feishu.save"), async () => { feishuMsg.textContent = ""; try { await feishuSave(); } catch (e) { feishuMsg.textContent = e.message; } }),
+    btn(t("feishu.test"), async () => {
+      feishuMsg.textContent = "";
+      try { await feishuSave(); } catch (e) { feishuMsg.textContent = e.message; return; }
+      try { const r = await a.feishuTest(); feishuMsg.textContent = r.sent ? t("feishu.testOk") : t("feishu.testFail"); } catch (e) { feishuMsg.textContent = e.message; }
+    }),
+    feishuMsg,
+  );
+  dialog.append(feishuInput, feishuRow);
+
+  // ── 高级折叠 ──
+  const adv = document.createElement("details");
+  adv.className = "advanced";
+  const advSum = document.createElement("summary");
+  advSum.textContent = t("settings2.advanced");
+  adv.append(advSum);
+  // 按仓库的目录表（design-v2 §21 补充 A-5）：改 = 选好目录后走 /dsh-l/settings/workdir；删 = cwd:null。
+  const dirsBox = document.createElement("div");
+  dirsBox.className = "dirtable";
+  const drawDirs = () => {
+    dirsBox.innerHTML = "";
+    const entries = Object.entries(current.workDirs ?? {}).sort(([x], [y]) => (x < y ? -1 : 1));
+    if (entries.length === 0) { const none = document.createElement("div"); none.className = "dirnone"; none.textContent = t("settings2.dirNone"); dirsBox.append(none); return; }
+    for (const [repo, cwd] of entries) {
+      const one = document.createElement("div");
+      one.className = "dirrow";
+      one.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap";
+      const code = document.createElement("code"); code.textContent = repo;
+      const where = document.createElement("span"); where.textContent = cwd; where.style.cssText = "flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;opacity:.8";
+      const change = btn(t("settings2.dirChange"), async () => {
+        const picked = await pickDirectory?.();   // 取消返回 undefined：什么都不做
+        if (picked === undefined || picked === null) return;
+        await a.postSettingsWorkdir({ repo, cwd: picked });
+        (current.workDirs ??= {})[repo] = picked; dirsTouched = true; drawDirs();
+      });
+      const del = btn(t("settings2.dirDelete"), async () => {
+        await a.postSettingsWorkdir({ repo, cwd: null });
+        if (current.workDirs) delete current.workDirs[repo];
+        dirsTouched = true; drawDirs();
+      });
+      one.append(code, where, change, del);
+      dirsBox.append(one);
+    }
+  };
+  drawDirs();
+  // 现有字段（M8/Task 6）：并发、刷新间隔、保留天数、两枚模型、Preset、审批策略。
   const concInput = document.createElement("input");
   concInput.type = "number";
   concInput.min = "1"; concInput.max = "4"; concInput.step = "1";
-  concInput.value = String(current?.engineConcurrency ?? 2);
-  const label = document.createElement("label");
-  label.textContent = t("settings.intervalMinutes");
-  const input = document.createElement("input");
-  input.type = "number";
-  input.min = "0"; input.max = "1440"; input.step = "1";
-  input.value = String(current?.intervalMinutes ?? 0);
-  const modelSel = document.createElement("select");
-  modelSel.setAttribute("aria-label", t("settings.triageModel"));
-  const initialModel = current?.triageModel ?? null;
+  concInput.value = String(current.engineConcurrency ?? 2);
+  const intervalInput = document.createElement("input");
+  intervalInput.type = "number";
+  intervalInput.min = "0"; intervalInput.max = "1440"; intervalInput.step = "1";
+  intervalInput.value = String(current.intervalMinutes ?? 0);
+  const retentionInput = document.createElement("input");
+  retentionInput.className = "retention";
+  retentionInput.type = "number";
+  retentionInput.min = "1"; retentionInput.max = "90"; retentionInput.step = "1";
+  retentionInput.value = String(current.workspaceRetentionDays ?? 7);
+  // 模型选择器工厂化——分诊模型与开工会话模型同一 fill 形态（含目录外回落 option）。
   const valueOf = (sel) => (sel ? sel.provider + "\n" + sel.model : "");
-  // Task 6：模型选择器工厂化——分诊模型与开工会话模型同一 fill 形态（含目录外回落 option）。
   const makeModelSelect = (ariaLabel, initial) => {
     const s = document.createElement("select");
     s.setAttribute("aria-label", ariaLabel);
@@ -67,9 +171,8 @@ export function openSettings(shadow, { t, current, onSaved }) {
     fill([], null);
     return { select: s, fill };
   };
-  const triageSelObj = makeModelSelect(t("settings.triageModel"), initialModel);
-  const workSelObj = makeModelSelect(t("settings.workModel"), current?.workSessionModel ?? null);
-  const workModelSel = workSelObj.select;
+  const triageSelObj = makeModelSelect(t("settings.triageModel"), current.triageModel ?? null);
+  const workSelObj = makeModelSelect(t("settings.workModel"), current.workSessionModel ?? null);
   const presetSel = document.createElement("select");
   presetSel.setAttribute("aria-label", t("settings.workPreset"));
   const fillPresets = (presets, currentPreset) => {
@@ -87,86 +190,70 @@ export function openSettings(shadow, { t, current, onSaved }) {
     }
     presetSel.value = currentPreset ?? "";
   };
-  fillPresets([], current?.workSessionPreset ?? null);
+  fillPresets([], current.workSessionPreset ?? null);
   const policySel = sel([
     ["", t("settings.followDefault")],
     ["ask", t("settings.policyAsk")],
     ["never", t("settings.policyNever")],
-  ], current?.workSessionApprovalPolicy ?? "");
-  api.models().then((r) => {
-    triageSelObj.fill(r.providers, r.hostDefault);
-    workSelObj.fill(r.providers, r.hostDefault);
-    fillPresets(r.presets ?? [], current?.workSessionPreset ?? null);
-    hostDefaultRow.textContent = t("settings.hostDefault") + (r.hostDefault ? r.hostDefault.provider + " / " + r.hostDefault.model : t("settings.hostDefaultNone"));
-  }).catch(() => {});
+  ], current.workSessionApprovalPolicy ?? "");
   const hostDefaultRow = document.createElement("div");
   hostDefaultRow.style.cssText = "font-size:12px;opacity:.75";
   hostDefaultRow.textContent = t("settings.hostDefault") + t("settings.hostDefaultLoading");
-  const modelLabel = document.createElement("label");
-  modelLabel.textContent = t("settings.triageModel");
-  const workModelLabel = document.createElement("label");
-  workModelLabel.textContent = t("settings.workModel");
-  const workPresetLabel = document.createElement("label");
-  workPresetLabel.textContent = t("settings.workPreset");
-  const workPolicyLabel = document.createElement("label");
-  workPolicyLabel.textContent = t("settings.workPolicy");
-  const err = document.createElement("div");
-  err.style.cssText = "font-size:12px;display:none";
+  a.models().then((r) => {
+    triageSelObj.fill(r.providers, r.hostDefault);
+    workSelObj.fill(r.providers, r.hostDefault);
+    fillPresets(r.presets ?? [], current.workSessionPreset ?? null);
+    hostDefaultRow.textContent = t("settings.hostDefault") + (r.hostDefault ? r.hostDefault.provider + " / " + r.hostDefault.model : t("settings.hostDefaultNone"));
+  }).catch(() => {});
+  // 角色（design-v2 §21 D1：角色原样搬进「设置 › 高级」）：整块经 renderRoles 挂入；挂不上就地一句，不影响其它设置。
+  const rolesBox = document.createElement("div");
+  rolesBox.className = "rolestab";
+  const rolesUnavailable = () => { const w = document.createElement("div"); w.className = "rolesunavailable"; w.textContent = t("settings2.rolesUnavailable"); rolesBox.append(w); };
+  if (renderRoles) { try { renderRoles(rolesBox); } catch { rolesUnavailable(); } } else rolesUnavailable();
+  adv.append(
+    label(t("settings2.dirTitle")), dirsBox,
+    label(t("settings.intervalMinutes")), intervalInput,
+    label(t("settings.concurrency")), concInput,
+    label(t("settings2.retention")), retentionInput,
+    label(t("settings.triageModel")), triageSelObj.select,
+    label(t("settings.workModel")), workSelObj.select,
+    hostDefaultRow,
+    label(t("settings.workPreset")), presetSel,
+    label(t("settings.workPolicy")), policySel,
+    label(t("settings2.rolesTitle")), rolesBox,
+  );
+  dialog.append(adv, err);
+  // 保存：settingsPatch + 工作会话三键 + 保留天数（1–90）+ autonomy，同一份 putSettings；'never' 二次确认（Q16a）保留。
   const save = document.createElement("button");
   save.type = "button";
   save.textContent = t("settings.save");
-  const close = () => overlay.remove();
   save.onclick = async () => {
     save.disabled = true;
     err.style.display = "none";
     try {
-      const base = settingsPatch(current ?? {}, { intervalMinutes: Number(input.value), modelValue: modelSel.value, engineConcurrency: Number(concInput.value) });
-      const patch = workSessionSettingsPatch(current ?? {}, { workModelValue: workModelSel.value, workPreset: presetSel.value, workPolicy: policySel.value }, base);
+      const base = settingsPatch(current, { intervalMinutes: Number(intervalInput.value), modelValue: triageSelObj.select.value, engineConcurrency: Number(concInput.value) });
+      const patch = workSessionSettingsPatch(current, { workModelValue: workSelObj.select.value, workPreset: presetSel.value, workPolicy: policySel.value }, base);
+      const days = Number(retentionInput.value);
+      if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error(t("settings2.retentionRange"));
+      if (days !== (current.workspaceRetentionDays ?? 7)) patch.workspaceRetentionDays = days;
+      if (autonomy !== (current.autonomy ?? null)) patch.autonomy = autonomy;
       // 'never' 二次确认（Q16a）：写明会话内工具调用将自动放行；已处于 never 的保存不再重复打扰。
-      if (patch.workSessionApprovalPolicy === "never" && (current?.workSessionApprovalPolicy ?? null) !== "never") {
+      if (patch.workSessionApprovalPolicy === "never" && (current.workSessionApprovalPolicy ?? null) !== "never") {
         if (!window.confirm(t("settings.policyNeverConfirm"))) { save.disabled = false; return; }
       }
-      await api.putSettings(patch);
-      close(); onSaved?.();
+      await a.putSettings(patch);
+      overlay.remove(); onSaved?.();
     } catch (e) {
       err.textContent = e.message;
       err.style.display = "block";
     } finally { save.disabled = false; }
   };
-  overlay.onclick = (e) => { if (e.target === overlay) close(); };
-  overlay.onkeydown = (e) => { if (e.key === "Escape") close(); };
-  // 飞书 Webhook（design-v2 §13.3）：URL 写 credentials（宿主路由落库），测试发送走同一通知器。
-  const feishuLabel = document.createElement("label");
-  feishuLabel.textContent = t("feishu.url");
-  feishuLabel.style.marginTop = "8px";
-  const feishuInput = document.createElement("input");
-  feishuInput.type = "url";
-  feishuInput.placeholder = "https://open.feishu.cn/open-apis/bot/v2/hook/…";
-  const feishuRow = row();
-  const feishuMsg = document.createElement("span");
-  feishuMsg.style.cssText = "font-size:12px;opacity:.75";
-  feishuRow.append(btn(t("feishu.save"), async () => {   // M5 T4 C 形态：独立保存（只存不测）
-    feishuMsg.textContent = "";
-    try {
-      await api.putFeishuWebhook(feishuInput.value.trim());
-      feishuMsg.textContent = t("feishu.saveOk");
-    } catch (e) { feishuMsg.textContent = e.message; }
-  }));
-  feishuRow.append(btn(t("feishu.test"), async () => {   // 测试前自动保存输入框当前值（评审 Q5-C：消掉「改了没存就测」）
-    feishuMsg.textContent = "";
-    try {
-      await api.putFeishuWebhook(feishuInput.value.trim());
-    } catch (e) { feishuMsg.textContent = e.message; return; }
-    try {
-      const r = await api.feishuTest();
-      feishuMsg.textContent = r.sent ? t("feishu.testOk") : t("feishu.testFail");
-    } catch (e) { feishuMsg.textContent = e.message; }
-  }));
-  feishuRow.append(feishuMsg);
-  dialog.append(title, concLabel, concInput, label, input, modelLabel, modelSel, hostDefaultRow, workModelLabel, workModelSel, workPresetLabel, presetSel, workPolicyLabel, policySel, err, save, feishuLabel, feishuInput, feishuRow);
+  dialog.append(save);
   overlay.append(dialog);
   shadow.append(overlay);
-  input.focus();
+  overlay.onclick = (e) => { if (e.target === overlay) close(); };
+  overlay.onkeydown = (e) => { if (e.key === "Escape") close(); };
+  feishuInput.focus();
 }
 
 const btn = (text, onClick, disabled = false) => {
@@ -318,7 +405,9 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
       return human ? head + "：" + human : head + " (" + String(r?.error ?? "unknown") + ")";
     },
     header(header, { t, state, view }) {
-      const b = btn(t("settings.title"), () => openSettings(view.shadow, { t, current: state?.settings ?? { intervalMinutes: 0 }, onSaved: () => view.reload() }));
+      // A2 设置面板（design-v2 §21 补充 A-5）：角色整块经 renderRoles 挂进「高级」（deps 同一个 seam）；目录选择器、工作流模板、view 照旧传入。
+      const workflow = state?.workflow ?? { templates: [] };
+      const b = btn(t("settings.title"), () => openSettings(view.shadow, { t, current: state?.settings ?? { intervalMinutes: 0 }, onSaved: () => view.reload(), pickDirectory, workflow, view, deps: { api: a }, renderRoles: (box) => renderRolesTab(box, { t, workflow, view, deps: { api: a } }) }));
       b.setAttribute("aria-label", t("settings.title"));
       b.dataset.short = t("settings.title").slice(0, 1);
       header.append(b);
@@ -327,22 +416,17 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
     intake(container, { t, state, view }) {
       container.append(btn(t("watchedRepos"), () => openRepoPicker(view.shadow, { t, current: state?.watch?.repos ?? [], onSaved: () => view.refresh() })));
     },
-    strip(container, { t, state, stagePick, stageFilter }) {
-      lastRuns = state?.runs ?? [];   // 评审 R1-15：着色数据源
+    // A-6 之后顶部管线删了；这个钩子只剩数据源一件事：paint 时 workbench 把 state 交过来，rowActions 的 runBlock 与
+    // startWork 的目录记忆从这里取。钩子名与签名不动（既有用例靠它喂 lastRuns / lastState），container 收下不用。
+    strip(container, { state } = {}) {
+      lastRuns = state?.runs ?? [];
       lastState = state ?? null;
-      renderStrip(container, { t, candidates: state?.candidates ?? [], workflow: state?.workflow, runs: lastRuns, onStagePick: stagePick, stageFilter });   // P1-6：透传联动回调
     },
     bar(bar, { t, state, filters, view }) {
-      const errLine = document.createElement("small");
-      errLine.className = "rowerr";   // P1 小债 A：批量分诊失败就地呈现（原 run(view) console.warn 吞错清偿）
-      errLine.style.cssText = "color:color-mix(in srgb,#d1242f 85%,currentColor);font-size:12px";
-      errLine.style.display = "none";
+      // A2（design-v2 §21 补充 A-1；评审 P-16/P-53）：手动「分诊待分诊」接到 workbench 的 runRead——
+      // 与自动读、刷新共用同一个 busy 闸，结果行（正在读 / 读失败带重试 / 再读 10 条）也是同一套。
       const keys = pickTriageBatch(state?.candidates ?? [], filters);
-      bar.append(btn(t("actions.triageBatch") + " (" + keys.length + ")", async () => {
-        try { await a.triage(keys, getLang()); errLine.textContent = ""; errLine.style.display = "none"; await view.reload(); }
-        catch (e) { errLine.textContent = errorText(e, t) ?? (t("errors.actionFailed") + " (" + (e?.message ?? e) + ")"); errLine.style.display = "block"; }   // 失败不 reload（P0 不变式）
-      }, keys.length === 0));
-      bar.append(errLine);
+      bar.append(btn(t("actions.triageBatch") + " (" + keys.length + ")", () => view.triageInbox(), keys.length === 0));
     },
     rowActions(detail, c, { t, view, lang }) {
       const errLine = document.createElement("small");
@@ -410,46 +494,17 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
           : (typeof remembered === "string" && remembered ? t("work.dirMemory").replace("{dir}", remembered) : t("work.dirFirst"));
         return tip;
       };
-      // 收敛 M2 Task 14（design-v2 §20 第 28 条）：「自动执行」的行内确认条——四行事实 + 确认 / 取消。
-      // 不是浮层；「确认执行」不做反色（One Voice：该行唯一的反色主 CTA 是「开工」）。
-      const autoHost = document.createElement("div");
-      const mkAutoRun = () => btn(t("work.autoRun"), () => {
-        const base = lastState?.paths?.workspacesDir;
-        const runDir = (base || "…/workspaces") + "/" + runDirName(c.key);
-        const block = document.createElement("div");
-        block.className = "autorun";
-        const head = document.createElement("div");
-        head.textContent = t("work.autoConfirmTitle");
-        const line = (text) => { const ln = document.createElement("div"); ln.className = "wtip"; ln.textContent = text; return ln; };
-        const acts = row();
-        acts.append(
-          btn(t("work.autoGo"), () => go(async () => { await a.runStart(c.key, ""); })),
-          btn(t("work.pickCancel"), () => { autoHost.innerHTML = ""; }),
-        );
-        block.append(head,
-          line(t("work.autoFactMode")),
-          line(t("work.autoFactPath").replace("{dir}", runDir)),
-          line(t("work.autoFactSession")),
-          line(t("work.autoFactShip")),
-          acts);
-        autoHost.innerHTML = "";
-        autoHost.append(block);
-      });
       const workRow = row();
       workRow.className += " ux-wide";
       if (c.work?.sessionId) workRow.append(mkOpen(workRow));
       // 收敛 M2 Task 14（design-v2 §20 第 19、28 条）：可开工 = 待拍板 / 已分诊，或重试态（building + G1 pass + 无活跃行）；
-      // 有存活执行（running / waiting）或已有会话则不出「开工」。「自动执行」只在可开工的 issue 行出现（ADR-0003）——
-      // 选「开工」即记 G1 放行，行内不再有并列的 G1 放行 / 驳回按钮。
+      // 有存活执行（running / waiting）或已有会话则不出「开工」。A-6：「自动执行」确认条与它的按钮已删——「开始 │ 它做完问我」是它做完问你的唯一入口。
       const runAlive = Boolean(runInfo && ["running", "waiting"].includes(runInfo.status));
       const retryReady = c.gates?.G1?.decision === "pass" && c.stage === "building" && !c.work;
       const freshReady = startable(c) && !c.work?.sessionId && !runAlive;
       const canStart = !c.work?.sessionId && !runAlive && (freshReady || retryReady);
-      const canAuto = freshReady && c.type === "issue";
       if (canStart) { workRow.append(mkStart(workRow)); workRow.append(startDirTip()); }
-      if (canAuto) workRow.append(mkAutoRun());
       if (workRow.children.length > 0) detail.append(workRow);
-      if (canAuto) detail.append(autoHost);   // 确认条紧跟工作行
       // 「更多」折叠（design-v2 §20 第 19、28 条；里程碑 3 再整体收敛行内动作）：换个目录开工 / 另开会话。
       // 行内 <details>，不用浮层（operate.md：overlay 会被滚动容器裁切）。
       // 另开只用「已记住的本地目录」（B13「仅限本地目录」）。托管记忆或无记录时不给入口：服务端对空目录会回退到
@@ -494,7 +549,6 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
       }
       if (c.work?.sessionId) uxPrimary.append(mkOpen(uxPrimary));
       if (canStart) { uxPrimary.append(mkStart(uxPrimary)); uxPrimary.append(startDirTip()); }
-      if (canAuto) uxPrimary.append(mkAutoRun());
       if (c.taskPackage) uxPrimary.append(btn(t("actions.copyPackage"), () => copy(c.taskPackage)));
       const uxChips = row(); uxChips.className = "stage-chips";
       for (const s of ["triaged", "gating", "held", "closed"]) {
@@ -552,7 +606,7 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
           const cl = document.createElement("span"); cl.className = "chip"; cl.style.opacity = ".7"; cl.textContent = t("run.workspaceCloning");
           runRow.append(cl);
         }
-        if (runInfo.error) { const err = document.createElement("span"); err.className = "chip"; err.style.color = "color-mix(in srgb,#d1242f 85%,currentColor)"; err.textContent = runInfo.error; runRow.append(err); }
+        if (runInfo.error) { const err = document.createElement("span"); err.className = "chip"; err.style.color = "color-mix(in srgb,#d1242f 85%,currentColor)"; err.textContent = errorText(runInfo.error, t) ?? runInfo.error; runRow.append(err); }
         runRow.append(
           btn(t("actions.retryRun"), () => go(() => a.runRetry(runInfo.id, [...(runInfo.failedNodeIds ?? []), ...(runInfo.cancelledNodeIds ?? [])][0] ?? "")), !((runInfo.status === "failed" || runInfo.status === "cancelled") && [...(runInfo.failedNodeIds ?? []), ...(runInfo.cancelledNodeIds ?? [])].length > 0)),   // M7/§18.3：数据源扩 cancelled（retryNode 已支持——M2 R1-9）；failedNodeIds 沿 M2 产出评审问题 1
           btn(t("actions.cancelRun"), () => go(() => a.runCancel(runInfo.id, "user")), !(runInfo.status === "running" || runInfo.status === "waiting")),

@@ -410,3 +410,12 @@ test("runDirName：与 workspace.sanitizeKey 同构（o/r#issue#1 → o_r_issue_
     assert.deepEqual(nextCount({}), { check: 0, decide: 0, count: 0 });
     assert.equal(needsReview({ candidates, runs }).count, 2, "旧口径不变：闸门等待 1 + 待发版 1（失败不计入）");
   });
+
+test("triageRemaining：inbox 总数（「再读 10 条」在不在的依据）；无 inbox 为 0（design-v2 §21 补充 A-1）", async () => {
+  const { triageRemaining } = await import("../src/client/logic.mjs");
+  const mk = (stage) => ({ key: "o/r#issue#" + Math.random(), repo: "o/r", type: "issue", number: 1, title: "t", stage });
+  assert.equal(triageRemaining([mk("inbox"), mk("inbox"), mk("triaged")]), 2);
+  assert.equal(triageRemaining([mk("triaged")]), 0);
+  assert.equal(triageRemaining([]), 0);
+  assert.equal(triageRemaining(undefined), 0);
+});

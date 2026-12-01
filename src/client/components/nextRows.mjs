@@ -69,15 +69,32 @@ export function renderNextList(container, groups, { t, foldOpen = {}, row, detai
 const DETAIL_RENDERERS = {};
 export function nextDetail(detail, item, ctx) {
   const render = DETAIL_RENDERERS[item.kind];
-  if (render) return render(detail, item, ctx);
-  if (ctx.rowActions) return ctx.rowActions(detail, item.candidate);
+  if (render) render(detail, item, ctx);
+  else if (ctx.rowActions) ctx.rowActions(detail, item.candidate);
+  stampActionKeys(detail, item.candidate.key);   // A-7：渲染之后打稳定键——登记的渲染器与 rowActions 兜底两个分支都盖到
   return undefined;
+}
+
+// A-7 稳定导航键（design-v2 §21 补充 A-7）：展开区 / 行上动作按钮的 navKey 用候选键做前缀（row-action:<key>:<i>），
+// 重绘后 paint 的 navKey 焦点复位（P1-2 恢复块）能按同键找回元素。分派层生成，卡片函数不动；
+// 只给还没有 navKey 的按钮 / 下拉 / 输入框赋号（行标题 row-title: 与勾选框 row-check: 不动），paint 的 assignNavKeys 用 ??= 不会再覆盖。
+export function stampActionKeys(rootEl, key) {
+  let i = 0;
+  const stamp = (n) => {
+    for (const b of n.children ?? []) {
+      const tag = String(b.tagName).toUpperCase();
+      if ((tag === "BUTTON" || tag === "SELECT" || tag === "INPUT") && !b.dataset.navKey) b.dataset.navKey = "row-action:" + key + ":" + i++;
+      stamp(b);
+    }
+  };
+  stamp(rootEl);
 }
 
 // 折叠行上的补充（不改 candidateRow.mjs）：同样按 kind 登记。
 const ROW_DECORATORS = {};
 export function decorateNextRow(rowEl, item, ctx) {
   ROW_DECORATORS[item.kind]?.(rowEl, item, ctx);
+  stampActionKeys(rowEl, item.candidate.key);   // A-7：行上的补充（发版标记）也打稳定键
 }
 
 // ── 等你看（一）：停在交付前的放行卡 ──
@@ -113,10 +130,12 @@ const rowAct = (detail, ctx) => {
   const errLine = el("small", "rowerr");
   errLine.style.cssText = "color:color-mix(in srgb,#d1242f 85%,currentColor);font-size:12px;display:none";
   detail.prepend(errLine);
-  return async (fn, { reload = true } = {}) => {   // reload:false 留给「结果就地一句」的动作（先放着、不做、记下）
+  // A-7（design-v2 §21 补充 D44）：announce 是结果句；播报放在重绘之后——重绘会重建朗读区，在 fn 里播会被抹掉。reload:false 的动作也播报。
+  return async (fn, { reload = true, announce = null } = {}) => {   // reload:false 留给「结果就地一句」的动作（先放着、不做、记下）
     try {
       await fn();
       if (reload) await ctx.view.reload();
+      if (announce) ctx.announce?.(announce);
     } catch (e) {
       errLine.textContent = errorText(e, ctx.t) ?? (ctx.t("errors.actionFailed") + " (" + (e?.message ?? e) + ")");
       errLine.style.display = "block";
@@ -132,7 +151,7 @@ function renderGateDetail(detail, item, ctx) {
     // 上游已关闭：这次执行没有放行的意义，只给取消执行——引擎把执行标成已取消、候选回已分诊，下次刷新被回收进先不做的。
     detail.append(el("span", "chip nxgone", t("sessions.badgeGone")));
     const only = el("div", "nxacts");
-    only.append(btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"))));
+    only.append(btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"), { announce: t("announce.cancel") })));
     detail.append(only);
     return;
   }
@@ -163,9 +182,9 @@ function renderGateDetail(detail, item, ctx) {
   detail.append(note);
   const acts = el("div", "nxacts");
   acts.append(
-    btn(t("review.passBtn"), () => go(() => api.runGate(r.id, r.waitingGate, "pass", note.value ?? ""))),
-    btn(t("review.rejectBtn"), () => go(() => api.runGate(r.id, r.waitingGate, "reject", note.value ?? ""))),
-    btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"))),
+    btn(t("review.passBtn"), () => go(() => api.runGate(r.id, r.waitingGate, "pass", note.value ?? ""), { announce: t("announce.pass") })),
+    btn(t("review.rejectBtn"), () => go(() => api.runGate(r.id, r.waitingGate, "reject", note.value ?? ""), { announce: t("announce.reject") })),
+    btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"), { announce: t("announce.cancel") })),
   );
   detail.append(acts);
 }
@@ -179,8 +198,8 @@ function renderFailedDetail(detail, item, ctx) {
   const go = rowAct(detail, ctx);
   if (r.error) line(detail, "nxline nxerrtext", r.error).style.color = "color-mix(in srgb,#d1242f 85%,currentColor)";
   const acts = el("div", "nxacts");
-  for (const nid of r.failedNodeIds ?? []) acts.append(btn(t("actions.retryRun") + " " + nid, () => go(() => api.runRetry(r.id, nid))));
-  acts.append(btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"))));
+  for (const nid of r.failedNodeIds ?? []) acts.append(btn(t("actions.retryRun") + " " + nid, () => go(() => api.runRetry(r.id, nid), { announce: t("announce.retry") })));
+  acts.append(btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"), { announce: t("announce.cancel") })));
   detail.append(acts);
 }
 
@@ -226,7 +245,7 @@ function renderRunDetail(detail, item, ctx) {
     seen.add(s.sessionId);
     acts.append(btn(t("sessions.open") + " · " + (s.nodeName ?? s.nodeId), () => { if (!openWorkSession?.(s.sessionId)) chip(acts, t("sessions.badgeMissing")); }));
   }
-  acts.append(btn(t("next.stop"), () => go(() => api.runCancel(r.id, "user"))));
+  acts.append(btn(t("next.stop"), () => go(() => api.runCancel(r.id, "user"), { announce: t("announce.cancel") })));
   detail.append(acts);
 }
 
@@ -244,8 +263,8 @@ function renderSessionDetail(detail, item, ctx) {
   more.append(el("summary", null, t("actions.more")));
   const moreActs = el("div", "nxacts");
   moreActs.append(
-    btn(t("next.deliver"), () => go(() => api.workDeliver(c.key, ""))),
-    btn(t("next.wontDo"), () => go(async () => { await api.workEnd(c.key); await api.stage(c.key, "held", ""); })),
+    btn(t("next.deliver"), () => go(() => api.workDeliver(c.key, ""), { announce: t("announce.deliver") })),
+    btn(t("next.wontDo"), () => go(async () => { await api.workEnd(c.key); await api.stage(c.key, "held", ""); }, { announce: t("announce.drop") })),
   );
   more.append(moreActs);
   detail.append(acts, more);
@@ -276,6 +295,7 @@ ROW_DECORATORS.done = (rowEl, item, ctx) => {
     try {
       await api.releaseConfirm(c.key, "");
       await view.reload();
+      ctx.announce?.(ctx.t("announce.release"));
     } catch (e) {
       mark.textContent = errorText(e, t) ?? (t("errors.actionFailed") + " (" + (e?.message ?? e) + ")");
       mark.classList.add("is-error");
@@ -329,7 +349,7 @@ export function renderDecideDetail(detail, item, ctx) {
     const outcome = el("div", "nxoutcome");
     const words = decisionWords(verb, t);
     outcome.append(el("b", null, words.label));
-    outcome.append(btn(t("next.card.undo"), () => go(async () => { await api.stage(c.key, c.stage, ""); })));   // 撤销把阶段改回去
+    outcome.append(btn(t("next.card.undo"), () => go(async () => { await api.stage(c.key, c.stage, ""); }, { announce: t("announce.undo") })));   // 撤销把阶段改回去
     if (adviceWord(c.triage, t) !== words.word) {   // 与建议不同才问（D16）
       const why = el("div", "nxwhy nxacts");
       const input = el("input");
@@ -339,7 +359,7 @@ export function renderDecideDetail(detail, item, ctx) {
         await api.stage(c.key, stage, [note, "why:" + input.value].filter(Boolean).join(" | "));   // 理由走同一个阶段备注留痕
         outcome.insertBefore(el("span", null, t("next.card.noted")), why);
         why.remove();
-      }, { reload: false })));
+      }, { reload: false, announce: t("announce.noted") })));
       outcome.append(why);
     }
     detail.insertBefore(outcome, decide);
@@ -348,7 +368,7 @@ export function renderDecideDetail(detail, item, ctx) {
     // 焦点会丢在 body 上。FakeElement 桩不查连接性，这一条靠真 DOM 才验得出，写实现时不要把这两行挪回插入之前。
     // 系统性焦点管理归 A2（D44），这里只保这一处不丢。
     [...outcome.children].filter((n) => String(n.tagName).toUpperCase() === "BUTTON").at(-1).focus();
-  }, { reload: false });
+  }, { reload: false, announce: verb === "hold" ? t("announce.hold") : t("announce.drop") });   // 先放着 / 不做各读各的句子
   const decide = el("div", "nxdecide nxacts");
   // 「开始 │ … ▾」与就地两问（D12、D20–D23）：开工之后这一块换成一句结果。
   const startCtl = renderStartControl(decide, { c, ctx, go, onStarted: (node) => { detail.insertBefore(node, decide); decide.remove(); } });
@@ -369,7 +389,7 @@ export function renderDecideDetail(detail, item, ctx) {
   reasonInput.value = tr.reason ?? "";
   reasonInput.placeholder = t("actions.reason");
   const override = el("div", "nxacts nxoverride");
-  override.append(v, u, actSel, reasonInput, btn(t("actions.override"), () => go(() => api.override({ key: c.key, validity: v.value, urgency: u.value, action: actSel.value, reason: reasonInput.value, lang }))));
+  override.append(v, u, actSel, reasonInput, btn(t("actions.override"), () => go(() => api.override({ key: c.key, validity: v.value, urgency: u.value, action: actSel.value, reason: reasonInput.value, lang }), { announce: t("announce.override") })));
   more.append(override);
   if (c.taskPackage) {
     const pack = el("div", "nxacts");
@@ -423,7 +443,7 @@ function renderStartControl(host, { c, ctx, go, onStarted }) {
     return startNow(mode());
   };
   const startNow = async (m) => {
-    if (m === "ask") return go(async () => { await api.runStart(c.key, ""); await finish(m); });   // 建完执行重载
+    if (m === "ask") return go(async () => { await api.runStart(c.key, ""); await finish(m); }, { announce: t("announce.done") });   // 建完执行重载
     const r = await ctx.startWork(c, { t, view: ctx.view, lang, pick });                            // 选择器被取消返回 undefined：什么都不做
     if (r === undefined) return;
     if (r?.ok && r.sessionId) {

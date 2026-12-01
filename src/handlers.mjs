@@ -716,6 +716,16 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       return { ok: true, roles };
     },
     async getSettings() { return store.getSettings(); },
+    // A2 设置面板（design-v2 §21 补充 A-5）：按仓库目录记忆的改与删。cwd=null 删除；cwd 必须是非空白字符串。
+    async postSettingsWorkdir(body) {
+      const repo = body?.repo;
+      if (!REPO_RE.test(String(repo ?? ""))) return fail("invalid repo");
+      if (!("cwd" in (body ?? {}))) return fail("invalid cwd");   // 缺字段是调用错误；显式 null 才是删除
+      const cwd = body.cwd;
+      if (cwd !== null && (typeof cwd !== "string" || cwd.trim() === "")) return fail("invalid cwd");
+      store.setWorkDir(repo, cwd);
+      return { ok: true };
+    },
     async putSettings(body) {
       const patch = {};
       if (body && "intervalMinutes" in body) {

@@ -1,16 +1,13 @@
 import { makeT } from "../i18n.mjs";
-import { filterCandidates, nextGroups, nextCount, facetCounts, loadPins, savePins, makePinId } from "../logic.mjs";
+import { filterCandidates, nextGroups, nextCount, facetCounts, loadPins, savePins, makePinId, pickTriageBatch, triageRemaining } from "../logic.mjs";
 import { api } from "../api.mjs";
 import { badge } from "../badge.mjs";
 import { renderNextList, nextDetail, decorateNextRow } from "./nextRows.mjs";
+import { openRepoPicker } from "./repoPicker.mjs";
 import { renderLoginGate } from "./loginGate.mjs";
 import { renderConnectionCard } from "./connectionCard.mjs";
 
 const VERIFY_TTL_MS = 30 * 60 * 1000;   // R2Q3/S6：compact 挂载静默校验节流窗（与 loginGate 同值）
-import { renderKanban } from "./kanban.mjs";
-import { renderReview } from "./review.mjs";
-import { renderSessionsView } from "./sessionsView.mjs";
-import { renderRolesTab } from "./rolesTab.mjs";
 import { withPending } from "./uiFeedback.mjs";
 import { createKeyHandler, openHelp } from "./keynav.mjs";
 import { openPalette } from "./commandPalette.mjs";
@@ -88,7 +85,7 @@ const CSS = [
   "@keyframes gate-in{from{transform:translateY(8px);opacity:.6}}",
   "@keyframes success-in{0%{border-color:color-mix(in srgb,#2da44e 55%,transparent);transform:translateY(2px)}}",
   ".gate.success-turn{animation:success-in var(--dshl-dur-1) var(--dshl-ease)}",
-  "@media (prefers-reduced-motion:reduce){:host{--dshl-dur-1:0s;--dshl-dur-2:0s}.gate.success-turn{animation:none}.dot.wait{animation:none}.tabindicator{transition:none}}",   // P1-8/B2：token 置 0s 全对账（计划红①）
+  "@media (prefers-reduced-motion:reduce){:host{--dshl-dur-1:0s;--dshl-dur-2:0s}.gate.success-turn{animation:none}.dot.wait{animation:none}}",   // P1-8/B2：token 置 0s 全对账（计划红①）
   "@media (prefers-reduced-motion:reduce){.gate.success-turn{animation:none}}",
   ".gateHead{display:flex;align-items:center;justify-content:space-between;gap:10px}",
   /* 图标衬底：取图标主蓝做 tint plate——浅皮淡蓝瓷面、深皮深蓝绒面，柔影托起彩色图标 */
@@ -227,8 +224,6 @@ const CSS = [
     ":host{overflow-y:auto !important;padding-bottom:calc(56px + env(safe-area-inset-bottom))}",
     "header button[data-short]{font-size:0;min-width:44px;text-align:center}",
     'header button[data-short]::after{content:attr(data-short);font-size:13px}',
-    ".tabsbar{overflow-x:auto}",
-    ".tabsbar button{flex:0 0 auto}",
     ".primary-actions{display:flex;flex-direction:column;gap:8px}",
     ".primary-actions button{width:100%;min-height:44px}",
     ".stage-chips{display:flex;gap:8px;overflow-x:auto}",
@@ -254,32 +249,6 @@ const CSS = [
   /* ── P0-6 清单行元数据脚注（标题按钮内第二行）── */
   ".rowmeta{display:block;font-size:11px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,currentColor 65%,transparent)}",
   ".rowmeta .says{font-size:12px;color:color-mix(in srgb,currentColor 85%,transparent)}",
-  /* ── P0-1 看板分组列表化（桌面横向六列；≤560px 退化单列分组、列头吸顶）── */
-  ".kb{display:flex;gap:10px;padding:12px 16px;align-items:flex-start;overflow-x:auto}",
-  ".kbcol{flex:1;min-width:150px;background:color-mix(in srgb,currentColor 4%,transparent);border-radius:8px;padding:8px}",
-  ".kbhead{display:flex;gap:6px;align-items:center;font-size:12px;font-weight:600;margin-bottom:6px}",
-  ".kbdot{width:8px;height:8px;border-radius:50%;flex:none}",
-  ".kbcol-inbox{background:color-mix(in srgb,currentColor 30%,transparent)}",
-  ".kbcol-triaged{background:#4493f8}",
-  ".kbcol-gating{background:#d29922}",
-  ".kbcol-building{background:#324DE2}",
-  ".kbcol-shipped{background:#2da44e}",
-  ".kbcol-closed{background:color-mix(in srgb,currentColor 22%,transparent)}",
-  ".kbcount{opacity:.65;font-weight:400}",
-  ".kbcard{border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:8px;padding:8px;margin-bottom:6px;font-size:13px;display:flex;flex-direction:column;gap:4px;align-items:flex-start}",
-  ".kbtitle{font-weight:550;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}",
-  ".kbempty{font-size:12px;opacity:.6}",
-  ".kbmove summary{cursor:pointer;list-style:none;font-size:12px;opacity:.75}",
-  ".kbmovebtn{font-size:11px;padding:1px 6px;margin:2px 4px 0 0}",
-  "@media (max-width:560px){",
-    ".kb{flex-direction:column;overflow:visible}",
-    ".kbcol{width:100%;min-width:0}",
-    ".kbhead{position:sticky;top:0;background:color-mix(in srgb,canvas 92%,transparent);z-index:1;padding:4px 0}",
-  "}",
-  "@media (pointer:coarse){",
-    ".kbmove summary{min-height:44px;display:flex;align-items:center}",
-    ".ssarchive summary{min-height:44px;display:flex;align-items:center}",   // P1-4/S7：会话归档头 coarse 44px
-  "}",
   "@media (max-width:560px){.ux-narrow{display:flex;flex-direction:column;gap:8px}}",
 
 ].join("\n");
@@ -316,11 +285,16 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
   let notice = null;
   let busy = false;
   let disposed = false;
-  let activeTab = "list";   // 评审 P10：tab 互斥显隐（list|board|review），闭包状态——paint 全量重建时保持，不进 store
-  let sessionsItems = [];   // Task 12：会话板块数据（GET /dsh-l/work/sessions，reload 并行拉取）
   const filters = { type: "all", repo: "all", urgency: "all", stage: "all" };   // P1-3：stage 维度
   const expanded = new Set();
   const foldOpen = {};   // 新清单折叠行（做完了 / 先不做的）的开合：paint 全量重建后保留；内存态，不进 store
+  let reading = null;     // 自动读进行中：{ count }（design-v2 §21 补充 A-1/A-2）
+  let readFailed = false; // 上一次自动读失败：清单顶部「它没读成，稍后再试」+ 重试
+  let readMore = false;   // 上一次自动读有进展、inbox 还有没读的 → 「再读 10 条」；空响应当作读完了（P-53）
+  let batchMode = false;  // 批量模式（design-v2 §21 补充 A-4）：默认关；开了只有等你定的行出勾选框，x 键才生效
+  let moreOpen = false;   // 「更多筛选」折叠的开合（D7）：paint 全量重建后保留
+  let live = null;         // 朗读区（design-v2 §21 补充 A-7）：paint 重建，announce 经闭包写当前那一个
+  const announce = (msg) => { if (live && msg) live.textContent = msg; };
   const seenRuns = new Set();   // P0-2 unread 语义：展开过终态 run 的行记已读（内存态，页面刷新归零——有意取舍）
   const selectedKeys = new Set();   // P1-7 多选集合
   const batchForm = { open: false, validity: "medium", urgency: "P2", action: "hold", reason: "" };   // P1-7 批量推翻共享表单（P2 Task 1：闭包态，跨 paint 保留草稿）
@@ -352,11 +326,9 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
   };
 
   let prevMainEl = null;   // P1-2：上一棵树的滚动容器引用（重绘前快照 scrollTop）
-  let tabsObserver = null;   // P1-8：tab 指示条观察器（paint 重建前断开防泄漏）
   const paint = () => {
     if (disposed) return;
     const t = makeT(getLang());
-    tabsObserver?.disconnect?.(); tabsObserver = null;   // P1-8：旧指示条观察器清账
     paletteOpen = false; paletteInstance = null;   // P2-1 S5：paint 重置面板开启态（DOM 随重绘消失）
     peekOpen = false; peekInstance = null;
     // P1-2 快照：滚动位置（旧 main）与焦点（navKey 标记，shadow.activeElement 桩安全可选读）
@@ -378,8 +350,7 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
     }
     const header = el("header");
     header.append(el("h2", null, t("panelLabel")));
-    // 角标与页头计数（design-v2 §21 D6）：只算 等你看 + 等你定（N>0 才显页头 chip；badge.count 供侧栏 label 读取）。
-    // needsReview 是旧「待我确认」页的口径（闸门等待 + 待发版），那一页自己算，这里不再用它。
+    // 角标（design-v2 §21 D6）：只算 等你看 + 等你定，badge.count 供侧栏 label 读取（页头跳转 chip 随待我确认页一并删，A-6）。
     badge.count = nextCount({ candidates: state?.candidates ?? [], runs: state?.runs ?? [] }).count;
     const refreshLbl = busy ? t("refreshing") : t("refresh");
     const refreshBtn = el("button", null, refreshLbl);
@@ -389,12 +360,6 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
     refreshBtn.disabled = busy;
     refreshBtn.onclick = () => view.refresh();
     header.append(refreshBtn);
-    if (badge.count > 0) {
-      const pendingChip = el("button", "chip", t("badge.pending").replace("{n}", String(badge.count)));
-      pendingChip.type = "button";
-      pendingChip.onclick = () => { activeTab = "review"; paint(); };
-      header.append(pendingChip);
-    }
     extend?.header?.(header, { t, state, view });
     const account = state?.auth?.login || state?.auth?.account;
     if (account) {
@@ -422,8 +387,7 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
     }
     const last = state?.snapshots?.lastIngestAt;
     header.append(el("span", "meta", t("meta.lastRefreshAt") + ": " + (last ? new Date(last).toLocaleString(getLang()) : "—")));
-    const strip = el("div", "strip");
-    extend?.strip?.(strip, { t, state, stagePick: (bucket) => { filters.stage = filters.stage === bucket ? "all" : bucket; paint(); }, stageFilter: filters.stage });   // P1-6：strip 点击联动
+    extend?.strip?.(null, { t, state });   // A-6：顶部管线删了；钩子只剩数据源（rowActions 的 runBlock 与 startWork 的目录记忆从这里拿 state）
     const bar = el("div", "bar");
     const repos = [...new Set((state?.candidates ?? []).map((c) => c.repo))].sort();
     const facets = facetCounts(state?.candidates ?? []);   // P1-3 计数数据源
@@ -437,11 +401,27 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
       bar.append(chipBtn);
     }
     const stagePairs = [["all", t("filters.all")], ...["inbox", "triaged", "gating", "building", "shipped", "closed"].map((s) => [s, t("groups." + s) + " (" + (facets.stage[s] ?? 0) + ")"])];
+    // 首屏筛选收敛（design-v2 §21 D7）：首屏只留 type chips + 仓库下拉；阶段、紧急度两个下拉和批量开关收进「更多筛选」折叠（全页只留这一个「更多」入口）。
     bar.append(
-      select(stagePairs, filters.stage, (v) => { filters.stage = v; paint(); }, t("filters.stage")),
       select([["all", t("filters.repo")], ...repos.map((r) => [r, r + " (" + (facets.repo[r] ?? 0) + ")"])], filters.repo, (v) => { filters.repo = v; paint(); }, t("filters.repo")),
+    );
+    const moreFilter = el("details", "morefilter");
+    moreFilter.append(el("summary", null, t("filters.more")));
+    const moreFilterBody = el("div", "morefilter-body");
+    moreFilterBody.append(
+      select(stagePairs, filters.stage, (v) => { filters.stage = v; paint(); }, t("filters.stage")),
       select([["all", t("filters.urgency")], ...["P0", "P1", "P2", "P3"].map((u) => [u, t("urgency." + u) + " (" + (facets.urgency[u] ?? 0) + ")"])], filters.urgency, (v) => { filters.urgency = v; paint(); }, t("filters.urgency")),
     );
+    // 批量开关（design-v2 §21 补充 A-4）：默认关；只影响「等你定」组的勾选框。
+    const batchBtn = el("button", "chip batchtoggle" + (batchMode ? " is-active" : ""), t("batch2.more"));
+    batchBtn.type = "button";
+    batchBtn.setAttribute("aria-pressed", String(batchMode));
+    batchBtn.onclick = () => { batchMode = !batchMode; if (!batchMode) selectedKeys.clear(); paint(); };
+    moreFilterBody.append(batchBtn);
+    moreFilter.append(moreFilterBody);
+    moreFilter.open = moreOpen;   // 开合跨重绘保留（与做完了/先不做的折叠同一做法）
+    moreFilter.ontoggle = () => { moreOpen = moreFilter.open; };
+    bar.append(moreFilter);
     extend?.bar?.(bar, { t, state, filters, view });
     // P1-3 后半：pinned filters（storage 注入；缺失降级内存；取值防抛在调用方 safeStorage）
     const pins = loadPins(storage);
@@ -481,36 +461,6 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
       bar.append(pinWrap);
     }
     const main = el("main");
-    // 主栏 tab bar（design-v2 §13.5/D6）：三视图互斥显隐（评审 P10）；P1-8 滑动指示条（S12 双探测，缺省退化）。
-    const tabsBar = el("div", "tabsbar");
-    tabsBar.style.cssText = "display:flex;gap:6px;padding:10px 16px 0;position:relative";
-    const TAB_IDS = ["list", "board", "review", "sessions", "roles"];
-    const TAB_LABELS = [t("tabs.list"), t("tabs.board"), t("tabs.review"), t("tabs.sessions"), t("tabs.roles")];   // 静态字面量（动态前缀撞白名单守护，B2 同款纪律）
-    let tabIndex = 0;
-    TAB_IDS.forEach((id, idx) => {
-      const b = el("button", null, TAB_LABELS[idx]);
-      b.type = "button";
-      if (activeTab === id) { b.style.cssText = "font-weight:700;border-bottom:2px solid currentColor;border-radius:0"; tabIndex = idx; }
-      b.onclick = () => { activeTab = id; paint(); };
-      tabsBar.append(b);
-    });
-    const indicator = el("div", "tabindicator");
-    indicator.style.cssText = "position:absolute;bottom:0;height:2px;background:currentColor;transition:transform var(--dshl-dur-2) var(--dshl-ease),width var(--dshl-dur-2) var(--dshl-ease)";
-    indicator.style.display = "none";   // S12：缺省静态退化（启用探测通过后置空）
-    tabsBar.append(indicator);
-    if (typeof ResizeObserver !== "undefined" && globalThis.matchMedia?.("(pointer:fine)")?.matches) {
-      indicator.style.display = "";
-      const alignIndicator = () => {
-        const b = tabsBar.children[tabIndex];
-        if (!b || b.offsetWidth === undefined) return;
-        indicator.style.width = b.offsetWidth + "px";
-        indicator.style.transform = "translateX(" + b.offsetLeft + "px)";
-      };
-      tabsObserver?.disconnect?.();
-      tabsObserver = new ResizeObserver(alignIndicator);
-      tabsObserver.observe(tabsBar);
-      alignIndicator();
-    }
     // 板块一：收活 —— 已连接账号下的仓源概况与监看管理入口。
     const intake = el("section", "intake");
     intake.append(el("h3", null, t("sections.intake")));
@@ -559,7 +509,7 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
     // 板块二：分诊与拍板 —— 工作流条 + 过滤条 + 阶段分组列表。
     const triage = el("section", "triage");
     triage.append(el("h3", null, t("sections.triage")));
-    triage.append(strip, bar);
+    triage.append(bar);
     // P1-7 批量栏（B4 收尾语义）：全成 → 清勾选 + reload；部分失败 → 不 reload、汇总 notice、失败键保留勾选
     if (selectedKeys.size > 0) {
       const batchBar = el("div", "batchbar");
@@ -575,8 +525,12 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
         if (failedKeys.length === 0) { notice = null; batchForm.reason = ""; batchForm.open = false; await view.reload(); }   // P2 契约：全成清空共享理由草稿并收起表单
         else { notice = t("batch.done").replace("{ok}", String(ok)).replace("{fail}", String(failedKeys.length)); paint(); }
       };
-      batchBar.append(btn(t("actions.moveTo") + " " + t("groups.gating"), () => batchGo((k) => a.stage(k, "gating", ""))));
-      batchBar.append(btn(t("batch.close"), () => batchGo((k) => a.stage(k, "closed", ""))));
+      // 三动作（design-v2 §21 补充 A-4）：先放着所选（watch:<评论数>，与单行先放着同一写法）、不做所选、批量改它的判断。「移到 待拍板」删。
+      batchBar.append(btn(t("batch2.hold"), () => batchGo((k) => {
+        const c = (state?.candidates ?? []).find((x) => x.key === k);
+        return a.stage(k, "held", "watch:" + (c?.meta?.comments ?? 0));
+      })));
+      batchBar.append(btn(t("batch2.drop"), () => batchGo((k) => a.stage(k, "closed", ""))));
       batchBar.append(btn(t("batch.override"), () => { batchForm.open = !batchForm.open; paint(); }));
       if (batchForm.open) {
         const form = el("div", "batchform");
@@ -592,12 +546,36 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
         form.append(btn(t("actions.override"), () => batchGo((k) => a.override({ key: k, validity: v.value, urgency: u.value, action: actSel.value, reason: reason.value, lang: getLang() }))));
         batchBar.append(form);
       }
+      batchBar.append(btn(t("batch2.exit"), () => { batchMode = false; selectedKeys.clear(); batchForm.open = false; paint(); }));
       triage.append(batchBar);
     }
     if (error) triage.append(el("div", "error", t("errors.refreshFailed") + " (" + error + ")"));
     if (notice) triage.append(el("div", "error", notice));
-    const list = filterCandidates(state?.candidates ?? [], filters);
+    // 自动读三行（design-v2 §21 补充 A-1/A-2）：正在读 / 读失败（带重试）/ 读不完（再读 10 条）。
+    if (reading) triage.append(el("div", "readline", t("read.doing").replace("{n}", String(reading.count))));
+    if (readFailed) {
+      const failLine = el("div", "readline readline-fail");
+      failLine.append(el("span", null, t("read.failed")));
+      const retryBtn = el("button", null, t("read.retry"));
+      retryBtn.type = "button";
+      retryBtn.onclick = runRead;
+      failLine.append(retryBtn);
+      triage.append(failLine);
+    } else if (!reading && readMore && triageRemaining(state?.candidates ?? []) > 0) {
+      const moreLine = el("div", "readline");
+      const moreBtn = el("button", null, t("read.more"));
+      moreBtn.type = "button";
+      moreBtn.onclick = runRead;
+      moreLine.append(moreBtn);
+      triage.append(moreLine);
+    }
+    // 首句说明（design-v2 §21 补充 A-2）：跟「从没读过」走、不跟列表为空走——有候选且全部没有分诊结论时清单顶部一句 D8；读的时候让位给「正在读」。
+    const candidatesAll = state?.candidates ?? [];
+    const neverRead = candidatesAll.length > 0 && candidatesAll.every((c) => !c.triage);
+    if (neverRead && !reading) triage.append(el("div", "introline", t("intro.neverRead")));
+    const list = filterCandidates(candidatesAll, filters);
     if (list.length === 0) {
+      // 空状态四分（design-v2 §21 补充 A-3）：筛选为空 → 没选仓库 → 都清完了；从没读过与首句合并，不出空态行。
       const filtersActive = filters.type !== "all" || filters.repo !== "all" || filters.urgency !== "all" || filters.stage !== "all";   // P1-3/S4：纳入 stage
       const emptyBox = el("div", "empty");
       if (filtersActive) {
@@ -606,10 +584,22 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
         clearBtn.type = "button";
         clearBtn.onclick = () => { filters.type = "all"; filters.repo = "all"; filters.urgency = "all"; filters.stage = "all"; paint(); };
         emptyBox.append(clearBtn);
-      } else {
-        emptyBox.append(el("span", null, t("emptyStates.backlog")));
+        triage.append(emptyBox);
+      } else if ((state?.watch?.repos ?? []).length === 0) {
+        emptyBox.append(el("span", null, t("emptyStates.noWatch")));
+        const pickBtn = el("button", null, t("emptyStates.pickRepos"));
+        pickBtn.type = "button";
+        pickBtn.onclick = () => openRepoPicker(shadow, { t, current: state?.watch?.repos ?? [], onSaved: () => view.refresh() });
+        emptyBox.append(pickBtn);
+        triage.append(emptyBox);
+      } else if (!neverRead) {
+        emptyBox.append(el("span", null, t("emptyStates.allDone")));
+        const againBtn = el("button", null, t("refresh"));
+        againBtn.type = "button";
+        againBtn.onclick = () => view.refresh();
+        emptyBox.append(againBtn);
+        triage.append(emptyBox);
       }
-      triage.append(emptyBox);
     } else {
       // 新清单分组（design-v2 §21；A1 第一批）：清单视图按「下一步谁动」归组，替换原六个阶段分组；
       // 旧标签页、看板、顶部管线、筛选不动。展开区分派见 nextRows.mjs 的 nextDetail（等你定的行仍走旧 rowActions）。
@@ -629,12 +619,12 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
           },
           run: item.run,
           seen: seenRuns.has(item.candidate.currentRunId),
-          selectable: true,
+          selectable: batchMode && item.kind === "decide",
           selected: selectedKeys.has(item.candidate.key),
           onToggleSelect: (key) => { if (selectedKeys.has(key)) selectedKeys.delete(key); else selectedKeys.add(key); paint(); },
         }),
         detail: (item) => (detailEl) => nextDetail(detailEl, item, {
-          t, lang: getLang(), view, api: a, runs,
+          t, lang: getLang(), view, api: a, runs, announce,
           templates: state?.workflow?.templates ?? [],
           rowActions: extend?.rowActions ? (detail, cand) => extend.rowActions(detail, cand, { t, view, lang: getLang() }) : undefined,
           openWorkSession: extend?.openWorkSession,
@@ -643,28 +633,18 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
           startWork: extend?.startWork, pickDir: extend?.pickDir,
           nowMs: Date.now(),
         }),
-        decorate: (rowEl, item) => decorateNextRow(rowEl, item, { t, view, api: a, nowMs: Date.now() }),
+        decorate: (rowEl, item) => decorateNextRow(rowEl, item, { t, view, api: a, nowMs: Date.now(), announce }),
       });
     }
-    // 三视图互斥显隐（评审 P10）：清单 = 收活+分诊两板块；看板/待我确认为 M3 新视图容器（T8/T9 挂载组件）。
-    const boardWrap = el("div");
-    const reviewWrap = el("div");
-    const rolesWrap = el("div");
-    const sessionsWrap = el("div");
-    boardWrap.style.display = activeTab === "board" ? "" : "none";
-    reviewWrap.style.display = activeTab === "review" ? "" : "none";
-    rolesWrap.style.display = activeTab === "roles" ? "" : "none";
-    sessionsWrap.style.display = activeTab === "sessions" ? "" : "none";
-    if (activeTab === "board") renderKanban(boardWrap, { t, candidates: state?.candidates ?? [], view });
-    if (activeTab === "review") renderReview(reviewWrap, { t, candidates: state?.candidates ?? [], runs: state?.runs ?? [], view, templates: state?.workflow?.templates ?? [], nowMs: Date.now() });
-    if (activeTab === "roles") renderRolesTab(rolesWrap, { t, workflow: state?.workflow ?? { templates: [] }, view });
-    if (activeTab === "sessions") renderSessionsView(sessionsWrap, { t, managedRoot: state?.paths?.workspacesDir ?? null, items: sessionsItems, summaries: extend?.sessionsFeed?.() ?? [], onOpen: (id, item) => { if (item?.runId) seenRuns.add(item.runId); extend?.openWorkSession?.(id); }, onAnother: async (key, cwd) => { const err = await extend?.startAnother?.(key, cwd, t); if (err) return err; await view.reload(); return null; }, onDeliver: async (key) => { try { await api.workDeliver(key, ""); } catch (e) { return t("sessions.deliverFailed") + " (" + String(e?.message ?? e) + ")"; } await view.reload(); return null; }, runs: state?.runs ?? [], seenRunIds: [...seenRuns], nowMs: Date.now() });
-    intake.style.display = activeTab === "list" ? "" : "none";
-    triage.style.display = activeTab === "list" ? "" : "none";
-    main.append(intake, triage, boardWrap, reviewWrap, rolesWrap, sessionsWrap);
+    // 单视图（design-v2 §21 补充 A-6）：只有清单 = 收活 + 分诊两板块；看板 / 待我确认 / 会话页 / 角色页随本任务删。
+    main.append(intake, triage);
     // 统一可读表面（用户反馈）：header/tabs/main 收进玻璃面板，不再直接浮在宿主壁纸上。
     const surface = el("div", "workSurface");
-    surface.append(header, tabsBar, main);
+    live = el("div", "liveregion");   // 重建后接回闭包引用：announce 永远写当前朗读区
+    live.setAttribute("role", "status");
+    live.setAttribute("aria-live", "polite");
+    live.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)";
+    surface.append(header, main, live);
     shadow.append(style, surface);
     // P1-2 恢复：navKey 标记 → 滚动复位 → 焦点复位（全部尽力而为，桩/无焦点安全）
     let navIdx = 0;
@@ -710,19 +690,46 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
     try {
       do {
         reloadQueued = false;
-        const [s, w, au] = await Promise.allSettled([a.state(), a.workSessions(), a.auth()]);
+        const [s, au] = await Promise.allSettled([a.state(), a.auth()]);
         if (s.status === "fulfilled") { state = s.value; error = null; } else { error = s.reason?.message ?? String(s.reason); }
         authInfo = au.status === "fulfilled" ? au.value : null;
-        sessionsItems = w.status === "fulfilled" ? (w.value.items ?? []) : [];
         paint();
       } while (reloadQueued);
     } finally { reloadRunning = false; }
   };
+  // 自动读一批（design-v2 §21 补充 A-1）：调用方须已持有 busy。读失败如实一行并给重试，原因只进 console；
+  // 空响应（updated 为空）当作读完了——不留「再读 10 条」（P-53）。
+  const readBatch = async () => {
+    const keys = pickTriageBatch(state?.candidates ?? [], filters);
+    reading = { count: keys.length }; readFailed = false; readMore = false; paint();
+    try {
+      if (keys.length > 0) {
+        const r = await a.triage(keys, getLang());
+        readMore = (r?.updated?.length ?? 0) > 0;
+      }
+    } catch (e) {
+      readFailed = true;
+      console.warn("[dsh-l] auto-triage failed:", e);
+    }
+    reading = null;
+  };
+  // 「再读 10 条」「重试」与筛选条的「分诊待分诊」：与刷新共用同一个 busy 闸（P-53）
+  const runRead = async () => {
+    if (busy) return;
+    busy = true;
+    try { await readBatch(); } finally { busy = false; }
+    await view.reload();
+  };
+  view.triageInbox = runRead;   // actions.mjs 的 bar 钩子（「分诊待分诊」按钮）落点
   view.refresh = async () => {
+    if (busy) return;   // 所有刷新入口（页头刷新、⌘K 刷新、仓库选择器保存后）共用同一个 busy 闸：读的途中再刷不重复分诊（P-53）
     busy = true; paint();
     try {
       const r = await a.refresh();
       notice = r.authenticated === false ? makeT(getLang())("errors.noToken") : null;
+      // 刷新成功才读；挂载的 reload 不触发自动读（A-1）。
+      if (r.authenticated !== false && pickTriageBatch(state?.candidates ?? [], filters).length > 0) await readBatch();
+      else readMore = false;
     } catch (e) { error = e.message; }
     busy = false;
     await view.reload();
@@ -756,12 +763,9 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
       title?.onclick?.();
     },
     rowSelect: (i) => {
+      if (!batchMode) return;   // x 键只在批量模式生效（design-v2 §21 补充 A-4）
       const chk = rowEls[i]?.children?.find((c) => c.getAttribute?.("role") === "checkbox");
       chk?.onclick?.();
-    },
-    tabSwitch: (i) => {
-      const ids = ["list", "board", "review", "sessions", "roles"];
-      if (ids[i]) { activeTab = ids[i]; paint(); }
     },
     onPeek: (i) => showPeekAt(i),
     onHelp: () => { if (helpInstance) { helpInstance.close(); helpInstance = null; } else { helpInstance = openHelp(surfaceEl ?? shadow, makeT(getLang())); } },   // P1-1：? toggle（rev-impl-p1 S5 防叠开）
@@ -790,14 +794,13 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
   };
   // P2-1 动作目录（注册表：后续动作按 {id,label,run} 追加——rev-plan S7）
   const paletteActions = () => [
-    ...["list", "board", "review", "sessions", "roles"].map((id) => ({ id: "tab-" + id, label: makeT(getLang())("tabs." + id), run: () => { activeTab = id; paint(); } })),
     { id: "refresh", label: makeT(getLang())("refresh"), run: () => view.refresh() },
     { id: "help", label: makeT(getLang())("kbd.title"), run: () => { helpInstance = openHelp(surfaceEl ?? shadow, makeT(getLang())); } },
   ];
   // rev-impl-p1 B1：监听挂 shadow 根（不挂 host——Shadow DOM 事件重定向会把 host 级监听的
   // e.target 改写为宿主元素，typing 守卫永不命中，输入框打字被劫持）；keynav 内再以 composedPath 双保险。
   shadow.addEventListener?.("keydown", keyHandlerGuarded);
-  view.dispose = () => { disposed = true; tabsObserver?.disconnect?.(); tabsObserver = null; shadow.removeEventListener?.("keydown", keyHandlerGuarded); shadow.innerHTML = ""; };   // P1-1/S5/S6：dispose 对称（监听 + 指示条观察器）
+  view.dispose = () => { disposed = true; shadow.removeEventListener?.("keydown", keyHandlerGuarded); shadow.innerHTML = ""; };   // P1-1/S5/S6：dispose 对称（监听 + 指示条观察器）
   view.state = () => state;
   view.shadow = shadow;
   paint();
