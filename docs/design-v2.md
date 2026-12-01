@@ -641,7 +641,7 @@ CI、上锁与本机闸门
   host `attachCommandGate`（inject 增 `tools`）、`makeTriage` setup 先 `restrict({allow:[]})` 再 guard 再选模型（D51 前半）、
   `cleanEnv` / `needsCredential`（mr-open-check、deliver 沿用原环境；D62）、`cancel` 入参对象化（三处）。
   装机核验（K0 Task 11 Step 4 八步）未执行；09:03 记录时线上仍是旧包 c88f11c44c00。
-  09:34 宿主重启（发起者非本会话，是否经主人同意未记录），此后 health 报 b085b5f9b22a——
+  09:34 宿主重启（主人事后确认：本人手动重启），此后 health 报 b085b5f9b22a——
   K0 闸门与分诊摘工具、A1 新清单自该时点在线上生效。
 - **装机核验（2026-11-28 11:29–11:50，主人 09:34 手动重启后执行，live build b085b5f9b22a）**——取证在 .dsh-research/impl-review-scratch/（list-probe.log、k0-steps.log、a1-steps.log、截图 ui.png / list-after-open.png / narrow.png）：
   - K0：①构建已加载 ✅（health=尾注指纹；服务 09:34:03 晚于 09:02 构建）；③分诊不带工具 ⚠️ 无 inbox 样本未实测（冒烟⑩已证摘工具顺序）；④守门测试 ⚠️ run 未到 verify（build 被拦即失败），改证 cleanEnv 形状探针：clean 环境下守门探针 exit 0、普通环境 exit 1（hosts.yml 可达）——对照双向成立；⑤被拦且认得出 ✅ 真 run 实测：build 节点调 gh → run failed + error=blocked-by-gate，history 有 gate.blocked→run.terminal，GitHub main 提交数不变（origin/main=20）；宿主日志 warn 行未出现（ctx.logger 输出去向未探明，K0 开工前确认项已声明），以 run 侧证据为准；⑥全停 ✅ alive runs=0、候选 held（失败→挂起）；⑦我来做不受约束 ✅（部分）/dsh-l/work/start 成功开会话（work- 前缀不属闸门管辖——单测+冒烟⑨），会话内实跑 gh/git 留主人；⑧cancel 实机 ⚠️ 本轮无被取消 run，单测 executor 18 条已证。宿主日志里的「重试态 another」等价、宿主重启恢复（resume）两项不在本轮。
@@ -681,3 +681,12 @@ CI、上锁与本机闸门
 - C-5 出错归码（D39）：九个码——agent 超时、模型额度用尽、模型限流、模型没正常回话、仓库拉不下来、测试脚本失败、测试脚本超时、被闸门拦下、没按格式回话；读失败走同一张表，前缀换成「它没读成」；存量的原始串兜底成「它没做成，原因记在更多里」。每个码一句人话、一个按钮。
 - C-6 通知（D42）：今天会响的两种（它停了、做完停下等你）文案进词典、中英各一份（feishu.mjs 现在是写死的中文，撞 D46）；每日汇总随 F。
 - 文件归属（两份计划并行写、先后落地）：A2 不碰 `src/engine/`、`feishu.mjs`、`nextRows.mjs` 的卡片函数与 `errors.codes`；C 不碰 `workbench.mjs`、`actions.mjs`、`candidateRow.mjs`。C 的基线按 A2 落地后的实测平移。
+
+**A2 / C 实施计划评审结论（2026-12-01，独立评审五轮；两份计划已入库、尚未执行）**
+
+- 计划：`docs/plans/2026-11-28-a2-retire-old-pages-implementation-plan.md`（2789 行，Task 0–7）与 `docs/plans/2026-11-28-c-review-card-and-failure-home-implementation-plan.md`（2001 行，Task 0–9）。落地顺序固定 **A2 先、C 后**。
+- 评审方式：只读评审 + 干净副本照文本机械回放 + 真实 DOM 探针。A2：HEAD 459 → 终点 452（删 16 条旧用例与 sessions-view 文件，新增自动读、空状态、设置面板、批量、焦点朗读区用例），指纹 `5b7fb6ccc357` 可按字面复现，detector 九文件新增 0。C：在 A2 终点之上 452 → 487，指纹 `b8d32ec2628e`，detector 18 文件新增 0；两份的「原文」锚点在叠加后全部唯一。台账与 170 余份日志在 `.dsh-research/plan2-review-scratch/`（本机 scratch，不入库）。
+- 评审结论：两份**均可进入执行**；唯一待主人拍板的是下条的范围偏离。另有两个数（C 叠加终点的单次全量 `npm test`、detector 全量重跑）因本机可用内存低于重进程门槛（1500MB）挂在门禁后，逐文件加总已是 487 且全绿。
+- **执行方裁定（评审发现的直接产物；除标注外不需要主人再拍板）**：D-1「不要了」= `closed`（不做，可撤销），不是 `held`；D-2 全页只留一个「更多筛选」折叠（阶段、紧急度、批量开关都在里面，页头无独立批量 chip）；D-3 `engine.cancelRun` 加终态守卫，「收掉这次失败」走新路由 `POST /dsh-l/run/dismiss`（执行留档、候选指针清空、回 triaged）；D-4 C 的计划回到逐任务代码块（不接受「HEAD vs 终点」整份 diff）；D-5「继续」对被全停连带的执行免计次（派发令牌挡迟到结果）；D-6 D27「要改必须写一句」三层强制（按钮 / 路由 / 引擎）；D-7 登录过期码不出「重新校验」按钮（那把钥匙校验的是 GitHub 令牌），句子告诉人去 DSH 模型设置里重新登录。
+- **待主人确认（D39 的范围偏离，不确认不开工）**：出错码在 D39 的九码之上加三码——`model-login-required`（登录过期，主按钮「再试一次」）、`model-context-overflow`（内容太长，主按钮「我来做」）、`stopped`（被人从宿主界面停的）。不加的话，这三类都会落进「模型没有正常回话，再试一次」，对登录过期与上下文超长是误导。
+- 建议性（可不决）：失败卡「我来做」的朗读句复用「已开工，对话在侧栏打开」，要不要单独一句。
