@@ -102,7 +102,7 @@ test("runner 直线：start → 克隆 → agent 一轮 → 固定程序 commit/
   assert.deepEqual(store.cands["o/r#issue#1"].delivery, { prNumber: 9, prUrl: "https://github.com/o/r/pull/9", merged: false, mergedAt: null }, "setDelivery 进对账集（R1-5）");
   assert.ok(log.some((x) => x[0] === "emit" && x[1] === "review-ready"), "PR 开好 → 通知");
   assert.equal(calls.creates.length, 1, "恰一轮 agent");
-  assert.deepEqual(calls.creates[0].allow, ["read", "write", "edit", "glob", "grep"], "agent 只拿四件文件工具");
+  assert.ok(calls.creates[0].cwd, "cwd 锁定托管克隆");   // §23：不按名 restrict（DSH 全局工具名不匹配），改用 cwd 锁定 + 审批 never + prompt 禁命令
   assert.equal(calls.creates[0].cwd, "/w/o_r_issue_1", "cwd 锁定托管克隆");
   assert.ok(calls.exec.some((c) => c.startsWith("git add -A")), "固定程序 add/commit");
   assert.ok(calls.exec.some((c) => c.startsWith("git push") && c.includes("dsh-l/issue-1")), "只推工作分支");
