@@ -1,6 +1,6 @@
 import { api } from "../api.mjs";
 import { makeT } from "../i18n.mjs";
-import { pickTriageBatch, gateState, workSessionSettingsPatch, runBlock, startable, errorText } from "../logic.mjs";
+import { pickTriageBatch, workSessionSettingsPatch, runBlock, startable, errorText } from "../logic.mjs";
 import { renderRunDetail } from "./runDetail.mjs";
 import { withPending } from "./uiFeedback.mjs";
 import { openRepoPicker } from "./repoPicker.mjs";
@@ -282,7 +282,7 @@ export function pickWorkspace(shadow, { t, candidate, ui = {}, status = async ()
 // 选择器被取消返回 undefined（调用方什么都不做）。重试态靠 another 过阶段守卫。返回 workStart 的原始结果。
 export async function startWork(candidate, { t, view, lang, api, pickDirectory, state, pick }) {
   const opts = { t, candidate, ui: { pickDirectory }, status: (cwd) => api.workspaceStatus(cwd), defaultDir: (repo) => api.workDefaultDir(repo) };
-  const another = candidate.gates?.G1?.decision === "pass" && candidate.stage === "building";
+  const another = candidate.stage === "building" && Boolean(candidate.currentRunId);   // D78：重试态=failed attempt 存在（ gates 已退役，另一处 aliveFailed 走 runs）
   const fire = (where) => (where === "managed"
     ? api.workStart(candidate.key, null, another, lang, "managed")
     : api.workStart(candidate.key, where, another, lang));
@@ -401,8 +401,6 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
         const label = s === "held" ? t("recommendedActions.hold") : t("groups." + s);
         stages.append(btn(t("actions.moveTo") + " " + label, () => go(() => a.stage(c.key, s, "")), c.stage === s));
       }
-      const gates = row();
-      const g = gateState(c);
       const runInfo = runBlock(c, lastRuns);
       // 开工会话双入口（GLOSSARY「开工会话」）按钮工厂：桌面行与窄视口主动作行各自实例化（桌面像素零变化红线）。
       // 打开会话（有活跃行）/我来开（fresh：gating 未放行；重试态：G1 pass + building 且无活跃行——评审 R3-2）。
@@ -446,7 +444,7 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
       // 收敛 M2 Task 14（design-v2 §20 第 19、28 条）：可开工 = 待拍板 / 已分诊，或重试态（building + G1 pass + 无活跃行）；
       // 有存活执行（running / waiting）或已有会话则不出「开工」。A-6：「自动执行」确认条与它的按钮已删——「开始 │ 它做完问我」是它做完问你的唯一入口。
       const runAlive = Boolean(runInfo && ["running", "waiting"].includes(runInfo.status));
-      const retryReady = c.gates?.G1?.decision === "pass" && c.stage === "building" && !c.work;
+      const retryReady = Boolean(c.currentRunId) && c.stage === "building" && !c.work;
       const freshReady = startable(c) && !c.work?.sessionId && !runAlive;
       const canStart = !c.work?.sessionId && !runAlive && (freshReady || retryReady);
       if (canStart) { workRow.append(mkStart(workRow)); workRow.append(startDirTip()); }
@@ -517,21 +515,6 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
       details.append(uxOverride);
       uxNarrow.append(uxPrimary, uxChips, details);
       detail.append(uxNarrow);
-      // M8 T2/D3：模型观测展示（entries join " · "——runRow chip join 先例；字面量不译）
-      const modelEntries = Object.entries(runInfo?.models ?? {});
-      if (modelEntries.length > 0) {
-        const modelChip = document.createElement("span");
-        modelChip.className = "chip";
-        modelChip.textContent = "model: " + modelEntries.map(([nid, m]) => nid + " " + m).join(" · ");
-        gates.append(modelChip);
-      }
-      const g2Ready = runInfo?.waitingGate === "g2";   // 评审 D6/R1-19：G2 从字面量禁用改为挂起激活；G3 仍禁用（M3 发版分区）
-      gates.append(   // G1 放行并入「开工 / 自动执行」（design-v2 §20 第 28 条）；「不做」走人工推翻或关闭
-        btn("G2 " + t("gates.G2") + " · " + t("actions.pass"), () => go(() => a.runGate(runInfo.id, "g2", "pass", "")), !g2Ready),
-        btn("G2 · " + t("actions.reject"), () => go(() => a.runGate(runInfo.id, "g2", "reject", "")), !g2Ready),
-        btn("G3 " + t("gates.G3"), () => {}, true),
-      );
-      if (c.taskPackage) gates.append(btn(t("actions.copyPackage"), () => copy(c.taskPackage)));
       if (runInfo) {
         const runRow = row();
         const st = document.createElement("span");
@@ -554,7 +537,7 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
         }
         if (runInfo.error) { const err = document.createElement("span"); err.className = "chip"; err.style.color = "color-mix(in srgb,#d1242f 85%,currentColor)"; err.textContent = errorText(runInfo.error, t) ?? runInfo.error; runRow.append(err); }
         runRow.append(
-          btn(t("actions.retryRun"), () => go(() => a.runRetry(runInfo.id, [...(runInfo.failedNodeIds ?? []), ...(runInfo.cancelledNodeIds ?? [])][0] ?? "")), !((runInfo.status === "failed" || runInfo.status === "cancelled") && [...(runInfo.failedNodeIds ?? []), ...(runInfo.cancelledNodeIds ?? [])].length > 0)),   // M7/§18.3：数据源扩 cancelled（retryNode 已支持——M2 R1-9）；failedNodeIds 沿 M2 产出评审问题 1
+          btn(t("actions.retryRun"), () => go(() => a.runRetry(runInfo.id)), runInfo.status !== "failed"),   // M7/§18.3：数据源扩 cancelled（retryNode 已支持——M2 R1-9）；failedNodeIds 沿 M2 产出评审问题 1
           btn(t("actions.cancelRun"), () => go(() => a.runCancel(runInfo.id, "user")), !(runInfo.status === "running" || runInfo.status === "waiting")),
         );
         const detailWrap = document.createElement("div");   // P1-5：run 详情两槽位（节点/历史）
@@ -569,7 +552,7 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
       }
       const hint = document.createElement("small");
       hint.textContent = t("gateV1Hint");
-      detail.append(override, stages, gates, hint);
+      detail.append(override, stages, hint);
     },
   };
 }

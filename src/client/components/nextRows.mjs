@@ -97,6 +97,22 @@ export function decorateNextRow(rowEl, item, ctx) {
   stampActionKeys(rowEl, item.candidate.key);   // A-7：行上的补充（发版标记）也打稳定键
 }
 
+function renderSessionDetail(detail, item, ctx) {
+  const { t, api, openWorkSession } = ctx;
+  const c = item.candidate;
+  const go = rowAct(detail, ctx);
+  const acts = el("div", "nxacts");
+  acts.append(btn(t("next.openTalk"), () => { if (!openWorkSession?.(c.work?.sessionId)) chip(acts, t("sessions.badgeMissing")); }));
+  const more = el("details", "override-box nxmore");
+  more.append(el("summary", null, t("actions.more")));
+  const moreActs = el("div", "nxacts");
+  moreActs.append(
+    btn(t("next.wontDo"), () => go(async () => { await api.workEnd(c.key); await api.stage(c.key, "held", ""); }, { announce: t("announce.drop") })),
+  );
+  more.append(moreActs);
+  detail.append(acts, more);
+}
+
 DETAIL_RENDERERS.session = renderSessionDetail;
 
 // ── 做完了行上的发版标记 ──
@@ -340,6 +356,120 @@ function renderStartControl(host, { c, ctx, onStarted }) {
   return { split, dir };
 }
 
+const btn = (label, fn, disabled = false) => {
+  const b = el("button", null, label);
+  b.type = "button";
+  b.disabled = disabled;
+  b.onclick = withPending(b, fn);
+  return b;
+};
+
+const line = (parent, cls, text) => {
+  const d = el("div", cls, text);
+  parent.append(d);
+  return d;
+};
+
+// 行内动作骨架：返回 go(fn)。成功后重载；失败把人话写进置顶的错误行、不重载（重载会立刻抹掉错误行）——
+// 与 actions.mjs 的 go、review.mjs 的 act 同款；api 是 workbench.mjs 里注入的那个 seam。
+const rowAct = (detail, ctx) => {
+  const errLine = el("small", "rowerr");
+  errLine.style.cssText = "color:color-mix(in srgb,#d1242f 85%,currentColor);font-size:12px;display:none";
+  detail.prepend(errLine);
+  // A-7（design-v2 §21 补充 D44）：announce 是结果句；播报放在重绘之后——重绘会重建朗读区，在 fn 里播会被抹掉。reload:false 的动作也播报。
+  return async (fn, { reload = true, announce = null } = {}) => {   // reload:false 留给「结果就地一句」的动作（先放着、不做、记下）
+    try {
+      await fn();
+      if (reload) await ctx.view.reload();
+      if (announce) ctx.announce?.(announce);
+    } catch (e) {
+      errLine.textContent = errorText(e, ctx.t) ?? (ctx.t("errors.actionFailed") + " (" + (e?.message ?? e) + ")");
+      errLine.style.display = "block";
+    }
+  };
+};
+
+function renderFailedDetail(detail, item, ctx) {
+  const { t, api } = ctx;
+  const r = item.run;
+  const c = item.candidate;
+  const go = rowAct(detail, ctx);
+  // C Task 6（design-v2 §21 C-1/C-5）：错误行=码翻人话；原文进「更多」细节（P-40：script-failed 按节点区分文案）
+  // 直线形状（§23）：码在 r.error；原文 = run.ci.log（CI 失败日志）优先，回落 error 本身
+  const raw = r.ci?.log ?? r.error ?? null;
+  let human = r.error ? (errorText(r.error, t) ?? t("errors.generic")) : t("errors.generic");
+  line(detail, "nxline nxerrtext", human).style.color = "color-mix(in srgb,#d1242f 85%,currentColor)";
+  const rawText = raw !== r.error ? raw : null;
+  let more = null;
+  if (rawText) {
+    more = el("details", "nxmore");
+    more.append(el("summary", null, t("actions.more")));
+    more.append(el("code", "nxerrdetail", String(rawText).slice(0, 800)));
+    detail.append(more);
+  }
+  // 三按钮（O20）：额度/限流→晚点再试；次数用完→归已分诊再从头新开（不让主人看到「次数已用完」）；上下文超长重试无用→不出再试一次，主按钮就是我来做
+  const tryAgain = async () => { await api.runRetry(r.id); };   // D84：断点续跑（复用分支/PR，round 重置至多一轮）
+  const quota = r.error === "model-quota" || r.error === "model-rate-limited";
+  const mine = async () => { await api.runCancel(r.id, "handover", "held"); await ctx.startWork?.(c, { t, view: ctx.view, lang: ctx.lang ?? "zh-CN" }); };   // D84：先收掉直线再开工ss（执行留档）→ 开工会话
+  const acts = el("div", "nxacts");
+  if (r.error !== "model-context-overflow") acts.append(btn(quota ? t("next.fail.retryLater") : t("next.fail.retry"), () => go(tryAgain, { announce: t("announce.retry") })));   // A2 D44：操作结果进朗读区
+  acts.append(btn(t("next.fail.mine"), () => go(mine, { announce: t("announce.done") })));
+  acts.append(btn(t("next.fail.drop"), () => go(async () => {
+    await api.runCancel(r.id, "drop", "closed");   // D84：不要了 = stop 终态 closed（关 PR 删分支）；closed 不因新回复回「等你定」
+    const outcome = el("div", "nxoutcome");
+    outcome.append(el("span", null, t("next.fail.dropped")));
+    outcome.append(btn(t("next.card.undo"), () => go(async () => { await api.stage(c.key, "triaged", ""); }, { announce: t("announce.undo") })));   // 撤销：回已分诊并重载
+    detail.insertBefore(outcome, acts);
+    acts.remove();
+    more?.remove();
+  }, { reload: false, announce: t("announce.drop") })));
+  detail.append(acts);
+}
+
+// 折叠行上的一句状态：追加在行尾（candidateRow.mjs 不动）。
+const appendStatus = (rowEl, text) => {
+  if (text) rowEl.append(el("span", "chip nxstatus", text));
+};
+ROW_DECORATORS.decide = (rowEl, item, ctx) => {};   // D78：等你定行无附加状态
+ROW_DECORATORS.failed = (rowEl, item, ctx) => {
+  appendStatus(rowEl, ctx.t("run.status.failed") + (item.run.error ? " · " + String(item.run.error).slice(0, 80) : ""));
+};
+
+
+DETAIL_RENDERERS.failed = renderFailedDetail;
+
+// ── 在做的（一）：它在做 ──
+// 进度一句取自 run 摘要的在途节点（currentNodeIds，按模板节点名显示）；克隆中还没有在途节点，沿用「工作区克隆中」。
+// 会话入口沿用清单行原有的做法：按候选汇总全部执行（新→旧）的会话，逐个「打开 · 节点名」。
+export function progressText(run, t) {
+  if (run?.rounds !== undefined) return run.rounds > 1 ? "正在做：第 " + run.rounds + " 轮" : "正在做";   // 直线形状（§23）
+  const names = (run?.currentNodeIds ?? []).map((id) => run.nodeStatuses?.find((n) => n.id === id)?.name ?? id);
+  if (names.length === 0) return run?.status === "running" ? t("run.workspaceCloning") : "";
+  return t("next.progress").replace("{nodes}", names.join(" / "));
+}
+
+const chip = (host, text) => {
+  host.append(el("span", "chip", text));
+};
+
+function renderRunDetail(detail, item, ctx) {
+  const { t, api } = ctx;
+  const r = item.run ?? {};
+  line(detail, "nxline", progressText(r, t));
+  const acts = el("div", "nxacts");
+  acts.append(btn(t("next.stop"), () => go2(detail, ctx, () => api.runCancel(r.id, "user"), t("announce.cancel"))));
+  detail.append(acts);
+}
+function go2(detail, ctx, fn, announce) {
+  const errLine = el("small", "rowerr");
+  errLine.style.cssText = "color:color-mix(in srgb,#d1242f 85%,currentColor);font-size:12px;display:none";
+  detail.prepend(errLine);
+  return (async () => {
+    try { await fn(); ctx.view.reload(); ctx.announce?.(announce); }
+    catch (e) { errLine.style.display = "block"; errLine.textContent = errorText(e?.message, ctx.t) ?? (ctx.t("errors.actionFailed") + " (" + (e?.message ?? e) + ")"); }
+  })();
+}
+
 // ── 等你看（review）：草稿 PR 开好——链接 · CI 徽标 · 一句提示；转正式 / 关闭都在 GitHub 上做（D69）──
 function renderReviewDetail(detail, item, ctx) {
   const { t } = ctx;
@@ -362,8 +492,16 @@ function renderReviewDetail(detail, item, ctx) {
   detail.append(el("p", "nxline", t("review.hintGitHub")));
 }
 
+DETAIL_RENDERERS.run = renderRunDetail;
 DETAIL_RENDERERS.review = renderReviewDetail;
 
+ROW_DECORATORS.run = (rowEl, item, ctx) => {
+  appendStatus(rowEl, progressText(item.run, ctx.t));   // 直线：轮次进度句
+};
+ROW_DECORATORS.session = (rowEl, item, ctx) => {
+  const ago = item.candidate.work?.createdAt ? formatRelative(Date.parse(item.candidate.work.createdAt), ctx.nowMs) : "";
+  appendStatus(rowEl, ago ? ctx.t("next.openedAgo").replace("{t}", ago) : "");
+};
 ROW_DECORATORS.review = (rowEl, item, ctx) => {
   const run = item.run ?? {};
   const ci = { success: "✓", failure: "✗", pending: "…", none: "—", error: "✗", stopped: "…", timeout: "…" }[run.ci?.state] ?? "…";

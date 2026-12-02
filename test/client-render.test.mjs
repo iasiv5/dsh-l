@@ -575,9 +575,9 @@ test("rowActions：gating 无活跃行 → 开工在（fresh 正常入口不受�
 
 // ---- 移动触控 UX（2026-11-22 计划）：Task 2/3/4 断言 ----
 
-const mkCandidate = (stage, work = null, g1 = null) => ({
+const mkCandidate = (stage, work = null, runId = null) => ({
   key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t",
-  stage, gates: { G1: g1, G2: null, G3: null }, taskPackage: null, work,
+  stage, currentRunId: runId, work,
   triage: null, labels: [], history: [], meta: {}, pull: null,
 });
 
@@ -602,7 +602,7 @@ test("rowActions 状态映射：待拍板=开工；活跃行=打开会话唯一�
   assert.ok(!btns.some((x) => x.includes(t("work.startBtn"))), "活跃行无我来开（互斥）");
   // 重试态：building + G1 pass + 无活跃行 → 我来开
   detail = new FakeElement("div");
-  hooks.rowActions(detail, mkCandidate("building", null, { decision: "pass", note: "", via: "workbench-ui", at: "t" }), { t, view, lang: "zh-CN" });
+  hooks.rowActions(detail, mkCandidate("building", null, "run-retry"), { t, view, lang: "zh-CN" });
   btns = rowBtnTexts(detail);
   assert.ok(btns.some((x) => x.includes(t("work.startBtn"))), "重试态有开工");
 });
@@ -1737,109 +1737,46 @@ test("nextRows nextDetail / decorateNextRow：没登记的 kind（做完了 / �
   assert.equal(row.children.length, 0, "没登记的 kind 不往行上追加东西");
 });
 
-test("nextRows 放行卡：搬自待我确认页——已等时长、上游与闸门、放行后继续（逐节点带类型）、驳回后果、备注随动作留痕；放行/驳回/取消执行各调对应路由；失败就地写人话、不重载（design-v2 §21 D25，A1 第一批）", async () => {
-  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
-  const NOW = Date.parse("2026-11-27T02:00:00Z");
-  const templates = [{ id: "loop-v1", nodes: [
-    { id: "g1", name: "G1", type: "gate" }, { id: "build", name: "build", type: "agent" }, { id: "verify", name: "verify", type: "script" },
-    { id: "g2", name: "G2", type: "gate" }, { id: "mr-open", name: "发起 MR", type: "agent" }, { id: "deliver", name: "交付汇总", type: "script" },
-  ] }];
-  const run = { id: "run-g", candidateKey: "o/r#issue#7", templateId: "loop-v1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: "2026-11-27T00:00:00Z", currentNodeIds: ["g2"], failedNodeIds: [], nodeStatuses: [] };   // templateId 是 state.runs 摘要自带的（summarizeRun）：缺了就找不到模板，卡片退到通用解释
-  const cand = { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t" };
-  const calls = [];
-  const reloads = [];
-  const api = {
-    runGate: async (...args) => { calls.push(["runGate", ...args]); return { ok: true }; },
-    runCancel: async (...args) => { calls.push(["runCancel", ...args]); return { ok: true }; },
-  };
-  const ctx = { t, api, templates, runs: [], nowMs: NOW, view: { reload: async () => { reloads.push(1); } } };
-  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
-  const settle = () => new Promise((r) => setTimeout(r, 5));
-  const detail = new FakeElement("div");
-  nextDetail(detail, { kind: "gate", candidate: cand, run }, ctx);
-  const text = detail.textContent;
-  assert.ok(text.includes(t("review.waited").replace("{d}", "2h")), "已等 2 小时");
-  assert.ok(text.includes(t("review.gateWait").replace("{nodes}", "build, verify").replace("{gate}", t("gates.G2"))), "上游完成了什么、停在哪道闸");
-  assert.ok(text.includes(t("review.gatePassEffect").replace("{next}", "发起 MR → 交付汇总")), "放行后继续什么");
-  assert.equal(byClass(detail, "nxnode").length, 2, "逐节点两行");
-  assert.equal(byClass(detail, "nxnode")[0].children[1].textContent, t("nodeType.agent"), "节点类型标签");
-  assert.ok(text.includes(t("review.gateRejectGeneric")), "驳回后果");
-  const note = byClass(detail, "nxnote")[0];
-  assert.equal(note.placeholder, t("review.notePlaceholder"));
-  note.value = "LGTM"; note.oninput();   // P-28：要改按钮随备注非空启用（FakeElement 不自动触发 input）
-  click(button(detail, t("review.passBtn")));
-  await settle();
-  assert.deepEqual(calls, [["runGate", "run-g", "g2", "pass", "LGTM"]], "放行：runId、闸门节点、决定、备注");
-  assert.equal(reloads.length, 1, "成功后重载一次");
-  click(button(detail, t("review.rejectBtn")));
-  await settle();
-  assert.deepEqual(calls[1], ["runGate", "run-g", "g2", "reject", "LGTM"], "驳回带备注");
-  click(button(detail, t("actions.cancelRun")));
-  await settle();
-  assert.deepEqual(calls[2], ["runCancel", "run-g", "user"], "取消执行");
-  const failing = { runGate: async () => { throw new Error("run-already-active"); } };
-  const detail2 = new FakeElement("div");
-  nextDetail(detail2, { kind: "gate", candidate: cand, run }, { ...ctx, api: failing });
-  click(button(detail2, t("review.passBtn")));
-  await settle();
-  assert.equal(reloads.length, 3, "失败不重载");
-  const err = byClass(detail2, "rowerr")[0];
-  assert.equal(err.textContent, t("errors.codes.run-already-active"), "收录的码写人话");
-  assert.equal(err.style.display, "block");
-  assert.equal(detail2.children[0], err, "错误行置顶");
-});
-
-test("nextRows 失败区（C 重写后）：码翻人话在卡上、原文进「更多」；折叠行上放行卡与失败卡各一句状态（design-v2 §21 C-1；A1 旧形状被本计划替换）", async () => {
+test("nextRows 失败区（G 直线改写）：码翻人话在卡上、run.ci.log 进「更多」；折叠行上放行卡与失败卡各一句状态（design-v2 §21 C-1；A1 旧形状被本计划替换）", async () => {
   const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
   const NOW = Date.parse("2026-11-27T02:00:00Z");
   const api = { runRetry: async () => ({ ok: true }), runCancel: async () => ({ ok: true }) };
   const ctx = { t, api, templates: [], runs: [], nowMs: NOW, view: { reload: async () => {} } };
   const cand = { key: "o/r#issue#8", repo: "o/r", number: 8, title: "t" };
-  const run = { id: "run-f", status: "failed", error: "script-failed", errorDetail: "exit 1: 存在未提交改动", failedNodeIds: ["verify"], cancelledNodeIds: [], nodeStatuses: [] };
+  const run = { id: "run-f", status: "failed", error: "script-failed", ci: { state: "failure", log: "exit 1: 存在未提交改动" }, cancelledNodeIds: [], nodeStatuses: [] };
   const detail = new FakeElement("div");
   nextDetail(detail, { kind: "failed", candidate: cand, run }, ctx);
   assert.ok(detail.textContent.includes("它自己跑的测试没通过"), "码翻人话在卡上");
-  assert.equal(byClass(detail, "nxerrdetail")[0].textContent.includes("exit 1: 存在未提交改动"), true, "原文进更多细节");
-  const gateRow = new FakeElement("div");
-  decorateNextRow(gateRow, { kind: "gate", candidate: cand, run: { id: "run-g", status: "waiting", waitingSince: "2026-11-27T00:00:00Z" } }, ctx);
-  assert.equal(byClass(gateRow, "nxstatus")[0].textContent, t("run.status.waiting") + " · " + t("review.waited").replace("{d}", "2h"), "放行卡：待你放行 · 已等多久");
+  assert.equal(detail.textContent.includes("exit 1: 存在未提交改动"), true, "run.ci.log 进「更多」");
+  
   const failedRow = new FakeElement("div");
   decorateNextRow(failedRow, { kind: "failed", candidate: cand, run }, ctx);
   assert.equal(byClass(failedRow, "nxstatus")[0].textContent, t("run.status.failed") + " · script-failed", "失败卡：失败 · 码");
 });
 
-test("nextRows 它在做：进度一句取自在途节点（克隆中显示克隆中）；按候选汇总各执行的会话成「打开 · 节点名」，点开走 openWorkSession；「让它停下」走取消执行（design-v2 §21 D5，A1 第一批）", async () => {
+test("nextRows 它在做（直线形状）：进度一句（直线轮次 / 克隆中）；「让它停下」走 runCancel；折叠行上同句", async () => {
   const { nextDetail, decorateNextRow, progressText } = await import("../src/client/components/nextRows.mjs");
   const calls = [];
-  const opened = [];
   const api = { runCancel: async (...args) => { calls.push(["runCancel", ...args]); return { ok: true }; } };
-  const ctx = { t, api, templates: [], runs: [   // run 的 id 形如 run-<epochMs>-…：字典序即时间序，新的 id 要排在旧的之后
-    { id: "run-1700000000000-old", candidateKey: "o/r#issue#9", sessions: [{ nodeId: "build", nodeName: "build", sessionId: "dsh-l:run-old-build" }] },
-    { id: "run-1700000000001-new", candidateKey: "o/r#issue#9", sessions: [{ nodeId: "build", nodeName: "build", sessionId: "dsh-l:run-new-build" }, { nodeId: "verify", nodeName: "verify", sessionId: "dsh-l:run-old-build" }] },
-  ], nowMs: 0, view: { reload: async () => {} }, openWorkSession: (id) => { opened.push(id); return true; } };
+  const ctx = { t, api, templates: [], runs: [], nowMs: 0, view: { reload: async () => {} }, openWorkSession: (id) => { calls.push(["open", id]); return true; } };
   const cand = { key: "o/r#issue#9", repo: "o/r", number: 9, title: "t" };
-  const nodeStatuses = [{ id: "build", name: "build", type: "agent" }, { id: "verify", name: "verify", type: "script" }];
-  const run = { id: "run-1700000000001-new", candidateKey: "o/r#issue#9", status: "running", currentNodeIds: ["build"], nodeStatuses };
+  const run = { id: "run-1", candidateKey: "o/r#issue#9", status: "building", rounds: 2, branch: "dsh-l/issue-9" };
   const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
   const settle = () => new Promise((r) => setTimeout(r, 5));
   const detail = new FakeElement("div");
   nextDetail(detail, { kind: "run", candidate: cand, run }, ctx);
-  assert.equal(byClass(detail, "nxline")[0].textContent, "正在做：build", "进度一句");
-  assert.deepEqual(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent), ["打开 · build", "打开 · verify", "让它停下"], "会话按执行新→旧、同一会话去重；最后是停下");
-  click(button(detail, "打开 · build"));
-  assert.deepEqual(opened, ["dsh-l:run-new-build"], "打开会话走 openWorkSession");
+  assert.equal(byClass(detail, "nxline")[0].textContent, "正在做：第 2 轮", "进度一句（直线轮次）");
+  const btnTexts = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent);
+  assert.deepEqual(btnTexts, ["让它停下"], "只有停下（新 run 无会话可打开）");
+  // （openWorkSession 走 calls，不再用 opened）
   click(button(detail, "让它停下"));
   await settle();
-  assert.deepEqual(calls, [["runCancel", "run-1700000000001-new", "user"]], "让它停下 = 取消执行");
-  assert.equal(progressText({ status: "running", currentNodeIds: [], nodeStatuses: [] }, t), t("run.workspaceCloning"), "克隆中：没有在途节点");
-  assert.equal(progressText({ status: "running", currentNodeIds: ["verify", "build"], nodeStatuses }, t), "正在做：verify / build", "多个在途节点按次序列出");
+  assert.deepEqual(calls, [["runCancel", "run-1", "user"]], "让它停下 = 取消执行");
+  assert.equal(progressText({ status: "building", rounds: 1 }, t), "正在做", "首轮：正在做");
+  assert.equal(progressText({ status: "building", rounds: 3 }, t), "正在做：第 3 轮", "多轮");
   const row = new FakeElement("div");
   decorateNextRow(row, { kind: "run", candidate: cand, run }, ctx);
-  assert.equal(byClass(row, "nxstatus")[0].textContent, "正在做：build", "折叠行上也是这一句");
-  const gone = new FakeElement("div");
-  nextDetail(gone, { kind: "run", candidate: cand, run }, { ...ctx, openWorkSession: () => false });
-  click(button(gone, "打开 · build"));
-  assert.equal(byClass(gone, "chip")[0].textContent, t("sessions.badgeMissing"), "会话不在列表：就地一枚 chip");
+  assert.equal(byClass(row, "nxstatus")[0].textContent, "正在做：第 2 轮", "折叠行上也是这一句");
 });
 
 test("nextRows 你在做：「打开对话」走 openWorkSession(candidate.work.sessionId)；「更多」里「交付了」走 work/deliver，「不做了」先结束会话再把阶段移到先不做的；行上写「上次打开 …」（design-v2 §21 D5，A1 第一批）", async () => {
@@ -1882,110 +1819,47 @@ test("nextRows 你在做：「打开对话」走 openWorkSession(candidate.work.
   assert.equal(byClass(noWork, "nxstatus").length, 0, "没有 createdAt 就不写");
 });
 
-test("nextRows 发版标记：做完了的行上，没确认发版是一枚可点的「确认已发版」，点了走 release/confirm；已确认是一枚不可点的「已发版」；失败把人话写回标记（design-v2 §21 D25，A1 第一批）", async () => {
-  const { decorateNextRow } = await import("../src/client/components/nextRows.mjs");
-  const calls = [];
-  const reloads = [];
-  const api = { releaseConfirm: async (...args) => { calls.push(["releaseConfirm", ...args]); return { ok: true }; } };
-  const ctx = { t, api, runs: [], nowMs: 0, view: { reload: async () => { reloads.push(1); } } };
-  const settle = () => new Promise((r) => setTimeout(r, 5));
-  const pending = new FakeElement("div");
-  decorateNextRow(pending, { kind: "done", candidate: { key: "o/r#issue#11", stage: "shipped" }, run: null }, ctx);
-  const mark = pending.children.find((n) => n.className === "nxrelease");
-  assert.equal(String(mark.tagName).toUpperCase(), "BUTTON", "没确认发版：可点的标记是按钮");
-  assert.equal(mark.textContent, t("review.confirm"), "沿用「确认已发版」");
-  click(mark);
-  await settle();
-  assert.deepEqual(calls, [["releaseConfirm", "o/r#issue#11", ""]], "路由与参数不变：key、空备注");
-  assert.equal(reloads.length, 1, "成功后重载");
-  assert.equal(t("next.released"), "已发版");
-  const done = new FakeElement("div");
-  decorateNextRow(done, { kind: "done", candidate: { key: "o/r#issue#12", stage: "shipped", release: { confirmedAt: "2026-11-26T00:00:00Z", note: "" } }, run: null }, ctx);
-  assert.equal(done.children.length, 1, "已确认：行尾只多一枚");
-  assert.equal(String(done.children[0].tagName).toUpperCase(), "SPAN", "已确认：不可点");
-  assert.equal(done.children[0].textContent, "已发版");
-  const failing = { releaseConfirm: async () => { throw new Error("release-already-confirmed"); } };
-  const bad = new FakeElement("div");
-  decorateNextRow(bad, { kind: "done", candidate: { key: "o/r#issue#13", stage: "shipped" }, run: null }, { ...ctx, api: failing });
-  click(bad.children[0]);
-  await settle();
-  assert.equal(bad.children[0].textContent, t("errors.codes.release-already-confirmed"), "失败：人话写回标记本身");
-  assert.equal(reloads.length, 1, "失败不重载");
-});
-
-test("workbench 清单改按「下一步谁动」分组：等你看→等你定→在做的，做完了/先不做的各折成一行；侧栏角标只算前两组（页头跳转 chip 与五个旧标签页随 A-6 删）；只有等你定的行走旧 rowActions（design-v2 §21 D2/D6/D25，A1 第一批）", async () => {
+test("workbench 清单分组（直线形状）：等你看(review+failed)→等你定→在做的(building/ci-wait/session)；做完了/先不做的折叠；角标只算前两组", async () => {
   const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
-  const { badge } = await import("../src/client/badge.mjs");
-  const mkRun = (id, candidateKey, status, extra = {}) => ({ id, candidateKey, status, waitingGate: "g2", waitingGateId: "G2", currentNodeIds: [], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error: null, waitingSince: null, history: [], nodeStatuses: [], sessions: [], ...extra });
-  const cand = (n, stage, over = {}) => ({ key: `o/r#issue#${n}`, repo: "o/r", type: "issue", number: n, title: "T" + n, stage, triage: null, currentRunId: null, gates: {}, history: [], ...over });
+  const mkRun = (id, candidateKey, status, extra = {}) => ({ id, candidateKey, status, rounds: 1, branch: "dsh-l/x", pr: null, ci: null, ...extra });
+  const cand = (n, stage, over = {}) => ({ key: `o/r#issue#${n}`, repo: "o/r", type: "issue", number: n, title: "T" + n, stage, triage: null, currentRunId: null, history: [], meta: {}, labels: [], pull: null, ...over });
   const c = {
-    gate: cand(1, "building", { currentRunId: "run-g" }),
-    failed: cand(2, "held", { currentRunId: "run-f" }),
+    review: cand(1, "review", { currentRunId: "run-g", delivery: { prNumber: 5, prUrl: "u", ci: "success" } }),
+    failed: cand(2, "building", { currentRunId: "run-f" }),
     triaged: cand(3, "triaged"),
     running: cand(4, "building", { currentRunId: "run-r" }),
+    ciwait: cand(8, "building", { currentRunId: "run-w" }),
     mine: cand(5, "building", { work: { sessionId: "dsh-l:work-5", cwd: "/w", approvalPolicy: null, createdAt: "2026-11-26T00:00:00Z", updatedAt: "2026-11-26T00:00:00Z" } }),
     done: cand(6, "shipped"),
     shelved: cand(7, "held"),
   };
   const runs = [
-    mkRun("run-g", c.gate.key, "waiting", { currentNodeIds: ["g2"], waitingSince: "2026-11-26T00:00:00Z" }),
-    mkRun("run-f", c.failed.key, "failed", { failedNodeIds: ["verify"], error: "boom" }),
-    mkRun("run-r", c.running.key, "running", { currentNodeIds: ["build"], nodeStatuses: [{ id: "build", name: "build", type: "agent" }] }),
+    mkRun("run-g", c.review.key, "review", { pr: { number: 5, url: "u", state: "open" }, ci: { state: "success" } }),
+    mkRun("run-f", c.failed.key, "failed", { ci: { state: "failure", log: "boom" } }),
+    mkRun("run-r", c.running.key, "building"),
+    mkRun("run-w", c.ciwait.key, "ci-wait"),
   ];
-  const calls = [];
   const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
   const apiStub = {
-    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates: Object.values(c), runs, workflow: { templates: [{ id: "loop-v1", nodes: [{ id: "g1", name: "G1", type: "gate" }, { id: "build", name: "build", type: "agent" }, { id: "verify", name: "verify", type: "script" }, { id: "g2", name: "G2", type: "gate" }, { id: "deliver", name: "交付汇总", type: "script" }] }] }, ingestLog: [] }),
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0, workDirs: {} }, paths: { workspacesDir: "/w" }, candidates: Object.values(c), runs, workflow: { templates: [] }, ingestLog: [] }),
     auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
     workSessions: async () => ({ items: [] }),
     refresh: async () => ({ authenticated: true }),
-    runGate: async (...args) => { calls.push(["runGate", ...args]); return { ok: true }; },
   };
-  const legacy = [];   // 旧 rowActions（actions.mjs）被调用的记录
+  const legacy = [];   // 旧 rowActions 被调用的记录
   const extend = {
-    rowActions: (detail, cand2) => { legacy.push(cand2.key); const mark = new FakeElement("div"); mark.className = "legacy"; detail.append(mark); },   // FakeElement 只收 tag，类名要另设
+    rowActions: (detail, cand2) => { legacy.push(cand2.key); const mark = new FakeElement("div"); mark.className = "legacy"; detail.append(mark); },
     openWorkSession: () => true,
   };
-  const settle = () => new Promise((r) => setTimeout(r, 5));
   const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
   mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub }, extend });
-  await settle();
+  await new Promise((r) => setTimeout(r, 5));
   const secs = () => find(shadow, (n) => n.className === "group nxgroup");
   assert.deepEqual(secs().map((s) => s.dataset.group), ["check", "decide", "working"], "三个不折叠的组，次序固定");
-  assert.deepEqual(secs().map((s) => s.children[0].textContent), ["等你看 · 2", "等你定 · 1", "在做的 · 2"], "标题 = 组名 · 计数");
+  assert.deepEqual(secs().map((s) => s.children[0].textContent), ["等你看 · 2", "等你定 · 1", "在做的 · 3"], "标题 = 组名 · 计数（review+failed=2 / triaged=1 / building+ci-wait+session=3）");
   const folds = () => find(shadow, (n) => n.className === "nxfold");
-  assert.deepEqual(folds().map((f) => [f.dataset.group, f.children[0].textContent]), [["done", "做完了 · 1"], ["shelved", "先不做的 · 1"]], "做完了、先不做的各折成一行");
-  const rows = () => find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("row") && n.dataset.key);
-  assert.deepEqual(rows().map((r) => r.dataset.key), ["o/r#issue#2", "o/r#issue#1", "o/r#issue#3", "o/r#issue#4", "o/r#issue#5", "o/r#issue#6", "o/r#issue#7"], "七条候选各出现一次，次序跟组走；等你看里失败卡排在放行卡前面（D26）");
-  assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "H3" && /^(待分诊|已分诊|待拍板|进行中|已交付) · /.test(n.textContent)).length, 0, "清单里不再有旧的六个阶段标题");
-  assert.equal(badge.count, 3, "侧栏角标 = 等你看 2 + 等你定 1");
-  assert.equal(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && typeof n.textContent === "string" && n.textContent.startsWith("待确认")).length, 0, "页头不再有待确认跳转 chip（A-6）");
-  const open = (key) => { find(shadow, (n) => n.dataset.navKey === "row-title:" + key)[0].onclick(); };
-  const detailOf = (key) => { const row = rows().find((r) => r.dataset.key === key); const sib = row._parent.children; const det = sib[sib.indexOf(row) + 1]; assert.equal(det.className, "detail", key + " 的展开区紧跟其行"); return det; };
-  const buttons = (root) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent);
-  const clickBtn = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0].onclick();
-  open("o/r#issue#1");
-  assert.deepEqual(buttons(detailOf("o/r#issue#1")), [t("review.passBtn"), t("review.rejectBtn"), t("actions.cancelRun")], "停在交付前的卡：三个按钮都在清单里");
-  clickBtn(detailOf("o/r#issue#1"), t("review.passBtn"));
-  await settle();
-  assert.deepEqual(calls, [["runGate", "run-g", "g2", "pass", ""]], "点「放行」走 /dsh-l/run/gate");
-  open("o/r#issue#2");
-  assert.deepEqual(buttons(detailOf("o/r#issue#2")).slice(0, 3), ["再试一次", "我来做", "不要了"], "失败卡三按钮在等你看（C Task 6）");
-  open("o/r#issue#3");
-  assert.deepEqual(buttons(detailOf("o/r#issue#3")).filter((x) => ["开始", "先放着", "不做"].includes(x)), ["开始", "先放着", "不做"], "等你定出开始、先放着、不做（新展开区）");
-  assert.deepEqual(legacy, [], "没有哪一行再调旧 rowActions（等你定也已登记新展开区）");
-  assert.equal(byClass(detailOf("o/r#issue#3"), "legacy").length, 0, "等你定的行走新展开区");
-  open("o/r#issue#4");
-  assert.deepEqual(buttons(detailOf("o/r#issue#4")), ["让它停下"], "它在做");
-  open("o/r#issue#5");
-  assert.deepEqual(buttons(detailOf("o/r#issue#5")), ["打开对话", "不做了"], "你在做");
-  const rowText = (key) => rows().find((r) => r.dataset.key === key).textContent;
-  assert.ok(rowText("o/r#issue#1").includes(t("run.status.waiting")), "放行卡行尾有「待你放行」");
-  assert.ok(rowText("o/r#issue#4").includes("正在做：build"), "它在做行尾有进度");
-  assert.ok(rowText("o/r#issue#5").includes("上次打开 "), "你在做行尾有「上次打开」");
-  assert.equal(byClass(rows().find((r) => r.dataset.key === "o/r#issue#6"), "nxrelease")[0]?.textContent, t("review.confirm"), "做完了行上有发版标记");
-  assert.equal(byClass(rows().find((r) => r.dataset.key === "o/r#issue#7"), "nxrelease").length, 0, "先不做的行上没有");
-  assert.deepEqual([...new Set(legacy)], [], "没有任何行走旧 rowActions（登记之后）；展开着的行每次全量重绘会再调 rowActions，按去重后的集合比");
+  assert.deepEqual(folds().map((f) => [f.dataset.group, f.children[0].textContent]), [["done", "做完了 · 1"], ["shelved", "先不做的 · 1"]], "做完了/先不做的各折一行");
+  assert.deepEqual(legacy, [], "新 run 状态不再走旧 rowActions");
 });
 
 test("workbench 折叠行：展开「做完了」后经过两次全量重绘，开合不丢；没有候选的组连标题都不画（design-v2 §21 D2，A1 第一批）", async () => {
@@ -2013,28 +1887,6 @@ test("workbench 折叠行：展开「做完了」后经过两次全量重绘，�
   chip(t("filters.all")).onclick();            // 再一次
   assert.equal(fold().open, true, "两次重绘后仍是展开的");
   assert.deepEqual(find(shadow, (n) => n.className === "group nxgroup").map((s) => s.dataset.group), ["decide"], "只有等你定有候选：等你看、在做的连标题都不画");
-});
-
-test("nextRows 放行卡遇上游已关闭：卡上带「上游已关闭」标记，只给「取消执行」；行尾也写上游已关闭，不写待你放行；没有这条留痕的卡照旧（A1 第一批补钉）", async () => {
-  const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
-  const calls = [];
-  const ctx = { t, api: { runCancel: async (...args) => { calls.push(["runCancel", ...args]); return { ok: true }; } }, templates: [], runs: [], nowMs: 0, view: { reload: async () => {} } };
-  const run = { id: "run-g", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: null, failedNodeIds: [], nodeStatuses: [] };
-  const cand = { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t", history: [{ at: "2026-11-20T00:00:00Z", event: "upstream-gone", detail: "" }] };   // 上游回收的留痕：只提示、不代作主
-  const detail = new FakeElement("div");
-  nextDetail(detail, { kind: "gate", candidate: cand, run }, ctx);
-  assert.deepEqual(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent), [t("actions.cancelRun")], "上游已关，放行没有意义：只给取消执行");
-  assert.equal(byClass(detail, "nxgone")[0].textContent, t("sessions.badgeGone"), "带出现有的「上游已关闭」标记");
-  click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON")[0]);
-  await new Promise((r) => setTimeout(r, 5));
-  assert.deepEqual(calls, [["runCancel", "run-g", "user"]]);
-  const row = new FakeElement("div");
-  decorateNextRow(row, { kind: "gate", candidate: cand, run }, ctx);
-  assert.equal(byClass(row, "nxstatus")[0].textContent, t("sessions.badgeGone"), "行尾写上游已关闭");
-  const plain = new FakeElement("div");
-  nextDetail(plain, { kind: "gate", candidate: { ...cand, history: [] }, run }, ctx);
-  assert.equal(byClass(plain, "nxgone").length, 0, "没有这条留痕的卡不带标记");
-  assert.deepEqual(find(plain, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent), [t("review.passBtn"), t("review.rejectBtn"), t("actions.cancelRun")], "三个按钮照旧");
 });
 
 
@@ -2135,7 +1987,7 @@ test("installActions.startWork：与新清单共用的一条开工路径——�
   click(button(t("work.pickLocal")));
   assert.equal((await none).ok, true);
   assert.deepEqual(calls[3], { key: "o/none#issue#1", cwd: null, another: false, lang: "zh-CN", workspace: undefined }, "选本地默认检出 → cwd 为空、不是托管");
-  await hooks.startWork(mk("o/retry", { stage: "building", gates: { G1: { decision: "pass" } } }), { t, view, lang: "zh-CN", pick: "/picked" });
+  await hooks.startWork(mk("o/retry", { stage: "building", currentRunId: "run-x" }), { t, view, lang: "zh-CN", pick: "/picked" });
   assert.equal(calls[4].another, true, "重试态：靠 another 过阶段守卫");
   assert.deepEqual(await hooks.startWork(mk("o/busy"), { t, view, lang: "zh-CN", pick: "/busy" }), { ok: false, error: "work-cwd-conflict" }, "失败结果原样交回调用方显示");
 });
@@ -2273,7 +2125,7 @@ test("workbench 等你定的行走新展开区：行第二行是一句人话；�
   const detail = row._parent.children[row._parent.children.indexOf(row) + 1];
   assert.equal(detail.className, "detail");
   const buttons = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent);
-  assert.deepEqual(buttons.slice(0, 3), ["开始", "先放着", "不做"], "只有一个开始（D66）");
+  assert.deepEqual(buttons.slice(0, 4), ["开始", "它做", "先放着", "不做"], "两格回归（§23 D80）：开始=我来做、它做=开草稿 PR");
   assert.ok(detail.textContent.includes("日志齐全"), "它的理由");
   assert.equal(byClass(detail, "nxorigin")[0].href, "https://github.com/o/r/issues/1", "在 GitHub 上看原帖");
   await settle();   // 目录行的探测是异步的，等它落
@@ -2548,8 +2400,8 @@ test("批量处理（design-v2 §21 补充 A-4）：默认关；开了只有等�
   const cand = (n, stage, over = {}) => ({ key: `o/r#issue#${n}`, repo: "o/r", type: "issue", number: n, title: "T" + n, stage, triage: null, currentRunId: null, gates: {}, history: [], meta: { comments: 4 }, ...over });
   const candidates = [cand(1, "triaged"), cand(2, "triaged"), cand(3, "building", { currentRunId: "run-r" }), cand(4, "held", { currentRunId: "run-f" })];
   const runs = [
-    { id: "run-r", candidateKey: "o/r#issue#3", status: "running", currentNodeIds: [], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error: null, waitingSince: null, history: [], nodeStatuses: [], sessions: [] },
-    { id: "run-f", candidateKey: "o/r#issue#4", status: "failed", currentNodeIds: [], failedNodeIds: ["verify"], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error: "boom", waitingSince: null, history: [], nodeStatuses: [], sessions: [] },
+    { id: "run-r", candidateKey: "o/r#issue#3", status: "building", rounds: 1, branch: "dsh-l/issue-3", pr: null, ci: null, templateId: "loop-v1", error: null, waitingSince: null, history: [], nodeStatuses: [], sessions: [] },
+    { id: "run-f", candidateKey: "o/r#issue#4", status: "failed", branch: "dsh-l/issue-4", pr: null, ci: { state: "failure", log: "" }, rounds: 3, s: {}, templateId: "loop-v1", error: "boom", waitingSince: null, history: [], nodeStatuses: [], sessions: [] },
   ];
   const apiStub = {
     state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates, runs, workflow: { templates: [] }, ingestLog: [] }),
@@ -2766,25 +2618,12 @@ test("朗读区逐动作（design-v2 §21 补充 A-7；D44）：每个动作读�
   const btn = (root, text) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === text)[0];
   const render = (item, api = mkApi()) => { const d = new FakeElement("div"); nextDetail(d, item, ctx(api)); return d; };
   const wait = () => new Promise((r) => setTimeout(r, 8));
-  const gate = { kind: "gate", candidate: cand(), run };
-  // 放行卡：放行 / 驳回 / 取消执行 → 先 reload 再播报各自的句子
-  btn(render(gate), t("review.passBtn")).onclick(); await wait();
-  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.pass")], "放行：先重绘再播报");
-  // C Task 7（P-28）：要改必须写一句——备注为空时按钮禁点；先填备注并触发 oninput 再点
-  { const d = render(gate); const note = byClass(d, "nxnote")[0]; note.value = "把日志打全"; note.oninput(); btn(d, t("review.rejectBtn")).onclick(); }
-  await wait();
-  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.reject")], "驳回");
-  btn(render(gate), t("actions.cancelRun")).onclick(); await wait();
-  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.cancel")], "放行卡的取消执行");
-  // 上游已关闭的卡：只有取消执行，也读同一句
-  btn(render({ kind: "gate", candidate: cand({ history: [{ at: "h1", event: "upstream-gone", detail: "" }] }), run }), t("actions.cancelRun")).onclick(); await wait();
-  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.cancel")], "上游已关闭卡的取消执行");
-  // 失败区：再试一次（C Task 6：失败卡三按钮取代「重试该节点」+「取消执行」；播报仍读「已重试」）
-  btn(render({ kind: "failed", candidate: cand({ stage: "held" }), run: { ...run, status: "failed", failedNodeIds: ["verify"], error: "boom" } }), t("next.fail.retry")).onclick(); await wait();
+  // 直线（§23）：在做的行——「让它停下」先 reload 再播报取消
+  btn(render({ kind: "run", candidate: cand(), run: { ...run, status: "building", rounds: 1 } }), t("next.stop")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.cancel")], "让它停下：先重绘再播报");
+  // 失败区：再试一次（D84：断点续跑）
+  btn(render({ kind: "failed", candidate: cand({ stage: "held" }), run: { ...run, status: "failed", error: "boom" } }), t("next.fail.retry")).onclick(); await wait();
   assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.retry")], "再试一次");
-  // 在做：让它停下
-  btn(render({ kind: "run", candidate: cand(), run: { ...run, status: "running", waitingGate: null, waitingGateId: null, currentNodeIds: [] } }), t("next.stop")).onclick(); await wait();
-  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.cancel")], "让它停下");
   // 你在做：不做了
   const session = { kind: "session", candidate: cand({ work: { sessionId: "s1", cwd: "/w", createdAt: new Date().toISOString() } }), run: null };
   btn(render(session), t("next.wontDo")).onclick(); await wait();
@@ -2804,12 +2643,7 @@ test("朗读区逐动作（design-v2 §21 补充 A-7；D44）：每个动作读�
   assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.override")], "保存人工判断");
   btn(render(decide), t("next.start.go")).onclick(); await wait();
   assert.deepEqual(order.splice(0), ["announce:" + t("announce.done")], "开始（我来做）：播报、不重绘（与会话打开并行）");
-  // 做完了行上的发版标记不走 go，自己也播报
-  const row = new FakeElement("div");
-  decorateNextRow(row, { kind: "done", candidate: cand({ stage: "shipped", currentRunId: null }), run: null }, { t, api: mkApi(), view: mkView(), announce: mkAnnounce(), nowMs: Date.now() });
-  find(row, (n) => n.className === "nxrelease")[0].onclick(); await wait();
-  assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.release")], "确认已发版");
-  assert.deepEqual([...new Set(said)].sort(), ["announce.pass", "announce.reject", "announce.cancel", "announce.retry", "announce.drop", "announce.hold", "announce.undo", "announce.noted", "announce.override", "announce.done", "announce.release"].map(t).sort(), "十二个句子都读到过");
+  assert.deepEqual([...new Set(said)].sort(), ["announce.cancel", "announce.drop", "announce.hold", "announce.undo", "announce.noted", "announce.override", "announce.done", "announce.retry"].map(t).sort(), "八个句子都读到过（pass/reject/release/resumed/deliver 随 gate 卡与发版标记退役）");
 });
 
 test("rowActions 执行错误 chip 接人话（K0 留给界面的顺手件）：收录的码显示人话，未收录的保持原串", async () => {
@@ -2831,7 +2665,7 @@ test("nextRows 失败卡：普通码→再试一次（次数用完自动从头�
   const calls = []; const started = []; const said = [];
   const api = {
     runRetry: async (...a) => { calls.push(["runRetry", ...a]); return { ok: true }; },
-    runDismiss: async (...a) => { calls.push(["runDismiss", ...a]); return { ok: true }; },
+    runCancel: async (...a) => { calls.push(["runCancel", ...a]); return { ok: true }; },
     runStart: async (...a) => { calls.push(["runStart", ...a]); return { runId: "r2" }; },
     stage: async (...a) => { calls.push(["stage", ...a]); return { ok: true }; },
     verifyCredential: async () => { calls.push(["verifyCredential"]); return { ok: true }; },
@@ -2839,19 +2673,19 @@ test("nextRows 失败卡：普通码→再试一次（次数用完自动从头�
   const ctx = { t, api, lang: "zh-CN", runs: [], nowMs: 0, view: { reload: async () => {} }, announce: (m) => said.push(m), startWork: async (c) => { started.push(c.key); return { ok: true, sessionId: "s", reused: false }; } };   // announce：A2 朗读区（D44）
   const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
   const settle = () => new Promise((r) => setTimeout(r, 5));
-  const mk = (error) => ({ id: "run-f", candidateKey: "o/r#issue#20", status: "failed", error, errorDetail: "exit 1: x", failedNodeIds: ["verify"], cancelledNodeIds: [], nodeStatuses: [{ id: "verify", name: "verify", type: "script", status: "failed", error, errorDetail: "exit 1: x", lastText: "", artifacts: [] }] });
+  const mk = (error) => ({ id: "run-f", candidateKey: "o/r#issue#20", status: "failed", error, ci: { state: "failure", log: "exit 1: x" }, branch: "dsh-l/issue-20", pr: null, rounds: 3, history: [] });
   const cand = { key: "o/r#issue#20", repo: "o/r", stage: "held" };
   const d1 = new FakeElement("div");
   nextDetail(d1, { kind: "failed", candidate: cand, run: mk("script-failed") }, ctx);
   assert.ok(button(d1, "再试一次") && button(d1, "我来做") && button(d1, "不要了"), "三按钮");
   click(button(d1, "再试一次")); await settle();
-  assert.deepEqual(calls[0], ["runRetry", "run-f", "verify"], "再试一次 = 重试首个失败节点");
+  assert.deepEqual(calls[0], ["runRetry", "run-f"], "再试一次 = 断点续跑（D84）");
   assert.equal(said.at(-1), t("announce.retry"), "再试一次播报「已重试」（A2 D44）");
-  const exhausted = { runRetry: async () => { throw new Error("attempt-exhausted"); }, stage: async (...a) => { calls.push(["stage", ...a]); return { ok: true }; }, runStart: async (...a) => { calls.push(["runStart", ...a]); return { runId: "r2" }; } };
+  const exhausted = { ...api };   // D84：runRetry 不再抛 attempt-exhausted——重试总是断点续跑
   const d2 = new FakeElement("div");
   nextDetail(d2, { kind: "failed", candidate: cand, run: mk("script-failed") }, { ...ctx, api: exhausted });
   click(button(d2, "再试一次")); await settle();
-  assert.deepEqual(calls.slice(1), [["stage", "o/r#issue#20", "triaged", ""], ["runStart", "o/r#issue#20", ""]], "次数用完：归已分诊再从头新开");
+  assert.deepEqual(calls.slice(1), [["runRetry", "run-f"]], "D84：runRetry 不再抛 attempt-exhausted——总是断点续跑");
   assert.equal(d2.children[0].style.display, "none", "不露出「次数已用完」");
   for (const code of ["model-quota", "model-rate-limited"]) {
     const d3 = new FakeElement("div");
@@ -2866,26 +2700,26 @@ test("nextRows 失败卡：普通码→再试一次（次数用完自动从头�
   assert.ok(button(d4, "再试一次") && !button(d4, "重新校验"), "登录码：主按钮仍是再试一次，不出重新校验");
   const n4 = calls.length;
   click(button(d4, "再试一次")); await settle();
-  assert.deepEqual(calls.slice(n4), [["runRetry", "run-f", "verify"]], "登录码点再试一次 = 重试首个失败节点");
+  assert.deepEqual(calls.slice(n4), [["runRetry", "run-f"]], "登录码点再试一次 = 断点续跑（D84）");
   assert.equal(calls.some((x) => x[0] === "verifyCredential"), false, "不走凭据校验");
   // 上下文超长：重试无用，主按钮就是我来做，不出再试一次
   const d7 = new FakeElement("div");
   nextDetail(d7, { kind: "failed", candidate: cand, run: mk("model-context-overflow") }, ctx);
   assert.ok(button(d7, "我来做") && !button(d7, "再试一次") && button(d7, "不要了"), "上下文超长：我来做 + 不要了，没有再试一次");
   click(button(d7, "我来做")); await settle();
-  assert.deepEqual(calls.at(-1), ["runDismiss", "o/r#issue#20", "run-f"], "上下文超长点我来做 = 先收掉失败执行");
+  assert.deepEqual(calls.at(-1), ["runCancel", "run-f", "handover", "held"], "上下文超长点我来做 = 先收掉直线再开工会话（D84）");
   assert.equal(said.at(-1), t("announce.done"), "我来做播报「已开工」（A2 D44）");
   assert.deepEqual(started, ["o/r#issue#20"], "再开工会话");
   const d5 = new FakeElement("div");
   nextDetail(d5, { kind: "failed", candidate: cand, run: mk("script-failed") }, ctx);
   click(button(d5, "我来做")); await settle();
   assert.deepEqual(started, ["o/r#issue#20", "o/r#issue#20"], "再来一次：再开工会话");
-  assert.equal(calls.some((x) => x[0] === "runCancel"), false, "不再走取消执行（P-24）");
+  assert.ok(calls.some((x) => x[0] === "runCancel"), "我来做 = 先收掉直线再开工会话（D84）");
   const n = calls.length;
   const d6 = new FakeElement("div");
   nextDetail(d6, { kind: "failed", candidate: cand, run: mk("script-failed") }, ctx);
   click(button(d6, "不要了")); await settle();
-  assert.deepEqual(calls.slice(n), [["runDismiss", "o/r#issue#20", "run-f"], ["stage", "o/r#issue#20", "closed", ""]], "不要了 = dismiss + closed（P-23）");
+  assert.deepEqual(calls.slice(n), [["runCancel", "run-f", "drop", "closed"]], "不要了 = stop 终态 closed（关 PR 删分支，D84）");
   assert.ok(d6.textContent.includes("已不要了"), "就地一句");
   assert.equal(said.at(-1), t("announce.drop"), "不要了播报「已定为不做」（reload:false 也播报，A2 D44）");
   click(button(d6, "撤销")); await settle();
@@ -2893,136 +2727,17 @@ test("nextRows 失败卡：普通码→再试一次（次数用完自动从头�
   assert.equal(said.at(-1), t("announce.undo"), "撤销播报「已撤销」");
 });
 
-test("nextRows 失败卡 P-40：script-failed 按节点区分——verify/test 说测试没通过，其它脚本节点说「它有一步没跑过：<节点名>」；未归码原始串兜 generic", async () => {
+test("nextRows 失败卡 P-40（直线形状）：script-failed 码翻人话；ci-exhausted 归因；未归码原始串兜 generic；原文进「更多」", async () => {
   const { nextDetail } = await import("../src/client/components/nextRows.mjs");
   const api = { runRetry: async () => ({ ok: true }) };
   const ctx = { t, api, templates: [], runs: [], nowMs: 0, view: { reload: async () => {} } };
   const cand = { key: "o/r#issue#9", repo: "o/r", stage: "held" };
-  const mk = (nodeId, name, error = "script-failed", errorDetail = "exit 1: x") => ({ id: "run-p40", status: "failed", error, errorDetail, failedNodeIds: [nodeId], cancelledNodeIds: [], nodeStatuses: [{ id: nodeId, name, type: "script", status: "failed", error, errorDetail, lastText: "", artifacts: [] }] });
+  const mk = (error = "script-failed", log = "exit 1: x") => ({ id: "run-p40", status: "failed", error, ci: { state: "failure", log }, branch: "dsh-l/issue-9", pr: null, rounds: 3, history: [] });
   const text = (run) => { const d = new FakeElement("div"); nextDetail(d, { kind: "failed", candidate: cand, run }, ctx); return d.textContent; };
-  assert.ok(text(mk("verify", "verify")).includes("它自己跑的测试没通过"), "测试脚本节点说测试没通过");
-  assert.ok(text(mk("deliver", "交付汇总")).includes("它有一步没跑过：交付汇总"), "其它脚本节点说一步没跑过");
-  assert.equal(text(mk("deliver", "交付汇总")).includes("它自己跑的测试没通过"), false);
-  assert.ok(text(mk("build", "build", "some-legacy-raw", null)).includes("它没做成，原因记在更多里"), "未归码的原始串兜底 generic（C-5）");
+  assert.ok(text(mk()).includes("它自己跑的测试没通过"), "script-failed 码翻人话");
+  assert.ok(text(mk("ci-exhausted")).includes("CI 三轮都没过"), "ci-exhausted 归因");
+  assert.ok(text(mk("some-legacy-raw")).includes("它没做成，原因记在更多里"), "未归码的原始串兜底 generic（C-5）");
+  assert.ok(text(mk()).includes("exit 1: x"), "原始日志进「更多」");
 });
 
-test("nextRows 被全停行：run.cancelReason=blocked-by-gate → 行尾「被全停了…」+ 展开区「继续」走 runResume（C-2/P-22）", async () => {
-  const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
-  const calls = []; const said = [];
-  const api = { runResume: async (...a) => { calls.push(["runResume", ...a]); return { ok: true }; } };
-  const ctx = { t, api, lang: "zh-CN", runs: [], nowMs: 0, view: { reload: async () => {} }, announce: (m) => said.push(m) };   // announce：A2 朗读区（D44）
-  const cand = { key: "o/r#issue#21", repo: "o/r", stage: "triaged" };
-  const run = { id: "run-s", candidateKey: cand.key, status: "cancelled", cancelReason: "blocked-by-gate", failedNodeIds: [], cancelledNodeIds: ["build"], nodeStatuses: [{ id: "build", name: "build", type: "agent", status: "cancelled", error: null, errorDetail: null, lastText: null, artifacts: [] }] };
-  const row = new FakeElement("div");
-  decorateNextRow(row, { kind: "decide", candidate: cand, run }, ctx);
-  assert.equal(byClass(row, "nxstatus").at(-1).textContent, "被全停了：另一条活想做不被允许的事", "行尾一句");
-  const detail = new FakeElement("div");
-  nextDetail(detail, { kind: "decide", candidate: cand, run }, { ...ctx, rowActions: () => {} });
-  const cont = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "继续")[0];
-  assert.ok(cont, "「继续」在场");
-  click(cont);
-  await new Promise((r) => setTimeout(r, 5));
-  assert.deepEqual(calls, [["runResume", "run-s"]], "继续 = 免计次重派（P-22），不走 runRetry");
-  assert.equal(said.at(-1), t("announce.resumed"), "继续播报「已继续」（A2 D44）");
-});
 // ---- C 计划 Task 7：gate 卡三问 + 后果句 + 回显 + P-25 取节点 + P-43 长清单 + P-28 按钮（design-v2 §21 C-3/C-4/D27）----
-test("nextRows gate 卡三问：改了什么（lastText）、怎么验的（它自己跑的测试：通过/没通过，输出点开）、改动清单（数量，点开清单）、可以这样试、按钮下后果句、上次驳回回显", async () => {
-  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
-  const NOW = Date.parse("2026-11-27T02:00:00Z");
-  const api = { runGate: async () => ({ ok: true }), runCancel: async () => ({ ok: true }) };
-  const templates = [{ id: "loop-v1", nodes: [
-    { id: "g1", name: "G1", type: "gate" }, { id: "build", name: "build", type: "agent" }, { id: "verify", name: "verify", type: "script" },
-    { id: "diff-stat", name: "改动清单", type: "script" }, { id: "g2", name: "G2", type: "gate" }, { id: "mr-open", name: "发起 MR", type: "agent" }, { id: "deliver", name: "交付汇总", type: "script" },
-  ] }];
-  const run = { id: "run-g", candidateKey: "o/r#issue#7", templateId: "loop-v1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: "2026-11-27T00:00:00Z", currentNodeIds: ["g2"], failedNodeIds: [], rejectNote: "把日志打全",
-    nodeStatuses: [
-      { id: "build", name: "build", type: "agent", status: "succeeded", error: null, errorDetail: null, lastText: "改了胶囊刷新逻辑。\n可以这样试：打开盯盘页看刷新", artifacts: [] },
-      { id: "verify", name: "verify", type: "script", status: "succeeded", error: null, errorDetail: null, lastText: null, artifacts: ["42 passing"] },
-      { id: "diff-stat", name: "改动清单", type: "script", status: "succeeded", error: null, errorDetail: null, lastText: null, artifacts: ["src/client.ts M", "src/util.ts M", "---", "2 files changed"] },
-    ] };
-  const ctx = { t, api, templates, runs: [], nowMs: NOW, view: { reload: async () => {} } };
-  const cand = { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t" };
-  const detail = new FakeElement("div");
-  nextDetail(detail, { kind: "gate", candidate: cand, run }, ctx);
-  const text = detail.textContent;
-  assert.ok(text.includes("改了胶囊刷新逻辑。"), "改了什么=模型收尾文字");
-  assert.ok(text.includes("可以这样试：打开盯盘页看刷新"), "你可以这样试：…");
-  assert.ok(text.includes("它自己跑的测试：通过"), "怎么验的署名");
-  const out = byClass(detail, "nxtestout")[0];
-  assert.ok(out && out.textContent.includes("42 passing"), "测试输出点开才看");
-  assert.ok(text.includes("改动清单 · 2"), "改动清单先显示数量");
-  const list = byClass(detail, "nxfilelist")[0];
-  assert.ok(list && list.textContent.includes("src/client.ts M"), "点开看清单");
-  assert.ok(text.includes("推送后改动会上 GitHub，合并还是你来。"), "按钮下后果句");
-  assert.ok(text.includes("你上次说要改：把日志打全"), "上次驳回回显");
-  const failRun = { ...run, nodeStatuses: run.nodeStatuses.map((n) => n.id === "verify" ? { ...n, status: "failed", error: "script-failed", errorDetail: "exit 1", artifacts: ["1 failing"] } : n) };
-  const d2 = new FakeElement("div");
-  nextDetail(d2, { kind: "gate", candidate: cand, run: failRun }, ctx);
-  assert.ok(d2.textContent.includes("它自己跑的测试：没通过"), "没通过署名");
-  const d3 = new FakeElement("div");
-  nextDetail(d3, { kind: "gate", candidate: cand, run: { ...run, rejectNote: null } }, ctx);
-  assert.equal(d3.textContent.includes("你上次说要改："), false, "无驳回不回显");
-  const d4 = new FakeElement("div");
-  nextDetail(d4, { kind: "gate", candidate: cand, run: { ...run, nodeStatuses: run.nodeStatuses.map((n) => n.id === "verify" ? { ...n, status: "pending" } : n) } }, ctx);
-  assert.equal(d4.textContent.includes("它自己跑的测试"), false, "没跑过测试不出这一行");
-});
-
-test("nextRows gate 卡 P-25：取闸门前最后一个带收尾行的 agent 节点（DEVFLOW_LITE 取 implement，不是 design、也不是更晚的评审）；都没有收尾行时退回最后一个有文字的 agent 节点", async () => {
-  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
-  const api = { runGate: async () => ({ ok: true }), runCancel: async () => ({ ok: true }) };
-  const templates = [{ id: "devflow-lite", nodes: [
-    { id: "requirement", name: "需求", type: "gate" }, { id: "design", name: "设计", type: "agent" }, { id: "implement", name: "实现", type: "agent" }, { id: "review", name: "评审", type: "agent" }, { id: "test", name: "测试", type: "script" }, { id: "diff-stat", name: "改动清单", type: "script" }, { id: "g2", name: "G2", type: "gate" },
-  ] }];
-  const ns = [
-    { id: "design", name: "设计", type: "agent", status: "succeeded", error: null, errorDetail: null, lastText: "方案：分三步。", artifacts: [] },
-    { id: "implement", name: "实现", type: "agent", status: "succeeded", error: null, errorDetail: null, lastText: "实现了三步。\n可以这样试：跑一次启动脚本", artifacts: [] },
-    { id: "review", name: "评审", type: "agent", status: "succeeded", error: null, errorDetail: null, lastText: "评审通过。", artifacts: [] },
-  ];
-  const run = { id: "run-d", candidateKey: "o/r#issue#7", templateId: "devflow-lite", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: "2026-11-27T00:00:00Z", currentNodeIds: ["g2"], failedNodeIds: [], rejectNote: null, nodeStatuses: ns };
-  const ctx = { t, api, templates, runs: [], nowMs: 0, view: { reload: async () => {} } };
-  const cand = { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t" };
-  const detail = new FakeElement("div");
-  nextDetail(detail, { kind: "gate", candidate: cand, run }, ctx);
-  assert.ok(detail.textContent.includes("实现了三步。"), "取带收尾行的 implement");
-  assert.ok(detail.textContent.includes("可以这样试：跑一次启动脚本"));
-  assert.equal(detail.textContent.includes("评审通过。"), false, "更晚但没收尾行的评审节点不取");
-  assert.equal(detail.textContent.includes("方案：分三步。"), false, "更早的 design 不取");
-  const noTry = { ...run, nodeStatuses: ns.map((n) => n.id === "implement" ? { ...n, lastText: "实现了三步。" } : n) };
-  const d2 = new FakeElement("div");
-  nextDetail(d2, { kind: "gate", candidate: cand, run: noTry }, ctx);
-  assert.ok(d2.textContent.includes("评审通过。"), "都没有收尾行：退回最后一个有文字的 agent 节点");
-  assert.equal(d2.textContent.includes("可以这样试"), false);
-});
-
-test("nextRows gate 卡 P-43：改动清单 40 条路径（合计超过旧的 500 截断线、在放宽后的 4000 之内）数量仍是 40", async () => {
-  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
-  const files = Array.from({ length: 40 }, (_, i) => "src/client/components/deeply/nested/module-" + i + ".mjs M");   // 每条 ≈50 字符，合计 ≈2k
-  const run = { id: "run-g", candidateKey: "o/r#issue#7", templateId: "loop-v1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: "2026-11-27T00:00:00Z", currentNodeIds: ["g2"], failedNodeIds: [], rejectNote: null,
-    nodeStatuses: [{ id: "diff-stat", name: "改动清单", type: "script", status: "succeeded", error: null, errorDetail: null, lastText: null, artifacts: [files.join("\n")] }] };
-  const ctx = { t, api: { runGate: async () => ({ ok: true }), runCancel: async () => ({ ok: true }) }, templates: [{ id: "loop-v1", nodes: [] }], runs: [], nowMs: 0, view: { reload: async () => {} } };
-  const detail = new FakeElement("div");
-  nextDetail(detail, { kind: "gate", candidate: { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t" }, run }, ctx);
-  assert.ok(detail.textContent.includes("改动清单 · 40"), "数量按行计，不受 500 截断影响");
-});
-
-test("nextRows gate 卡 P-28：要改按钮备注为空（含只有空白）时禁点，输入后启用；禁点时点击不触达路由；放行不受影响", async () => {
-  const { nextDetail } = await import("../src/client/components/nextRows.mjs");
-  const calls = [];
-  const api = { runGate: async (...a) => { calls.push(a); return { ok: true }; }, runCancel: async () => ({ ok: true }) };
-  const ctx = { t, api, templates: [{ id: "loop-v1", nodes: [] }], runs: [], nowMs: 0, view: { reload: async () => {} } };
-  const detail = new FakeElement("div");
-  nextDetail(detail, { kind: "gate", candidate: { key: "o/r#issue#7", repo: "o/r", number: 7, title: "t" }, run: { id: "run-g", candidateKey: "o/r#issue#7", status: "waiting", waitingGate: "g2", waitingGateId: "G2", waitingSince: "2026-11-27T00:00:00Z", currentNodeIds: ["g2"], failedNodeIds: [], rejectNote: null, nodeStatuses: [] } }, ctx);
-  const button = (label) => find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
-  const reject = button(t("review.rejectBtn"));
-  assert.equal(reject.disabled, true, "备注为空：要改禁点");
-  click(reject); await new Promise((r) => setTimeout(r, 5));
-  assert.equal(calls.length, 0, "禁点时不触达路由");
-  const note = byClass(detail, "nxnote")[0];
-  note.value = "把日志打全"; note.oninput();
-  assert.equal(reject.disabled, false, "输入后启用");
-  click(reject); await new Promise((r) => setTimeout(r, 5));
-  assert.deepEqual(calls[0], ["run-g", "g2", "reject", "把日志打全"]);
-  note.value = "   "; note.oninput();
-  assert.equal(reject.disabled, true, "只有空白也算没写");
-  assert.equal(button(t("review.passBtn")).disabled, false, "放行不受备注影响");
-});

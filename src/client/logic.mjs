@@ -336,8 +336,8 @@ export function nextGroups({ candidates, runs = [] } = {}) {
     put("decide", "decide");
   }
   // 等你看：失败在最上面（D26），闸门卡最久等待优先（沿用待我确认页的排序）；在做的：它在做在前、你在做在后。其余保持候选原序。
-  const gateItems = out.check.filter((it) => it.kind === "gate");
-  out.check = [...out.check.filter((it) => it.kind === "failed"), ...sortGateRunsByWait(gateItems.map((it) => it.run)).map((r) => gateItems.find((it) => it.run === r))];
+  // 等你看次序（§23）：failed 失败卡最上（D26 语义沿用），review（草稿 PR 等你看）次之；gate/闸门卡已退役。
+  out.check = [...out.check.filter((it) => it.kind === "failed"), ...out.check.filter((it) => it.kind === "review")];
   out.working = [...out.working.filter((it) => it.kind === "run"), ...out.working.filter((it) => it.kind === "session")];
   return NEXT_GROUP_ORDER.map((id) => ({ id, items: out[id] }));
 }
