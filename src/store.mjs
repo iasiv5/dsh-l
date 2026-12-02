@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -48,7 +48,15 @@ const emptyDoc = (now) => ({
 
 export function createStore({ filePath, now = () => new Date() }) {
   let doc;
-  try { doc = JSON.parse(readFileSync(filePath, "utf8")); } catch { doc = emptyDoc(now); }
+  // 坏档留档（2026-12-03 P0）：解析失败改名 .corrupt-<ts> 再重建——不再静默归零吞掉监看配置与候选史。
+  // 读失败（EACCES 等）与解析失败同等对待（设计决定，评审 Q17/N14）：有留档即可人工救回。
+  try { doc = JSON.parse(readFileSync(filePath, "utf8")); }
+  catch {
+    if (existsSync(filePath)) {
+      try { renameSync(filePath, filePath + ".corrupt-" + now().toISOString().replace(/[:.]/g, "-")); } catch {}
+    }
+    doc = emptyDoc(now);
+  }
   // 旧档迁移：v1 早期档无 repos/ingestLog/auth（各自引入时间不同），补空结构。
   doc.repos ??= {};
   doc.ingestLog ??= [];

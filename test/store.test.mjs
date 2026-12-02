@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createStore, DEFAULT_WATCH_REPOS, candidateKey, makeRunId } from "../src/store.mjs";
@@ -450,4 +450,22 @@ test("run 记录 sha 字段：startAttempt 初始 null、patchRun 可写、重�
     const s2 = createStore({ filePath, now: () => new Date("2026-12-02T00:00:00Z") });
     assert.equal(s2.getRun(run.id).sha, "sha-abc", "重开读回");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("坏档留档：解析失败改名 .corrupt-<ts> 再重建，不静默归零", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-l-"));
+  const filePath = join(dir, "store.json");
+  writeFileSync(filePath, "{ this is not json");
+  const s = createStore({ filePath, now: () => new Date("2026-12-02T00:00:00Z") });
+  assert.equal(s.getWatch().repos.length, 12, "重建成功（默认 12 仓在位）");
+  const leftovers = readdirSync(dir).filter((f) => f.startsWith("store.json.corrupt-"));
+  assert.equal(leftovers.length, 1, "恰一份坏档留档");
+  assert.ok(readFileSync(join(dir, leftovers[0]), "utf8").includes("not json"), "留档内容是原坏档");
+});
+
+test("坏档留档：文件不存在（首跑）不产生 .corrupt 文件", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-l-"));
+  const filePath = join(dir, "store.json");
+  createStore({ filePath, now: () => new Date("2026-12-02T00:00:00Z") });
+  assert.deepEqual(readdirSync(dir).filter((f) => f.includes("corrupt")), []);
 });
