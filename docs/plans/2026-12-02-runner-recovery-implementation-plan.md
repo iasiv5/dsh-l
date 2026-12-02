@@ -116,7 +116,7 @@ Step（复用现有 fakeStore/fakeWorld 手法）：
 4. **分支自愈**：drive 正常用例中让 `git push -u origin` 第一次抛错（stderr 含 "non-fast-forward"）、分支为 `dsh-l/issue-7`，execFile stub 记录命令序列 → 断言第二次 push 前出现了 `push origin --delete dsh-l/issue-7`，最终 PR 打开成功；非 `dsh-l/` 前缀分支不自愈（照旧抛）。
 5. **无 sha ci-wait 存量收线**（评审 R2-3#2）：store 预置 run `{status:"ci-wait", rounds:1, pr:null}`（无 sha 字段）→ `runner.recover()` 返回 `interrupted:1`（无 sha 分支计入 interrupted，评审 R2-3#3）；run.status==="failed"、error==="agent-interrupted"、candidate.stage==="building" 且 stage note 为「宿主重启打断了它的执行…」、**不 emit**（world/emit 桩零调用）。
 
-验证：`node --test test/runner.test.mjs` 全绿，计数 +4。
+验证：`node --test test/runner.test.mjs` 全绿，计数 +5。
 
 ### T6 分支自愈实现
 
