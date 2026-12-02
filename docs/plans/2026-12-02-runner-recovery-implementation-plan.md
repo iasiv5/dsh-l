@@ -34,7 +34,7 @@
 | `src/loop/runner.mjs` | 改 | drive() 持久化 sha；`recover()` 恢复入口；无 handle 的回炉路径（createTurn 带 round+ciLog）；push 分叉自愈 |
 | `src/host.mjs` | 改 | buildRuntime 启动末尾接线 `runner.recover()` |
 | `src/handlers.mjs` | 改 | putSettings 增加 `agentTruthAcked` 单向闩分支 |
-| `test/runner.test.mjs` | 改 | recover 三用例（ci-wait 绿→review / 红→回炉 / building→agent-interrupted）+ 分支自愈用例 |
+| `test/runner.test.mjs` | 改 | recover 四用例（ci-wait 绿→review / 红→回炉 / building→agent-interrupted / 无 sha ci-wait→agent-interrupted）+ 分支自愈用例 |
 | `test/handlers.test.mjs` | 改 | ack 路由用例 |
 | `test/i18n.test.mjs` | 改 | errors.codes 白名单补 `agent-interrupted`（不加 stale-remote-branch，评审 R2-4 定案：T6 走自愈无主人可见失败面） |
 | `src/client/locale/zh-CN.mjs` / `en.mjs` | 改 | 新归因句词典 |
@@ -43,7 +43,7 @@
 任务间接口契约：
 
 - **Consumes（T2/T3）**：T1 产出的 run 记录 `sha` 字段——`getRun(id).sha` 可读、`patchRun(id, { sha })` 可写。
-- **Consumes（T4）**：T3 产出的 `runner.recover()` 导出形状 `recover(): { resumed: number, interrupted: number }`（T3 步7 补进 makeRunner 返回对象）。
+- **Consumes（T4）**：T3 产出的 `runner.recover()` 导出形状 `recover(): { resumed: number, interrupted: number }`（T3 步8 补进 makeRunner 返回对象）。
 - **Produces（T2）**：`createTurn(run, c, dir, body, round, ciLog = null)` 六参——首轮调用传 null 行为不变（评审 R2-2 签名对齐）。
 - **Produces（T3）**：恢复的回炉走 `createTurn(run, c, dir, body, round, ciLog)`（六参，评审 R2-2；buildPrompt 已支持 round>1+ciLog），不新建并行机制。
 
@@ -78,13 +78,13 @@ Step：
 
 Step：
 1. 遍历 `store.listRuns()`（store.mjs:240 已有，直接用；单条读取用 `store.getRun(id)`）。
-1. `status === "ci-wait"` 且有 `sha` 且未在 `stopped`：**保持 `ci-wait` 状态不占并发槽**（D87 语义；进入回炉 agent turn 时才落 `building` 占槽），fire-and-forget 一个「只做 CI 段」的轻循环：`watchCi({repo, sha, runId})` → success → `setStage(key, "review")` + `patchRun({status:"review", ci:{state:"success"}})` + `emit({type:"review-ready",...})`（**不写 setDelivery ci**——与 drive 成功路径 :198-202 逐写一致，评审 R2-3；CI 徽标由 handlers 对账回填）；failure → 取 `fetchFailLog`、`round = Math.min(rounds + 1, MAX_ROUNDS)`，`rounds >= MAX_ROUNDS` → failed `ci-exhausted` + `setStage(key, "building", "CI " + MAX_ROUNDS + " 轮没过")`（与 drive :207 对齐，评审 R3-3）+ emit it-failed；否则回炉——落 `building` 占槽、走「无 handle 回炉」（ensure 工作区 → createTurn(round, ciLog) → commit/push → 再进 ci-wait）。实现钉死**唯一路径 = 参数化 drive**（评审 R3-1：把 drive 的 `for(;;)` 起点参数化出 `startAt`（"agent" | "ci"）与入参 round/lastFailLog/sha，恢复以 `startAt:"ci"` 重入同一循环，不复制粘贴散文版流程——散话语序若把 fetchFailLog 放 ensure 前，dir 缺席时 gh 借不到克隆内凭据 helper（workspace.mjs:24），catch 静默回 ""（:120 fail-open），回炉 prompt 丢 CI 日志，违背「不让上下文丢」；execFile 桩不区分 cwd，测试照绿实机退化）。
-7. **startAt:"ci" 跳入点避开循环头**（评审 R3-2）：循环头的 `patchRun({ status: "building" })`（runner.mjs:150）归 agent 段——`startAt:"ci"` 直接进 watchCi，保持 ci-wait 不占槽（D87 承诺），观测期状态不翻 building。
-2. `status === "ci-wait"` 但**无 sha**（T1 之前的存量 run，store.mjs:226 初始形状没有该字段）：`patchRun({ status: "failed", error: "agent-interrupted" })` + `setStage(key, "building", "宿主重启打断了它的执行，点再试一次接着来")`——给僵尸一个 resume 可达的终态，不静默跳过【评审 R1-2 已采纳】。
-3. `status === "building"`：`patchRun({ status: "failed", error: "agent-interrupted" })` + `setStage(key, "building", "宿主重启打断了它的会话，点再试一次接着来")` + 计数 `interrupted`。不 emit（启动期通知轰炸无益）。
-4. `stopped`/`failed`/`review`：跳过。
-5. 并发守卫：恢复的 ci-wait run 不受 `concurrencyOf` 限制（它本来就在跑）。
-6. **返回对象补导出**（评审 R2-1a，阻断）：makeRunner 的 return（runner.mjs:259，现为 `{ start, resume, stop, alive, listBuilding }`）补 `recover`——不导出则 T4 的调用静默变死代码。
+2. `status === "ci-wait"` 且有 `sha` 且未在 `stopped`：**保持 `ci-wait` 状态不占并发槽**（D87 语义；进入回炉 agent turn 时才落 `building` 占槽），fire-and-forget 一个「只做 CI 段」的轻循环：`watchCi({repo, sha, runId})` → success → `setStage(key, "review")` + `patchRun({status:"review", ci:{state:"success"}})` + `emit({type:"review-ready",...})`（**不写 setDelivery ci**——与 drive 成功路径 :198-202 逐写一致，评审 R2-3；CI 徽标由 handlers 对账回填）；failure → 取 `fetchFailLog`、`round = Math.min(rounds + 1, MAX_ROUNDS)`，`rounds >= MAX_ROUNDS` → failed `ci-exhausted` + `setStage(key, "building", "CI " + MAX_ROUNDS + " 轮没过")`（与 drive :207 对齐，评审 R3-3）+ emit it-failed；否则回炉——落 `building` 占槽、走「无 handle 回炉」（ensure 工作区 → createTurn(round, ciLog) → commit/push → 再进 ci-wait）。实现钉死**唯一路径 = 参数化 drive**（评审 R3-1：把 drive 的 `for(;;)` 起点参数化出 `startAt`（"agent" | "ci"）与入参 round/lastFailLog/sha，恢复以 `startAt:"ci"` 重入同一循环，不复制粘贴散文版流程——散话语序若把 fetchFailLog 放 ensure 前，dir 缺席时 gh 借不到克隆内凭据 helper（workspace.mjs:24），catch 静默回 ""（:120 fail-open），回炉 prompt 丢 CI 日志，违背「不让上下文丢」；execFile 桩不区分 cwd，测试照绿实机退化）。
+3. **startAt:"ci" 跳入点避开循环头**（评审 R3-2）：循环头的 `patchRun({ status: "building" })`（runner.mjs:150）归 agent 段——`startAt:"ci"` 直接进 watchCi，保持 ci-wait 不占槽（D87 承诺），观测期状态不翻 building。
+4. `status === "ci-wait"` 但**无 sha**（T1 之前的存量 run，store.mjs:226 初始形状没有该字段）：`patchRun({ status: "failed", error: "agent-interrupted" })` + `setStage(key, "building", "宿主重启打断了它的执行，点再试一次接着来")`——给僵尸一个 resume 可达的终态，不静默跳过【评审 R1-2 已采纳】。计入 `interrupted`（评审 R2-3#3①：否则 T4 日志条件 `(resumed||interrupted)` 在只有此分支命中时静默不打日志）；**不 emit**（启动期通知轰炸无益，与 building 分支对齐，评审 R2-3#3②）。
+5. `status === "building"`：`patchRun({ status: "failed", error: "agent-interrupted" })` + `setStage(key, "building", "宿主重启打断了它的会话，点再试一次接着来")` + 计数 `interrupted`。不 emit（启动期通知轰炸无益）。
+6. `stopped`/`failed`/`review`：跳过。
+7. 并发守卫：恢复的 ci-wait run 不受 `concurrencyOf` 限制（它本来就在跑）。
+8. **返回对象补导出**（评审 R2-1a，阻断）：makeRunner 的 return（runner.mjs:259，现为 `{ start, resume, stop, alive, listBuilding }`）补 `recover`——不导出则 T4 的调用静默变死代码。
 
 验证：`node --test test/runner.test.mjs`——新增用例见 T5。
 
@@ -92,7 +92,7 @@ Step：
 
 文件：`src/host.mjs`
 
-Step：`buildRuntime` 内 `makeRunner(...)` 之后、return 之前加（评审 R2-1 修法：recover 已在 T3 步7 导出，这里**不用可选链**——未导出是计划错误应显式炸；日志通道 `ctx.logger ?? console`，host.mjs:274 同款先例，`log` 在 buildRuntime 作用域不存在，可选链不防未声明标识符）：
+Step：`buildRuntime` 内 `makeRunner(...)` 之后、return 之前加（评审 R2-1 修法：recover 已在 T3 步8 导出，这里**不用可选链**——未导出是计划错误应显式炸；日志通道 `ctx.logger ?? console`，host.mjs:274 同款先例，`log` 在 buildRuntime 作用域不存在，可选链不防未声明标识符）：
 
 ```js
 const recovered = runner.recover();
@@ -114,6 +114,7 @@ Step（复用现有 fakeStore/fakeWorld 手法）：
 2. **ci-wait 红→回炉**：getCheckRuns 第一轮 failure、第二轮 success；run.ci.log 预置 "boom"；recover 后 createTurn 被调（world 计数 +1）且 prompt 含 "上一轮 CI 没过"（world.log 断言）；最终 review、rounds=2。
 3. **building → interrupted**：run `{status:"building"}` → recover 返回 `interrupted:1`，run.status==="failed"、error==="agent-interrupted"。
 4. **分支自愈**：drive 正常用例中让 `git push -u origin` 第一次抛错（stderr 含 "non-fast-forward"）、分支为 `dsh-l/issue-7`，execFile stub 记录命令序列 → 断言第二次 push 前出现了 `push origin --delete dsh-l/issue-7`，最终 PR 打开成功；非 `dsh-l/` 前缀分支不自愈（照旧抛）。
+5. **无 sha ci-wait 存量收线**（评审 R2-3#2）：store 预置 run `{status:"ci-wait", rounds:1, pr:null}`（无 sha 字段）→ `runner.recover()` 返回 `interrupted:1`（无 sha 分支计入 interrupted，评审 R2-3#3）；run.status==="failed"、error==="agent-interrupted"、candidate.stage==="building" 且 stage note 为「宿主重启打断了它的执行…」、**不 emit**（world/emit 桩零调用）。
 
 验证：`node --test test/runner.test.mjs` 全绿，计数 +4。
 
@@ -142,7 +143,7 @@ Step：
       }
 ```
 
-2. 测试追加：`putSettings({agentTruthAcked: true})` → 返回 settings 里 `agentTruthAcked === true`；`putSettings({})` → 仍 "invalid settings"（空补丁守卫不变）。
+2. 测试追加：`putSettings({agentTruthAcked: true})` → 返回 settings 里 `agentTruthAcked === true`（**只加这一个 test()**；空补丁守卫 "invalid settings" 已有 handlers.test.mjs:175 用例不另计数——可同用例内附带断言，评审 R2-3#4 与 348 口径对齐）。
 
 验证：`node --test test/handlers.test.mjs` 全绿。
 
@@ -151,7 +152,7 @@ Step：
 文件：`src/client/locale/zh-CN.mjs`、`en.mjs`、`test/i18n.test.mjs`
 
 Step：
-1. zh `errors.codes` 只追加 `"agent-interrupted": "宿主重启打断了它的会话，点再试一次接着来"`（与 T3 的 stage note 同句）。**不加 `stale-remote-branch`**（评审 R2-4 定案）——双字典 + i18n 白名单三处同步只动这一个码。
+1. zh `errors.codes` 只追加 `"agent-interrupted": "宿主重启打断了它的会话，点再试一次接着来"`（与 T3 无 sha/building 分支的 stage note 各自独立成面——run.error 走 errors.codes 词典展示，stage note 走清单行，不必同句，评审 R2-3#4）。**不加 `stale-remote-branch`**（评审 R2-4 定案）——双字典 + i18n 白名单三处同步只动这一个码。
 2. en 对应句。
 3. i18n 白名单数组同步。
 
@@ -161,7 +162,7 @@ Step：
 
 Step：
 1. `npm run build` exit 0；lib 与源码同指纹（R5 仓约「build 先于 test」，评审 R1-3 已采纳改序）。
-2. `set -o pipefail; nice -n 19 ionice -c3 npm test 2>&1 | grep -E '^ℹ|^✖' | head -20` → exit 0，`ℹ pass 348`、`ℹ fail 0`（基线 342 + T1 store 1 + T5 runner 4 + T7 handlers 1 = 6；评审 R2 复核：`putSettings({})` 空补丁用例已存在于 handlers.test.mjs:175，T7 只追加 ack 一例——原 349 计数含重复用例，评审自纠并致歉，已采纳）。
+2. `set -o pipefail; nice -n 19 ionice -c3 npm test 2>&1 | grep -E '^ℹ|^✖' | head -20` → exit 0，`ℹ pass 349`、`ℹ fail 0`（基线 342 + T1 store 1 + T5 runner 5 + T7 handlers 1 = 7。计数沿革：评审 R1-4 初判 349 含重复用例 → R2 自纠为 348 → R2-3#2 增补 T5 用例5 回到 349——构成不同，口径以此为准）。
 3. `git add -A && git commit && git push origin main`（pre-commit 全量再绿一次）。
 4. 更新 `docs/design-v2.md` §23 落地注记追加一行（恢复语义 + 自愈语义）。
 
@@ -177,6 +178,6 @@ Step：
 
 ## 最终验证
 
-1. `set -o pipefail; nice -n 19 ionice -c3 npm test 2>&1 | grep -E '^ℹ|^✖' | head -20` → exit 0、fail 0、pass = **348**（逐任务 N：T1 +1、T5 +4、T7 +1）。
+1. `set -o pipefail; nice -n 19 ionice -c3 npm test 2>&1 | grep -E '^ℹ|^✖' | head -20` → exit 0、fail 0、pass = **349**（逐任务 N：T1 +1、T5 +5、T7 +1）。
 2. `npm run build` exit 0。
 3. `git status --short` 干净；`git log origin/main..HEAD` 为空（已推送）。
