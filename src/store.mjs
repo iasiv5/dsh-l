@@ -162,8 +162,7 @@ export function createStore({ filePath, now = () => new Date() }) {
         if (!prev) {
           doc.candidates[key] = {
             key, ...raw, stage: "inbox", triage: null,
-            gates: { G1: null, G2: null, G3: null }, taskPackage: null,
-            currentRunId: null, release: null, delivery: null,
+            currentRunId: null, delivery: null,
             history: [{ at: now().toISOString(), event: "ingested", detail: "" }],
           };
         } else {

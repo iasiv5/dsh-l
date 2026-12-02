@@ -216,7 +216,7 @@ test("新候选与新档自带 v2 字段", () => {
   const s = open();
   s.upsertCandidates([raw(9)]);
   const c = s.getCandidate(candidateKey("iasiv5/dsh-skins", "issue", 9));
-  assert.equal(c.currentRunId, null); assert.equal(c.release, null); assert.equal(c.delivery, null);
+  assert.equal(c.currentRunId, null); assert.equal(c.delivery, null);   // release/gates/taskPackage 墓碑已删（B5；D1 豁免原 release 断言，主人 2026-12-03 裁定）
 });
 
 test("F4：version 2 手改档缺 runs 块，打开即回填不炸", () => {
@@ -468,4 +468,14 @@ test("坏档留档：文件不存在（首跑）不产生 .corrupt 文件", () =
   const filePath = join(dir, "store.json");
   createStore({ filePath, now: () => new Date("2026-12-02T00:00:00Z") });
   assert.deepEqual(readdirSync(dir).filter((f) => f.includes("corrupt")), []);
+});
+
+test("新候选不带 gates/taskPackage/release 墓碑键（B5，2026-12-03）", () => {
+  const s = open();
+  s.upsertCandidates([raw(9)]);
+  const c = s.getCandidate(candidateKey("iasiv5/dsh-skins", "issue", 9));
+  assert.ok(!("gates" in c));
+  assert.ok(!("taskPackage" in c));
+  assert.ok(!("release" in c));
+  assert.ok("currentRunId" in c && "delivery" in c, "活键保留");
 });

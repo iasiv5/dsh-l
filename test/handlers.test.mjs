@@ -708,7 +708,6 @@ test("postWorkStart：fresh + local 未命中 → 422 早守卫（G1 不记账�
   const r = await h.postWorkStart({ key: "o/r#issue#1" });
   assert.equal(r.error, "workspace-not-found");
   assert.equal(r.status, 422);
-  assert.equal(store.getCandidate("o/r#issue#1").gates.G1, null);
 });
 
 test("postWorkStart：fresh 成功 → G1 记账 + building + startWork 收 cwd + 响应含包；engine.startRun 未被调", async () => {
@@ -741,7 +740,6 @@ test("postWorkStart：reuse 活跃行同 cwd（无 cwd 入参）→ 200 reused �
   assert.equal(r.reused, true);
   assert.equal(r.taskPackage, null);
   assert.equal(sw._calls.length, 0);
-  assert.equal(store.getCandidate("o/r#issue#1").gates.G1, null);
 });
 
 test("postWorkStart：managed 通道 → ensure 分支命名 + startWork 收托管目录", async () => {
