@@ -806,8 +806,8 @@ CI、上锁与本机闸门
 **Runner 恢复与实机收尾（2026-12-02 晚，plan-recovery-reviewer 三轮计划评审 + 实机验证后，执行方 lead）**
 
 - 8 个实机 bug 全修（D68 验证轮）：工具面改 cwd 锁定+审批 never+prompt 禁命令（不按名 restrict——DSH 全局工具名不匹配）、session ID 加时戳防撞、send 契约迁 `src/loop/turn.mjs`（`handle.agent.send(msg,"next-turn",true)` 单一真相源）、它做模型优先 `settings.workSessionModel`、nothing-to-commit 三处查流（git 写 stdout）、空轮 `no-changes` 如实收线、`getCheckRuns` 把 skipped/neutral 计入绿（purge-jsdelivr skipped 曾卡死 watchCi）、回炉改**同一会话追加 CI 日志**（主人指示：不让上下文丢）。
-- **孤儿恢复**：`recover()` 启动期扫 runs——ci-wait 有 sha → 保持 ci-wait 不占槽（D87）重入 CI 轮询（`startAt:"ci"` 参数化 drive，sha 落库）；红则回炉（重启后 handle 消失 → createTurn 带 round+ciLog，上下文不丢）；ci-wait 无 sha / building → failed `agent-interrupted`（僵尸获得 resume 可达终态）。host 启动接线，冒烟⑪钉同步计数（评审 R2-1c 防静默死代码）。
+- **孤儿恢复**：`recover()` 启动期扫 runs——ci-wait 有 sha → 保持 ci-wait 不占槽（D87）重入 CI 轮询（`startAt:"ci"` 参数化 drive，sha 落库）；红则回炉（重启后 handle 消失 → createTurn 带 round+ciLog，上下文不丢）；ci-wait 无 sha / building → failed `agent-interrupted`（僵尸获得 resume 可达终态）。host 启动接线（impl 评审 R1 阻断修正：recover 块原误插 emit 箭头体——每次通知都全量扫 runs 并误标并发中活 run，现移至 makeRunner 调用闭合之后，启动期一次性）；冒烟⑪钉 logger 探针（`interrupted=1` 必打 `[dsh-l] runner.recover`）+ 确定终态 failed/agent-interrupted + 二次 recover 幂等（评审 R2-1c 防静默死代码；impl-R2 修法：恒真 includes 已删）。
 - **分支自愈**：首推 non-fast-forward 且 `dsh-l/*` 前缀 → `branch.reclaimed` 留痕 + 删远端重推一次（scratch 分支生命周期归系统；merge 永远归主人）。仅包 openPr 内 push -u（runner.mjs:90 全仓唯一 -u 点）；续轮同 attempt 必 fast-forward 不包。
 - **实话屏 ack 落库**：`putSettings` 补 `agentTruthAcked` 单向闩（实机第 9 bug：客户端 putSettings 曾静默失败，实话屏每次重现）。
 - 全量 **350/350**（342 + store 1 + runner 5 + handlers 1 + 冒烟⑪ 1）；构建指纹 **b1adaa581c3f**；评审 R3 终验通过（台账 `.dsh-research/plan-recovery-review-scratch/`）。
-- 未测声明：分支前缀守卫（`startsWith("dsh-l/")` 一行防御）不可经 `start` 构造非前缀分支故未单测；回炉空轮有界收敛 ci-exhausted（可接受，未单测）。
+- 前缀守卫负例**已测**（impl 评审 R3 指出「不可构造」不成立）：经 `resume()` 路径预置 `branch:"feature/x"` 的 failed run 构造非前缀 drive——断言不删远端、无 branch.reclaimed 留痕（runner 分支自愈负例用例）。仍未单测的仅：回炉空轮有界收敛 ci-exhausted（可接受，评审已认）。
