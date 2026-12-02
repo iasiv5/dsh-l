@@ -412,12 +412,13 @@ test("store v5 新增（G 真环 D78）：gating→triaged、verifying→buildin
   assert.equal(s.getCandidate("c").stage, "held", "held 原样");
   assert.equal(s.getCandidate("a").gates, undefined, "gates 块删除");
   assert.equal(s.getCandidate("a").currentRunId, null, "currentRunId 清空");
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(p, "utf8")).runs), {}, "旧 runs 清空");
+  assert.deepEqual(JSON.parse(readFileSync(p, "utf8")).runs, {}, "旧 runs 清空");
   assert.equal(s.getSettings().agentTruthAcked, false, "agentTruthAcked 落键");
   const persisted = JSON.parse(readFileSync(p, "utf8"));
   assert.equal(persisted.version, 5);
+  assert.ok(JSON.parse(readFileSync(p, "utf8")).history.some((h) => h.event === "runs.retired"), "退役留痕在顶层 history");
   const s2 = createStore({ filePath: p });
-  assert.equal(s2.getCandidate("a").history.filter((h) => h.event === "runs.retired").length, 1, "重开不再追加退役留痕");
+  assert.equal(JSON.parse(readFileSync(p, "utf8")).history.filter((h) => h.event === "runs.retired").length, 1, "重开不再追加退役留痕");
   // 直线形状存取
   s2.upsertCandidates([raw(1)]);
   s2.setStage(candidateKey("iasiv5/dsh-skins", "issue", 1), "triaged", "");
