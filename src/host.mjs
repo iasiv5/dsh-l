@@ -125,7 +125,9 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
   // cwd 锁定托管克隆（workingDirectory.set）、无人值守（approval.setPolicy "never"）、显式选模（makeTriage:71 手法）。
   const itWorld = {
     async createAgent(sessionId, { cwd, model } = {}) {
-      const configured = resolveAgentSelection(model, ctx.agentDefaultModel?.currentSelection?.() ?? { provider: "", model: "" });
+      // §23：model null → settings.workSessionModel（「开工对话」设置），再落宿主默认
+      const effective = model ?? store.getSettings()?.workSessionModel ?? ctx.agentDefaultModel?.currentSelection?.() ?? { provider: "", model: "" };
+      const configured = resolveAgentSelection(effective.provider ? effective : null, ctx.agentDefaultModel?.currentSelection?.() ?? { provider: "", model: "" });
       const handle = await ctx.agents.create({
         sessionId,
         meta: { cwd },
