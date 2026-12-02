@@ -171,13 +171,22 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
         }
         const msg = lastLine(last);
         await sh("git", ["add", "-A"], dir);
+        let empty = false;
         try {
           await sh("git", ["commit", "-m", msg || ("fix: " + c.title)], dir);
         } catch (e) {
           // git 把 nothing to commit 写到 stdout（不是 stderr）——三处都查（主人实证 2026-12-02：工作区复用时 agent 见已修好不再改动，属正常空轮）
           const out = String(e?.stdout ?? "") + "\n" + String(e?.stderr ?? "") + "\n" + String(e?.message ?? "");
           if (!/nothing to commit/i.test(out)) throw e;
+          empty = true;
           log(run.id, "round.empty", "agent 没有产生改动");
+        }
+        if (empty && !run.pr) {
+          // 首轮空轮：agent 看完判定无需改动（或上一轮修复已在分支里）——如实归因收线，不硬开 PR（实证 2026-12-02：gh pr create 撞已有 PR 报 already exists）
+          store.patchRun(run.id, { status: "failed", error: "no-changes" });
+          store.setStage(run.key, "building", "它看完说不用改——上一轮的修复可能还在分支上，你来拿主意");
+          emit({ type: "it-failed", key: run.key, reason: "no-changes", title: c.title });
+          return;
         }
         if (stopped.has(run.id)) return;   // R1-11：push 前复查（三处承诺的第三处）
         const base = await assertPushable(dir, run.branch);

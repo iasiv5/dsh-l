@@ -156,6 +156,7 @@ export const en = {
       "clone-failed": "It could not clone this repository — check the repo and retry",
       "script-failed": "Its own test run failed — it will fix and re-run",
       "ci-exhausted": "CI failed three rounds; it stopped and waits for you",
+      "no-changes": "It looked and decided no changes were needed — the previous fix may still be on the branch",
       "ci-error": "Couldn't read CI status; it stopped",
       "push-guard": "It tried something not allowed and was blocked",
       "runner-error": "It didn't make it; stopped and waits",

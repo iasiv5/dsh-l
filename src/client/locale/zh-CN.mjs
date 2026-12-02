@@ -156,6 +156,7 @@ export const zhCN = {
       "clone-failed": "这个仓库它拉不下来，检查仓库后重试",
       "script-failed": "它自己跑的测试没通过，改完会再跑",
       "ci-exhausted": "CI 三轮都没过，先停了等你",
+      "no-changes": "它看完说不用改——上一轮的修复可能还在分支上",
       "ci-error": "CI 状态没查到，先停了",
       "push-guard": "它想做不被允许的改动，被拦下了",
       "runner-error": "它没做成，先停了",
