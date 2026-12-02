@@ -169,7 +169,7 @@ export const en = {
   stateDot: { running: "Running", gating: "Needs you", unread: "Unseen results", done: "Done", failed: "Failed", idle: "Idle" },
   candidate: { draft: "draft" },
   sessions: { badgeGone: "Upstream closed", badgeMissing: "Not in session list", open: "Open", another: "Start another", anotherFailed: "Start another failed" },
-  review: { confirm: "Confirm released", notePlaceholder: "Note (optional, recorded with the action)", gateWait: "Upstream {nodes} finished; the run is paused at {gate} for your approval.", gateWaitGeneric: "The run is paused at {gate} for your approval.", gatePassEffect: "After approval: {next}", gateRejectGeneric: "Rejecting re-runs downstream from this gate's configured fallback target.", passBtn: "Approve (continue)", rejectBtn: "Reject (rework)", waited: "Waiting for {d}" },
+  review: { openPr: "Open the PR on GitHub", hintGitHub: "When you have looked, mark it ready or close it on GitHub — merging is always your call.", confirm: "Confirm released", notePlaceholder: "Note (optional, recorded with the action)", gateWait: "Upstream {nodes} finished; the run is paused at {gate} for your approval.", gateWaitGeneric: "The run is paused at {gate} for your approval.", gatePassEffect: "After approval: {next}", gateRejectGeneric: "Rejecting re-runs downstream from this gate's configured fallback target.", passBtn: "Approve (continue)", rejectBtn: "Reject (rework)", waited: "Waiting for {d}" },
   feishu: { url: "Feishu webhook URL", save: "Save address", saveOk: "Webhook saved", test: "Send a test", testOk: "Test message sent", testFail: "Test send failed" },
   badge: { pending: "Pending ({n})" },
   delivery: { pending: "Awaiting merge", merged: "Merged", closed: "Closed" },
@@ -177,7 +177,8 @@ export const en = {
 
   read: { doing: "Reading {n}…", failed: "It couldn't read them — try again later", retry: "Retry", more: "Read 10 more" },
   it: { do: "It does it", started: "It has started — waiting for the draft PR", noci: "This repo has no CI — nothing will verify it; the draft waits for you", truth: { title: "Honest words before you let go", l1: "It only edits files inside a managed clone; it runs nothing on your machine.", l2: "When done it opens a draft PR — public, authored as you.", l3: "CI verifies it; merging is always your call.", ok: "Got it" } },
-  next: {
+  ci: { ok: "green", bad: "red", wait: "running", none: "no CI in this repo", logMore: "CI failure log" },
+  next: { review: { row: "Needs you: PR #{n} · CI {ci}" },
     check: "Check", decide: "Decide", working: "Working", done: "Done", shelved: "Shelved",
     fail: { retry: "Try again", retryLater: "Try later", mine: "I'll do it", drop: "Discard", dropped: "Discarded · Undo", continue: "Resume", scriptOther: "One step didn't run: {node}" },
     stopped: { row: "Stopped: another task tried something not allowed" },

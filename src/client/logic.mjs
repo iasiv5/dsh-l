@@ -42,9 +42,6 @@ export function pickTriageBatch(list, filters = {}) {
     .filter((c) => c.stage === "inbox").slice(0, 10).map((c) => c.key);
 }
 
-export function gateState(candidate) {
-  return { G1: candidate?.stage === "gating", G2: false, G3: false };
-}
 
 // 可开工阶段（design-v2 §20 第 19、28 条）：待拍板或已分诊。取消执行后候选回已分诊，可直接再次开工；
 // 「暂无待拍板候选」的引导文案随之退场（开工按钮出现在每一个可开工行上）。
@@ -161,7 +158,7 @@ export function needsReview({ candidates, runs = [] } = {}) {
 // 看板列（design-v2 §13.6）：6 列与清单分组同构（bucketOf）；卡片 movable 仅白名单
 // stage（building/verifying 禁手工迁移，v1 postStage 校验沿用）；run 状态由调用方经 runBlock 在行内承载。
 export function kanbanColumns({ candidates } = {}) {
-  const movableStages = new Set(["inbox", "triaged", "gating", "held", "closed"]);   // D67：shipped 只能由 PR 证明，不许手动迁移
+  const movableStages = new Set(["inbox", "triaged", "held", "closed"]);   // D67+D78：shipped 只能由 PR 证明；gating 已退役
   const columns = [["inbox", false], ["triaged", false], ["gating", false], ["building", false], ["shipped", false], ["closed", false]]
     .map(([id, dim]) => ({ id, dim, cards: [], movable: false }));
   const byId = Object.fromEntries(columns.map((col) => [col.id, col]));
@@ -329,8 +326,8 @@ export function nextGroups({ candidates, runs = [] } = {}) {
     const run = runBlock(cand, runs);
     const stage = cand?.stage;
     const put = (group, kind) => out[group].push({ kind, candidate: cand, run });
-    if (run?.status === "waiting") { put("check", "gate"); continue; }
-    if (run?.status === "running") { put("working", "run"); continue; }
+    if (stage === "review" || run?.status === "review") { put("check", "review"); continue; }   // D69：草稿 PR 等你看
+    if (run?.status === "building" || run?.status === "ci-wait") { put("working", "run"); continue; }   // R3-4：ci-wait 在做的
     if (stage === "shipped") { put("done", "done"); continue; }
     if (stage === "closed") { put("shelved", "shelved"); continue; }
     if (run?.status === "failed") { put("check", "failed"); continue; }

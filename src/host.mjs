@@ -9,14 +9,9 @@ import { homedir } from "node:os";
 import { mkdirSync, statSync } from "node:fs";
 import { dataDir } from "./paths.mjs";
 import { createStore } from "./store.mjs";
-import { loadTemplates } from "./workflows/loader.mjs";
 import { makeWorkspace, sweepActiveKeys } from "./engine/workspace.mjs";
-import { makeExecutor } from "./engine/executor.mjs";
-import { makeEngine } from "./engine/engine.mjs";
-import { isGateSession, judgeToolCall, parseRunSession } from "./engine/gate.mjs";
 import { makeRunner } from "./loop/runner.mjs";
 import { makeFeishu, formatNotice } from "./feishu.mjs";
-import { loadTemplateDefs } from "./workflows/loader.mjs";
 import * as github from "./github.mjs";
 import { makeHandlers } from "./handlers.mjs";
 import { createTrustGuard, makeHttpHandler } from "./http.mjs";
@@ -118,18 +113,6 @@ const makeExecWorld = (ctx, sessionRoot) => ({
 // 命令闸门（design-v2 §21 D61 / D63）：挂在宿主 tools/pre-execute 上。cordis waterfall——next() 委托放行，返回 deny 则工具体不执行
 // （dsh-tools/lib/pipeline.js 的 prepare）。只认引擎节点会话；被拦即全停。注册形态照官方先例 ctx.on("tools/pre-execute", (exec, next) => …)。
 // 返回拆卸函数（即 ctx.on 的返回值）。
-export function attachCommandGate(ctx, engine, log = console) {
-  return ctx.on("tools/pre-execute", (exec, next) => {
-    const sessionId = String(exec?.agent?.session?.id ?? "");
-    if (!isGateSession(sessionId)) return next();
-    const verdict = judgeToolCall({ name: exec?.name, args: exec?.arguments });
-    if (verdict.ok) return next();
-    const parsed = parseRunSession(sessionId);
-    const stopped = parsed ? engine.blockByGate(parsed.runId, parsed.nodeId, verdict.code) : [];   // 带引擎前缀但解析不出：只拒不停（认不出归属）
-    log.warn?.(`[dsh-l] gate blocked: session=${sessionId} tool=${exec?.name} stopped=${stopped.join(",") || "none"}`);
-    return { kind: "deny", reason: verdict.reason };
-  });
-}
 export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () => [], hostDefault = () => null, onSettingsChange } = {}) {
   const dir = dataDir();
   // 会话根目录（design-v2 §20 第 14 条）：引擎节点 / 托管开工 / 分诊三类会话的会话头目录，也是「DSH Loop Forge」工作区的路径。
@@ -137,20 +120,6 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
   try { mkdirSync(sessionRoot, { recursive: true, mode: 0o700 }); } catch {}
   const store = createStore({ filePath: join(dir, "store.json") });
   const workspace = makeWorkspace({ dataDir: dir, ghBin: join(dir, "bin", "gh"), execFile });
-  const executor = makeExecutor({
-    world: makeExecWorld(ctx, sessionRoot), spawn: spawnCb, ghBin: join(dir, "bin", "gh"),
-    // Task 10（R1-8）：会话 id 落 run 节点状态（nodeStates[nodeId] ??= {} 兜底——executor 以 ?.attempt 可选读，节点态可能未建）。
-    onSessionBound: (run, nodeId, sessionId) => {
-      try {
-        const cur = store.getRun(run.id);
-        if (!cur) return;
-        const ns = { ...cur.nodeStates };
-        ns[nodeId] = { ...(ns[nodeId] ?? {}), sessionId };
-        store.saveRun({ ...cur, nodeStates: ns });
-        store.appendRunSession(run.id, nodeId, sessionId);   // 收敛 M1 Task 4：候选行会话入口的数据源
-      } catch (err) { (ctx.logger ?? console).warn?.("[dsh-l] onSessionBound:", err); }
-    },
-  });
   // 开工会话 world（GLOSSARY「开工会话」；Task 4 装配）：调用序红线在 composeWorkWorld 内。
   // itWorld（§23 D80/D89）：「它做」的 agent 世界——四件文件工具在 setup 收紧 + guard 兜底；
   // cwd 锁定托管克隆（workingDirectory.set）、无人值守（approval.setPolicy "never"）、显式选模（makeTriage:71 手法）。
@@ -186,7 +155,6 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     provider: github,
     token: () => github.resolveToken({ credentials: ctx.credentials, tokenRef: config?.githubTokenRef ?? null, execFile, ghPath: join(dir, "bin", "gh") }),
     fetch: globalThis.fetch,
-    now,
     concurrencyOf: () => store.getSettings().engineConcurrency ?? 2,
     emit: (evt) => { Promise.resolve(notifier.sendNotice(formatNotice(evt, store.getSettings().noticeLang ?? "zh-CN"))).catch(() => {}); },
   });
@@ -211,14 +179,6 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
   };
   const notifier = makeFeishu({ fetch: globalThis.fetch, getWebhook });
   const setWebhook = (url) => ctx.credentials.set("DSH_L_FEISHU_WEBHOOK_URL", url);
-  // 模板全量 defs（M4 评审 R1-1：引擎 templates 注入 + 守卫数据源共源）；角色解析 store.roles 优先（listRoles 闭包）
-  const templateDefs = Object.fromEntries(loadTemplateDefs({ dataDir: dir }).defs.map((d) => [d.id, d]));   // M5 T2：{defs, warnings} 形状
-  const engine = makeEngine({
-    store, workspace, executor, concurrencyOf: () => store.getSettings().engineConcurrency ?? 2,
-    templates: templateDefs,
-    listRoles: () => Object.fromEntries(store.listRoles().map((r) => [r.id, r])),
-    emit: (evt) => { Promise.resolve(notifier.sendNotice(formatNotice(evt, store.getSettings().noticeLang ?? "zh-CN"))).catch(() => {}); },   // C Task 8：语言随 settings.noticeLang
-  });
   const handlers = makeHandlers({
     store, provider: github,
     triage: makeTriage ? makeTriage(ctx, sessionRoot) : UNWIRED,
@@ -228,11 +188,8 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     execFile, fetch: globalThis.fetch, onSettingsChange, listCatalog, hostDefault,
     ghBin: join(dir, "bin", "gh"), ghTmp: join(dir, "tmp"), spawn: spawnCb,
     // M1 启动时读一次模板目录（内置 loop-v1 + workflows/*.json）；用户模板改动重启生效——design-v2 §3。
-    workflowCatalog: loadTemplates({ dataDir: dir }),
-    engine,
     runner,
     feishu: { notifier, setWebhook },
-    templates: templateDefs,   // M4 T6/R1-1②：引用守卫数据源（templates 全量定义）
     // 开工会话（Work Session）：composeWorkWorld 以 ctx 服务装配；settings 传取值函数（评审 impl#1——
     // store.setSettings 整体替换引用，装配期对象快照会 stale）；startWork 绑定 world 后交 handlers（测试注 fake）。
     // home/stat 承载本地检出默认命中；workspace 供托管克隆。
@@ -264,7 +221,6 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     "/dsh-l/triage": { POST: handlers.postTriage },
     "/dsh-l/candidate/override": { POST: handlers.postOverride },
     "/dsh-l/candidate/stage": { POST: handlers.postStage },
-    "/dsh-l/candidate/gate": { POST: handlers.postGate },
     "/dsh-l/run/start": { POST: handlers.postRunStart },
     "/dsh-l/work/start": { POST: handlers.postWorkStart },
     "/dsh-l/work/workspace-status": { GET: handlers.getWorkspaceStatus },
@@ -274,9 +230,6 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     "/dsh-l/run/cancel": { POST: handlers.postRunCancel },
     "/dsh-l/run/retry": { POST: handlers.postRunRetry },
 
-    "/dsh-l/release/confirm": { POST: handlers.postReleaseConfirm },
-    "/dsh-l/roles": { GET: handlers.getRoles, POST: handlers.postRolesUpsert },
-    "/dsh-l/roles/delete": { POST: handlers.postRolesDelete },
     "/dsh-l/feishu/test": { POST: handlers.postFeishuTest },
     "/dsh-l/feishu/webhook": { PUT: handlers.putFeishuWebhook },
     "/dsh-l/auth": { GET: handlers.getAuth },
@@ -290,9 +243,7 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     "/dsh-l/settings/workdir": { POST: handlers.postSettingsWorkdir },   // A2 设置面板：按仓库目录记忆的改/删
     "/dsh-l/models": { GET: handlers.getModels },
   };
-  // 命令闸门与引擎同一装配期挂上；拆卸函数随 runtime 交给 apply 的清理。
-  const offCommandGate = attachCommandGate(ctx, engine, ctx.logger ?? console);
-  return { dir, store, handlers, table, workspace, engine, offCommandGate };
+  return { dir, store, handlers, table, workspace, runner };
 }
 
 export function apply(ctx, config = {}) {
@@ -312,7 +263,6 @@ export function apply(ctx, config = {}) {
     };
     const runtime = buildRuntime(ctx, config, { makeTriage, listCatalog, hostDefault, onSettingsChange: () => poll?.rearm() });
     // 恢复扫描（design-v2 §12.1）：宿主/插件启动一次性——running→ready + resume 重派（不烧 attempt）。
-    try { runtime.engine.recover(); } catch (err) { (ctx.logger ?? console).warn?.("[dsh-l] recover:", err); }
     let sweeper = null;   // 保留期清扫（design-v2 §5）：每日一次，非活跃且超期的工作区递归删除。
     sweeper = ctx.interval(() => {
       try {
@@ -333,7 +283,6 @@ export function apply(ctx, config = {}) {
       ctx.webServer.register({ kind: "exact", path, handler: makeHttpHandler({ methods, trust }) }));
     return () => {
       poll.dispose();
-      try { runtime.offCommandGate?.(); } catch {}
       try { sweeper?.dispose?.(); } catch {}
       for (const d of disposers) { try { d?.(); } catch {} }
     };

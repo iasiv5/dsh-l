@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupCandidates, filterCandidates, pickTriageBatch, gateState, stageCounts, settingsPatch } from "../src/client/logic.mjs";
+import { groupCandidates, filterCandidates, pickTriageBatch, stageCounts, settingsPatch } from "../src/client/logic.mjs";
 import { stripCells, runBlock, needsReview, kanbanColumns, badgeLabel, roleRows } from "../src/client/logic.mjs";
 import { LOOP_V1, DEVFLOW_LITE } from "../src/workflows/builtin.mjs";
 
@@ -28,11 +28,6 @@ test("pickTriageBatch：只取 inbox，尊重仓库过滤，上限 10", () => {
   assert.equal(pickTriageBatch(list, { repo: "all" }).length, 10);
   assert.ok(pickTriageBatch(list, { repo: "o/a" }).every((k) => Number(k.slice(1)) % 2 === 1));
 });
-test("gateState：仅 gating 可操作 G1；G2/G3 恒禁用", () => {
-  assert.deepEqual(gateState({ stage: "gating" }), { G1: true, G2: false, G3: false });
-  assert.deepEqual(gateState({ stage: "triaged" }), { G1: false, G2: false, G3: false });
-});
-test("stageCounts：七段计数", () => {
   const counts = stageCounts([{ stage: "inbox", triage: null }, { stage: "triaged", triage: {} }, { stage: "gating", triage: {} }, { stage: "building", triage: {} }]);
   assert.deepEqual(counts, { ingest: 4, backlog: 1, triage: 3, feedback: 1, build: 1, verify: 0, ship: 0 });
 });

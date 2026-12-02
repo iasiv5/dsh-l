@@ -1,13 +1,15 @@
 import { candidateKey, makeRunId } from "./store.mjs";
 import { scopesOk } from "./github.mjs";   // scope 规则单一来源（纯函数；provider 命名空间之外的规范引用）
-import { summarizeRun } from "./engine/scheduler.mjs";
-import { BUILTIN_ROLES, resolveRole } from "./workflows/roles.mjs";
-import { LOOP_V1 } from "./workflows/builtin.mjs";
+// runs 摘要（G 直线形状，§23 D89）：R3-5——按新形状投影，不再读节点式字段。
+function summarizeRun(r) {
+  if (!r) return null;
+  return { id: r.id, key: r.key, status: r.status, rounds: r.rounds ?? 0, pr: r.pr ?? null, ci: r.ci ?? null, startedAt: r.startedAt ?? null, history: (r.history ?? []).slice(-8) };
+}
 import { resolveLocalWorkspace } from "./worksession.mjs";
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 const ACCOUNT_RE = /^[A-Za-z0-9-]{1,39}$/;
-const MANUAL_STAGES = new Set(["inbox", "triaged", "gating", "closed", "held"]);   // D67：shipped 只能由 PR 证明，手动不许写
+const MANUAL_STAGES = new Set(["inbox", "triaged", "closed", "held", "review"]);   // D67+D78：shipped 由 PR 证明；review 由 runner 写   // D67：shipped 只能由 PR 证明，手动不许写
 const VALIDITY = new Set(["high", "medium", "low"]);
 const URGENCY = new Set(["P0", "P1", "P2", "P3"]);
 const ACTION = new Set(["start", "feedback", "close", "hold"]);
@@ -17,42 +19,6 @@ const fail = (error, status = 400) => ({ error, status });
 const validTriage = (r) => Boolean(r) && VALIDITY.has(r.validity) && URGENCY.has(r.urgency) && ACTION.has(r.action);
 const langOf = (v) => (v === "en" ? "en" : "zh-CN");
 
-export function buildTaskPackage(candidate, repoInfo = null, now = () => new Date(), ctx = {}) {
-  const at = now().toISOString();
-  // emit 块 = 一条可原样 POST 给 autoloop /v1/events 的事件（source 身份由摄入方密钥承担，不在信封内；
-  // id 确定性 → 重发去重；信封字段白名单 id/type/subject/summary/detail/link/hops，见
-  // dsh-agent-autoloop protocol/validate.ts FIELDS —— 未知字段会被拒收）。
-  const emit = {
-    id: "dsh-l:" + candidate.key + ":G1:" + at,
-    type: "build.requested",
-    subject: candidate.key,
-    summary: candidate.title,
-    link: candidate.url,
-  };
-  const pkg = {
-    version: ctx.role || ctx.workflow ? 2 : 1,
-    kind: "dsh-l.task-package",
-    candidate: { key: candidate.key, repo: candidate.repo, type: candidate.type, number: candidate.number, title: candidate.title, url: candidate.url },
-    triage: candidate.triage
-      ? { validity: candidate.triage.validity, urgency: candidate.triage.urgency, action: candidate.triage.action, reason: candidate.triage.reason, confidence: candidate.triage.confidence ?? null }
-      : null,
-    gate: { gate: "G1", decision: "pass", via: "workbench-ui", at },
-    // v1 floor：goal 复用候选标题，constraints/DoD 留空由执行器侧补全（design.md §6 裁决记录）。
-    instructions: { goal: candidate.title, constraints: [], definitionOfDone: [] },
-    repo: {
-      defaultBranch: repoInfo?.defaultBranch ?? "main",
-      cloneUrl: repoInfo?.cloneUrl ?? ("git@github.com:" + candidate.repo + ".git"),
-      localPath: null,
-    },
-    emit,
-  };
-  // 任务包 v2（design-v2 §6/M4 T5）：role/workflow 块在位 → version:2 新增块；否则 version:1 零变化。
-  if (ctx.role || ctx.workflow) {
-    pkg.role = ctx.role ?? { roleId: null, name: null, executionPolicy: null };
-    pkg.workflow = ctx.workflow ?? { runId: null, nodeId: null, templateId: null, templateRevision: null };
-  }
-  return pkg;
-}
 
 // 路径 p 是否落在目录 root 之下（含 root 自身）；忽略 root 末尾的斜杠。托管根判定用（评审 K21 I8）。
 const underDir = (p, root) => {
@@ -65,16 +31,6 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
   // 两级 token 链（gh-as-source 2026-11-20）：credentials 引用覆写 → gh 登录态兜底；token 只存 gh 凭据库。
   const token = () => provider.resolveToken({ credentials, tokenRef, execFile, ghPath: ghBin });
   // 任务包 v2 生产接线（M4 契约补全，M5 后落账）：makeRunId 先行 + 首个 agent 节点角色 + workflow 块；
-  // postRunStart 与 postGate 别名两路由共用（防双轨不一致）。
-  const resolveStartTpl = (templateId) => (templateId ? (templates[templateId] ?? null) : LOOP_V1);
-  const buildV2Ctx = (tpl, runId) => {
-    const firstAgent = (tpl?.nodes ?? []).find((n) => n.type === "agent");
-    const role = firstAgent ? resolveRole(firstAgent.roleId, Object.fromEntries(store.listRoles().map((r) => [r.id, r]))) : null;
-    return {
-      role: role ? { roleId: role.id, name: role.name, executionPolicy: role.executionPolicy } : null,
-      workflow: { runId, nodeId: firstAgent?.id ?? null, templateId: tpl.id, templateRevision: tpl.revision ?? null },
-    };
-  };
   // 收活闸门：未绑定 GitHub 账号前，仓库勾选与摄取一律拒绝（design.md §4）。
   const requireAuth = () => (store.getAuth()?.account ? null : fail("auth-required", 401));
   // 登录状态机（进程内存，不落 store）：gh 后台安装与设备流授权的进行时状态。
@@ -327,9 +283,18 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
             if (c.delivery.merged || c.delivery.closed) continue;   // 终态：已合并 / 已关闭未合并，都不再查
             try {
             const pr = await provider.getPr({ repo, number: c.delivery.prNumber, token: tk, fetch });
-            if (pr?.mergedAt) store.setDelivery(c.key, { merged: true, mergedAt: pr.mergedAt }, "delivery.merged");
-            else if (pr?.state === "closed") store.setDelivery(c.key, { closed: true, closedAt: now().toISOString() }, "delivery.closed");
+            if (pr?.mergedAt) { store.setDelivery(c.key, { merged: true, mergedAt: pr.mergedAt }, "delivery.merged"); if (c.stage === "review") store.setStage(c.key, "shipped", "PR #" + c.delivery.prNumber + " 已合并"); }   // D86
+            else if (pr?.state === "closed") { store.setDelivery(c.key, { closed: true, closedAt: now().toISOString() }, "delivery.closed"); if (c.stage === "review") store.setStage(c.key, "triaged", "PR #" + c.delivery.prNumber + " 被关闭"); }   // D86
+            else if (c.stage === "review") {   // D85：活跃 PR 的 CI 徽标
+            const checks = await provider.getCheckRuns({ repo, sha: pr?.headSha, token: tk, fetch }).catch(() => null);
+            if (checks) store.setDelivery(c.key, { ci: checks.state }, "delivery.ci");
+            }
             } catch {}
+            }
+            // 软核对缓存（D83）：每仓记一次 workflows 名单（setRepoFacts 整体覆盖——先摊旧值）
+            if (!store.getRepoFacts(repo)?.workflows) {
+            try { const wfs = await provider.getWorkflows({ repo, token: tk, fetch }); const old = store.getRepoFacts(repo) ?? {};
+            store.setRepoFacts(repo, { ...old, workflows: wfs.map((w) => w.name ?? w.id ?? "") }); } catch {}
             }
             merged.push(...issues, ...pullsKept);
             perRepo[repo] = { issues: issues.length, pulls: pulls.length, fetchedAt: now().toISOString(), error: null };
@@ -428,32 +393,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       store.setStage(key, stage, note ?? "");
       return { ok: true };
     },
-    async postGate(body) {
-      const { key, gate, decision, note } = body ?? {};
-      if (!["G1", "G2", "G3"].includes(gate) || !["pass", "reject"].includes(decision)) return fail("invalid gate");
-      if (gate !== "G1") return fail("gate-not-available-in-v1", 409);
-      const c = store.getCandidate(key);
-      if (!c) return fail("not found", 404);
-      if (!["gating", "triaged"].includes(c.stage)) return fail("gate-requires-gating", 409);   // 收敛 M2 Task 11：已分诊可直接开工
-      if (decision === "pass") {
-        if (c.type !== "issue") return fail("engine-issue-only", 409);   // 收敛 M2 Task 10（ADR-0003）：PR 候选的 G1 pass 不建 run
-        const runId = makeRunId(now);   // v2 接线（M4 契约补全）：与 postRunStart 同款 runId 先行
-        const pkg = buildTaskPackage(c, store.getRepoFacts(c.repo), now, buildV2Ctx(LOOP_V1, runId));
-        store.setGate(key, "G1", "pass", note ?? "", pkg, "workbench-ui");
-        store.setStage(key, "building", "G1 pass");
-        // M2 别名（design-v2 §12.3）：G1 放行即建 run；pkg 已由上方 setGate 落库（评审 R1-16）。
-        if (engine) {
-          try {
-            engine.startRun(key, { taskPackage: pkg, runId });
-            return { ok: true, taskPackage: pkg, runId };
-          } catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
-        }
-        return { ok: true, taskPackage: pkg };
-      }
-      store.setGate(key, "G1", "reject", note ?? "", null, "workbench-ui");
-      store.setStage(key, "triaged", "G1 reject");
-      return { ok: true, taskPackage: null };
-    },
+
     // ---- M2 run 路由（design-v2 §7/§12）：全部走收活闸门 + engine 门槛（未装配 503）。 ----
     async postRunStart(body) {
       if (!runner) return fail("runner-not-wired", 503);
@@ -492,10 +432,9 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
         return { ok: true, sessionId: active.sessionId, reused: true, taskPackage: null };
       }
       if (active && !another && cwdIn && cwdIn !== active.cwd) return fail("work-cwd-conflict", 409);
-      if (another && c.gates?.G1?.decision !== "pass") return fail("gate-requires-gating", 409);
-      const engineBusy = engine ? engine.hasAliveRun(key) : false;
-      if (engineBusy && (!another || managed)) return fail("run-already-active", 409);
       if (!another && !["gating", "triaged"].includes(c.stage)) return fail("gate-requires-gating", 409);   // 收敛 M2 Task 11：已分诊可直接开工
+      const itBusy = runner?.alive ? runner.alive(key) : false;
+      if (itBusy && (!another || managed)) return fail("run-already-active", 409);   // R3-1：托管目录与它做 run 共享 dirOf 同树
       // 收敛 M2 Task 13：显式目录存在性早守卫（零记账）——stat 抛错＝不存在；返回对象但非目录＝拒绝；返回 null＝未知，照旧放行。
       let cwdOk = true;
       if (cwdIn) { try { const st = stat?.(cwdIn); cwdOk = st ? Boolean(st.isDirectory?.()) : true; } catch { cwdOk = false; } }
@@ -512,18 +451,16 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
           if (!cwd) return fail("workspace-not-found", 422);
         }
       }
-      const runId = makeRunId(now);
-      const pkg = buildTaskPackage(c, store.getRepoFacts(c.repo), now, buildV2Ctx(LOOP_V1, runId));
-      if (!another) {
-        store.setGate(key, "G1", "pass", body?.note ?? "", pkg, "workbench-ui");
-        store.setStage(key, "building", "G1 pass");
-      }
+
+      // D89：内联最小任务书（kickoff 消息消费 goal/link/branch 字段；不再产 v2 契约工件）
+      const pkg = { version: 3, kind: "dsh-l.kickoff", candidate: { key, repo: c.repo, number: c.number, title: c.title, url: c.url }, instructions: { goal: c.title, constraints: [], definitionOfDone: [] }, repo: { defaultBranch: store.getRepoFacts(c.repo)?.defaultBranch ?? "main", cloneUrl: store.getRepoFacts(c.repo)?.cloneUrl ?? null }, triage: c.triage ?? null };
+      if (!another) store.setStage(key, "building", "我来做");
       try {
         // 托管默认克隆：会话头目录取会话根目录（归「DSH Loop Forge」），工具目录仍是托管目录（design-v2 §20 第 14 条）。
         const headerCwd = managed && !cwdIn ? sessionRoot : undefined;
         const out = await startWork({ store, lang: body?.lang === "en" ? "en" : "zh-CN", now }, { key, cwd, another, pkg, ...(headerCwd ? { headerCwd } : {}) });
         if (out && !out.reused) store.setWorkDir(c.repo, managed && !cwdIn ? "managed" : cwd);   // 收敛 M2 Task 13：按仓库记住目录
-        return { ok: true, sessionId: out.sessionId, reused: out.reused, taskPackage: out.reused ? null : pkg };
+        return { ok: true, sessionId: out.sessionId, reused: out.reused };
       } catch (e) { return fail(String(e?.code ?? e?.message ?? e), e?.status ?? 500); }
     },
     // ---- Task 7：工作区探测（选择器脏态警示数据源）。GET + cwd 查询串（http.mjs 二参通道）；
@@ -576,16 +513,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
     // C Task 6（P-22）：被全停的执行「继续」——免计次重派
 
     // G3 发版闸人工确认（design-v2 §13.5）：只落痕，不代跑发版；重复确认 409。
-    async postReleaseConfirm(body) {
-      const gate = requireAuth(); if (gate) return gate;
-      const key = body?.key;
-      const c = store.getCandidate(key);
-      if (!c) return fail("not found", 404);
-      if (c.stage !== "shipped") return fail("release-requires-shipped", 409);
-      if (c.release?.confirmedAt) return fail("release-already-confirmed", 409);
-      store.setRelease(key, body?.note ?? "");
-      return { ok: true };
-    },
+
     // 飞书（design-v2 §13.3）：webhook 写 credentials（ref=DSH_L_FEISHU_WEBHOOK_URL，不落 store）；
     // 测试发送走注入通知器；未装配 503 feishu-not-wired。
     async postFeishuTest() {
@@ -604,39 +532,8 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       return { ok: true };
     },
     // 角色三方法（design-v2 §14/M4 T6）：引用守卫在 handler 侧（templates 全量定义 + 存活 run 快照）。
-    async postRolesUpsert(body) {
-      const gate = requireAuth(); if (gate) return gate;
-      const role = body?.role;
-      if (!role || typeof role.id !== "string" || !role.id.trim()) return fail("role id required");
-      if (!["ask", "auto"].includes(role?.executionPolicy)) return fail("invalid executionPolicy");
-      if (!role.name) return fail("role name required");
-      store.upsertRole({ id: role.id, name: role.name, description: role.description ?? "", prompt: role.prompt ?? "", executionPolicy: role.executionPolicy, ...(role.model ? { model: role.model } : {}) });
-      return { ok: true };
-    },
-    async postRolesDelete(body) {
-      const gate = requireAuth(); if (gate) return gate;
-      const id = body?.id;
-      if (!id) return fail("id required");
-      // builtin 覆盖层放行（评审 R1-4/P9②）：id ∈ BUILTIN_ROLES 时删的是用户覆盖层，回落内置（resolveRole 天然支持），
-      // 模板引用的是内置角色本体而非覆盖层 → 守卫扫描跳过。
-      if (!BUILTIN_ROLES[id]) {
-        const refs = [];
-        for (const t of Object.values(templates)) {
-          for (const n of t.nodes ?? []) if (n.type === "agent" && n.roleId === id) refs.push(t.id + "/" + n.id);
-        }
-        // 存活 run 快照守卫（评审 R1-2 修正）：roleId 在 run.snapshot.nodes（快照模板定义），非 nodeStates
-        for (const run of store.listRuns()) {
-          if (["running", "waiting"].includes(run.status)) {
-            for (const n of run.snapshot?.nodes ?? []) {
-              if (n.type === "agent" && n.roleId === id) refs.push(run.id + "/" + n.id);
-            }
-          }
-        }
-        if (refs.length > 0) return fail("role-in-use: " + id + " (" + refs.join(", ") + ")", 409);
-      }
-      store.deleteRole(id);
-      return { ok: true };
-    },
+
+
     // ---- Task 11：会话板块聚合（work 行含另开历史 ∪ run 行）。run 行 sessionId = currentNodeIds 序
     // 首个 nodeStates[].sessionId 非空（Task 10 落库）；全空/缺 currentNodeIds → null（旧行降级）。
     async getWorkSessions() {
@@ -651,14 +548,9 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
         }
       }
       for (const run of store.listRuns()) {
-        const c = store.getCandidate(run.candidateKey);
-        let sessionId = null;
-        for (const nid of run.currentNodeIds ?? []) {
-          const sid = run.nodeStates?.[nid]?.sessionId;
-          if (sid) { sessionId = sid; break; }
-        }
-        items.push({ kind: "run", key: run.candidateKey, sessionId, runId: run.id, cwd: null, approvalPolicy: null,
-          createdAt: run.createdAt ?? null, updatedAt: run.updatedAt ?? null,
+        const c = store.getCandidate(run.key);
+        items.push({ kind: "run", key: run.key, sessionId: null, runId: run.id, status: run.status, pr: run.pr ?? null, ci: run.ci ?? null, cwd: null, approvalPolicy: null,
+          createdAt: run.startedAt ?? null, updatedAt: null,
           candidate: c ? { repo: c.repo, number: c.number, title: c.title, stage: c.stage } : null });
       }
       return { items };
@@ -679,19 +571,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       try { await archiveSession?.(active.sessionId); } catch {}
       return { ok: true, sessionId: active.sessionId };
     },
-    async getRoles() {
-      const gate = requireAuth(); if (gate) return gate;
-      // 合并单列表（评审 P9③/R1-3）：覆盖行显用户值（override 字段优先展开）
-      const roles = [];
-      for (const r of Object.values(BUILTIN_ROLES)) {
-        const override = store.getRole(r.id);
-        roles.push(override ? { ...r, ...override, overridden: true } : { ...r, overridden: false });
-      }
-      for (const r of store.listRoles()) {
-        if (!BUILTIN_ROLES[r.id]) roles.push({ ...r, builtin: false });
-      }
-      return { ok: true, roles };
-    },
+
     async getSettings() { return store.getSettings(); },
     // A2 设置面板（design-v2 §21 补充 A-5）：按仓库目录记忆的改与删。cwd=null 删除；cwd 必须是非空白字符串。
     async postSettingsWorkdir(body) {

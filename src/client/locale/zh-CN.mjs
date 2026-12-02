@@ -169,7 +169,7 @@ export const zhCN = {
   stateDot: { running: "执行中", gating: "待你处理", unread: "有未看结果", done: "已完成", failed: "失败", idle: "常规" },
   candidate: { draft: "草稿" },
   sessions: { badgeGone: "上游已关闭", badgeMissing: "不在会话列表", open: "打开", another: "另开会话", anotherFailed: "另开会话失败" },
-  review: { confirm: "确认已发版", notePlaceholder: "备注（可选，随动作留痕）", gateWait: "上游 {nodes} 已完成，run 停在 {gate} 等你放行。", gateWaitGeneric: "run 停在 {gate} 等你放行。", gatePassEffect: "放行后继续：{next}", gateRejectGeneric: "驳回将按该闸门配置的回退目标重跑后续节点。", passBtn: "放行（继续下游）", rejectBtn: "驳回（回退重跑）", waited: "已等待 {d}" },
+  review: { openPr: "在 GitHub 上打开 PR", hintGitHub: "看完在 GitHub 上转正式或关闭——合并永远由你决定。", confirm: "确认已发版", notePlaceholder: "备注（可选，随动作留痕）", gateWait: "上游 {nodes} 已完成，run 停在 {gate} 等你放行。", gateWaitGeneric: "run 停在 {gate} 等你放行。", gatePassEffect: "放行后继续：{next}", gateRejectGeneric: "驳回将按该闸门配置的回退目标重跑后续节点。", passBtn: "放行（继续下游）", rejectBtn: "驳回（回退重跑）", waited: "已等待 {d}" },
   feishu: { url: "飞书 Webhook URL", save: "保存地址", saveOk: "Webhook 已保存", test: "发一条试试", testOk: "测试消息已发送", testFail: "测试发送失败" },
   badge: { pending: "待确认 ({n})" },
   delivery: { pending: "待合并", merged: "已合并", closed: "已关闭" },
@@ -177,7 +177,8 @@ export const zhCN = {
 
   read: { doing: "正在读 {n} 条…", failed: "它没读成，稍后再试", retry: "重试", more: "再读 10 条" },
   it: { do: "它做", started: "它开始做了，等草稿 PR", noci: "这个仓没有 CI，改完没人验，草稿直接等你", truth: { title: "放手给它之前，先说实话", l1: "它只在一份托管克隆里改文件，不在你电脑上运行任何东西。", l2: "改完它会自己开一张草稿 PR——别人看得到，署名是你。", l3: "CI 替它验证；合并永远由你决定。", ok: "知道了" } },
-  next: {
+  ci: { ok: "绿", bad: "红", wait: "正在跑", none: "该仓没有 CI", logMore: "CI 失败日志" },
+  next: { review: { row: "等你看：PR #{n} · CI {ci}" },
     check: "等你看", decide: "等你定", working: "在做的", done: "做完了", shelved: "先不做的",
     fail: { retry: "再试一次", retryLater: "晚点再试", mine: "我来做", drop: "不要了", dropped: "已不要了 · 撤销", continue: "继续", scriptOther: "它有一步没跑过：{node}" },
     stopped: { row: "被全停了：另一条活想做不被允许的事" },

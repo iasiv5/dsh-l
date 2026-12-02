@@ -1,4 +1,4 @@
-import { errorText, formatDuration, formatRelative, gateWaitInfo, upstreamGone } from "../logic.mjs";
+import { errorText, formatDuration, formatRelative, upstreamGone } from "../logic.mjs";
 import { stateDotEl } from "./stateDot.mjs";
 import { renderRow } from "./candidateRow.mjs";
 import { withPending } from "./uiFeedback.mjs";
@@ -97,258 +97,6 @@ export function decorateNextRow(rowEl, item, ctx) {
   stampActionKeys(rowEl, item.candidate.key);   // A-7：行上的补充（发版标记）也打稳定键
 }
 
-// ── 等你看（一）：停在交付前的放行卡 ──
-// 搬自 review.mjs 的 gate 卡：四行解释 + 备注 + 三个按钮，文案键原样复用，不另写一套。
-// ctx = { t, view, api, runs, templates, rowActions, openWorkSession, nowMs }，由 workbench.mjs 的调用点组装。
-
-const nodeTypeLabel = (type, t) => {
-  switch (type) {
-    case "agent": return t("nodeType.agent");
-    case "script": return t("nodeType.script");
-    case "gate": return t("nodeType.gate");
-    default: return type;
-  }
-};
-
-const btn = (label, fn, disabled = false) => {
-  const b = el("button", null, label);
-  b.type = "button";
-  b.disabled = disabled;
-  b.onclick = withPending(b, fn);
-  return b;
-};
-
-const line = (parent, cls, text) => {
-  const d = el("div", cls, text);
-  parent.append(d);
-  return d;
-};
-
-// 行内动作骨架：返回 go(fn)。成功后重载；失败把人话写进置顶的错误行、不重载（重载会立刻抹掉错误行）——
-// 与 actions.mjs 的 go、review.mjs 的 act 同款；api 是 workbench.mjs 里注入的那个 seam。
-const rowAct = (detail, ctx) => {
-  const errLine = el("small", "rowerr");
-  errLine.style.cssText = "color:color-mix(in srgb,#d1242f 85%,currentColor);font-size:12px;display:none";
-  detail.prepend(errLine);
-  // A-7（design-v2 §21 补充 D44）：announce 是结果句；播报放在重绘之后——重绘会重建朗读区，在 fn 里播会被抹掉。reload:false 的动作也播报。
-  return async (fn, { reload = true, announce = null } = {}) => {   // reload:false 留给「结果就地一句」的动作（先放着、不做、记下）
-    try {
-      await fn();
-      if (reload) await ctx.view.reload();
-      if (announce) ctx.announce?.(announce);
-    } catch (e) {
-      errLine.textContent = errorText(e, ctx.t) ?? (ctx.t("errors.actionFailed") + " (" + (e?.message ?? e) + ")");
-      errLine.style.display = "block";
-    }
-  };
-};
-
-function renderGateDetail(detail, item, ctx) {
-  const { t, api, templates = [], nowMs = null } = ctx;
-  const r = item.run;
-  const go = rowAct(detail, ctx);
-  if (upstreamGone(item.candidate)) {
-    // 上游已关闭：这次执行没有放行的意义，只给取消执行——引擎把执行标成已取消、候选回已分诊，下次刷新被回收进先不做的。
-    detail.append(el("span", "chip nxgone", t("sessions.badgeGone")));
-    const only = el("div", "nxacts");
-    only.append(btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"), { announce: t("announce.cancel") })));
-    detail.append(only);
-    return;
-  }
-  const tpl = templates.find((x) => x.id === r.templateId) ?? null;
-  const info = gateWaitInfo({ run: r, template: tpl });
-  const gateLabel = t("gates." + (r.waitingGateId ?? (r.waitingGate ?? "").toUpperCase()));
-  const waited = formatDuration(r.waitingSince && nowMs ? nowMs - Date.parse(r.waitingSince) : NaN);
-  if (waited) line(detail, "nxline", t("review.waited").replace("{d}", waited));
-  line(detail, "nxline", info.upstreamNames.length > 0
-    ? t("review.gateWait").replace("{nodes}", info.upstreamNames.join(", ")).replace("{gate}", gateLabel)
-    : t("review.gateWaitGeneric").replace("{gate}", gateLabel));
-  if (info.nextNames.length > 0) {
-    line(detail, "nxline", t("review.gatePassEffect").replace("{next}", info.nextNames.join(" → ")));
-    if (info.nextNodes.length > 0) {
-      const nodes = el("div", "nxnodes");
-      for (const n of info.nextNodes) {
-        const one = el("div", "nxnode");
-        one.append(el("span", "nxnodename", n.name), el("span", "chip", nodeTypeLabel(n.type, t)));
-        nodes.append(one);
-      }
-      detail.append(nodes);
-    }
-  }
-  line(detail, "nxline", t("review.gateRejectGeneric"));
-  // C Task 7（design-v2 §21 C-3/C-4）：三问——改了什么 / 怎么验的 / 可以这样试；上次驳回回显；按钮下后果句
-  const stats = r.nodeStatuses ?? [];
-  // P-25：取闸门之前最后一个「带收尾行」的 agent 节点（DEVFLOW_LITE 的 implement 晚于 design、早于评审）；都没有收尾行时退回最后一个有文字的 agent 节点
-  const agentsWith = stats.filter((n) => n.type === "agent" && n.lastText);
-  const buildNode = [...agentsWith].reverse().find((n) => /^可以这样试：/m.test(String(n.lastText))) ?? agentsWith.at(-1) ?? null;
-  const lastText = String(buildNode?.lastText ?? "");
-  if (lastText) line(detail, "nxline", lastText.split("\n").filter((l) => !/^可以这样试：/.test(l)).join(" "));
-  const tryLine = lastText.split("\n").find((l) => /^可以这样试：/.test(l));
-  if (tryLine) line(detail, "nxline nxtry", tryLine);
-  const verifyNode = stats.find((n) => n.id === "verify") ?? null;
-  if (verifyNode && ["succeeded", "failed"].includes(verifyNode.status)) {
-    const passed = verifyNode.status === "succeeded";
-    const testLine = el("div", "nxline nxtest");
-    testLine.append(el("span", null, t("next.card.howTested").replace("{result}", passed ? t("next.card.testPassed") : t("next.card.testFailed"))));
-    const testOut = el("details", "nxtestout");
-    testOut.append(el("summary", null, t("next.card.testOutput")));
-    testOut.append(el("code", null, (verifyNode.artifacts ?? []).join("\n").slice(0, 800) || "—"));
-    testLine.append(testOut);
-    detail.append(testLine);
-  }
-  const diffNode = stats.find((n) => n.id === "diff-stat") ?? null;
-  if (diffNode) {
-    const files = String((diffNode.artifacts ?? []).join("\n")).split("\n---\n")[0].split("\n").filter((l) => l.trim());   // P-43：数量按行计（投影侧 diff-stat 首条放宽到 4000）
-    const filesWrap = el("div", "nxline nxfiles");
-    filesWrap.append(el("span", null, t("next.card.changedFiles") + " · " + files.length));
-    const list = el("details", "nxfilelist");
-    list.append(el("summary", null, t("next.card.changedFiles")));
-    list.append(el("code", null, files.join("\n").slice(0, 4000)));
-    filesWrap.append(list);
-    detail.append(filesWrap);
-  }
-  if (r.rejectNote) line(detail, "nxline nxreject", t("next.card.lastReject").replace("{note}", r.rejectNote));
-  line(detail, "nxline nxgateeffect", t("next.card.gateEffect"));
-  const note = el("input", "nxnote");
-  note.type = "text";
-  note.placeholder = t("review.notePlaceholder");
-  detail.append(note);
-  const acts = el("div", "nxacts");
-  const rejectBtn = btn(t("review.rejectBtn"), () => go(() => api.runGate(r.id, r.waitingGate, "reject", note.value ?? ""), { announce: t("announce.reject") }));
-  // P-28/D27：要改必须写一句——备注为空时按钮不可点（路由 / 引擎同样拦截，三层防御）
-  const syncReject = () => { rejectBtn.disabled = !String(note.value ?? "").trim(); };
-  note.oninput = syncReject; syncReject();
-  acts.append(
-    btn(t("review.passBtn"), () => go(() => api.runGate(r.id, r.waitingGate, "pass", note.value ?? ""), { announce: t("announce.pass") })),
-    rejectBtn,
-    btn(t("actions.cancelRun"), () => go(() => api.runCancel(r.id, "user"), { announce: t("announce.cancel") })),
-  );
-  detail.append(acts);
-}
-
-// ── 等你看（二）：失败区 ──
-// 搬自 review.mjs 的 failed 分区：错误原文 + 每个失败节点一个「重试该节点」+「取消执行」，A1 照现状搬（新文案是之后 C 那份的事）。
-// 对已失败的执行点「取消执行」有意义：引擎把这次执行标成已取消，阶段回到可再次开工的已分诊（engine.cancelRun → syncStage）。
-function renderFailedDetail(detail, item, ctx) {
-  const { t, api } = ctx;
-  const r = item.run;
-  const c = item.candidate;
-  const go = rowAct(detail, ctx);
-  // C Task 6（design-v2 §21 C-1/C-5）：错误行=码翻人话；原文进「更多」细节（P-40：script-failed 按节点区分文案）
-  const raw = (r.errorDetail ?? null) ?? (r.error ?? null);
-  let human = r.error ? (errorText(r.error, t) ?? t("errors.generic")) : t("errors.generic");
-  if (r.error === "script-failed") {
-    const bad = (r.failedNodeIds ?? [])[0] ?? "";
-    const name = (r.nodeStatuses ?? []).find((n) => n.id === bad)?.name ?? bad;
-    human = /^(verify|test)$/.test(bad) ? t("errors.codes.script-failed") : t("next.fail.scriptOther").replace("{node}", name || bad);
-  }
-  line(detail, "nxline nxerrtext", human).style.color = "color-mix(in srgb,#d1242f 85%,currentColor)";
-  const rawText = String(raw ?? "") !== String(r.error ?? "") ? String(raw ?? "") : (r.nodeStatuses ?? []).map((n) => n.errorDetail ?? n.error).filter(Boolean).join("\n");
-  let more = null;
-  if (rawText) {
-    more = el("details", "nxmore");
-    more.append(el("summary", null, t("actions.more")));
-    more.append(el("code", "nxerrdetail", String(rawText).slice(0, 800)));
-    detail.append(more);
-  }
-  // 三按钮（O20）：额度/限流→晚点再试；次数用完→归已分诊再从头新开（不让主人看到「次数已用完」）；上下文超长重试无用→不出再试一次，主按钮就是我来做
-  const tryAgain = async () => { await api.runRetry(r.id); };   // D84：断点续跑（复用分支/PR，round 重置至多一轮）
-  const quota = r.error === "model-quota" || r.error === "model-rate-limited";
-  const mine = async () => { await api.runCancel(r.id, "handover", "held"); await ctx.startWork?.(c, { t, view: ctx.view, lang: ctx.lang ?? "zh-CN" }); };   // D84：先收掉直线再开工ss（执行留档）→ 开工会话
-  const acts = el("div", "nxacts");
-  if (r.error !== "model-context-overflow") acts.append(btn(quota ? t("next.fail.retryLater") : t("next.fail.retry"), () => go(tryAgain, { announce: t("announce.retry") })));   // A2 D44：操作结果进朗读区
-  acts.append(btn(t("next.fail.mine"), () => go(mine, { announce: t("announce.done") })));
-  acts.append(btn(t("next.fail.drop"), () => go(async () => {
-    await api.runCancel(r.id, "drop", "closed");   // D84：不要了 = stop 终态 closed（关 PR 删分支）；closed 不因新回复回「等你定」
-    const outcome = el("div", "nxoutcome");
-    outcome.append(el("span", null, t("next.fail.dropped")));
-    outcome.append(btn(t("next.card.undo"), () => go(async () => { await api.stage(c.key, "triaged", ""); }, { announce: t("announce.undo") })));   // 撤销：回已分诊并重载
-    detail.insertBefore(outcome, acts);
-    acts.remove();
-    more?.remove();
-  }, { reload: false, announce: t("announce.drop") })));
-  detail.append(acts);
-}
-
-// 折叠行上的一句状态：追加在行尾（candidateRow.mjs 不动）。
-const appendStatus = (rowEl, text) => {
-  if (text) rowEl.append(el("span", "chip nxstatus", text));
-};
-ROW_DECORATORS.decide = (rowEl, item, ctx) => {
-  if (item.run?.cancelReason === "blocked-by-gate") appendStatus(rowEl, ctx.t("next.stopped.row"));   // C Task 6（C-2）
-};
-ROW_DECORATORS.gate = (rowEl, item, ctx) => {
-
-  if (upstreamGone(item.candidate)) { appendStatus(rowEl, ctx.t("sessions.badgeGone")); return; }   // 上游已关闭：行尾不写「待你放行」
-  const waited = formatDuration(item.run.waitingSince && ctx.nowMs ? ctx.nowMs - Date.parse(item.run.waitingSince) : NaN);
-  appendStatus(rowEl, ctx.t("run.status.waiting") + (waited ? " · " + ctx.t("review.waited").replace("{d}", waited) : ""));
-};
-ROW_DECORATORS.failed = (rowEl, item, ctx) => {
-  appendStatus(rowEl, ctx.t("run.status.failed") + (item.run.error ? " · " + String(item.run.error).slice(0, 80) : ""));
-};
-
-DETAIL_RENDERERS.gate = renderGateDetail;
-DETAIL_RENDERERS.failed = renderFailedDetail;
-
-// ── 在做的（一）：它在做 ──
-// 进度一句取自 run 摘要的在途节点（currentNodeIds，按模板节点名显示）；克隆中还没有在途节点，沿用「工作区克隆中」。
-// 会话入口沿用清单行原有的做法：按候选汇总全部执行（新→旧）的会话，逐个「打开 · 节点名」。
-export function progressText(run, t) {
-  const names = (run?.currentNodeIds ?? []).map((id) => run.nodeStatuses?.find((n) => n.id === id)?.name ?? id);
-  if (names.length === 0) return run?.status === "running" ? t("run.workspaceCloning") : "";
-  return t("next.progress").replace("{nodes}", names.join(" / "));
-}
-
-const chip = (host, text) => {
-  host.append(el("span", "chip", text));
-};
-
-function renderRunDetail(detail, item, ctx) {
-  const { t, api, runs = [], openWorkSession } = ctx;
-  const r = item.run;
-  const go = rowAct(detail, ctx);
-  line(detail, "nxline", progressText(r, t));
-  const acts = el("div", "nxacts");
-  const seen = new Set();
-  const runsOf = runs.filter((x) => x.candidateKey === item.candidate.key).sort((x, y) => (x.id < y.id ? 1 : -1));   // run-<epochMs>-…：id 字典序即时间序
-  for (const s of runsOf.flatMap((x) => x.sessions ?? [])) {
-    if (!s?.sessionId || seen.has(s.sessionId)) continue;
-    seen.add(s.sessionId);
-    acts.append(btn(t("sessions.open") + " · " + (s.nodeName ?? s.nodeId), () => { if (!openWorkSession?.(s.sessionId)) chip(acts, t("sessions.badgeMissing")); }));
-  }
-  acts.append(btn(t("next.stop"), () => go(() => api.runCancel(r.id, "user"), { announce: t("announce.cancel") })));
-  detail.append(acts);
-}
-
-// ── 在做的（二）：你在做 ──
-// 没有存活执行、但有活跃的开工会话（candidate.work，即 store.getWorkSession 的活跃行）。
-// 「更多」里一件事：「不做了」先结束会话（/dsh-l/work/end），
-// 再把阶段移到先不做的（/dsh-l/candidate/stage，held）——结束失败就停在第一步，错误行写人话。
-function renderSessionDetail(detail, item, ctx) {
-  const { t, api, openWorkSession } = ctx;
-  const c = item.candidate;
-  const go = rowAct(detail, ctx);
-  const acts = el("div", "nxacts");
-  acts.append(btn(t("next.openTalk"), () => { if (!openWorkSession?.(c.work?.sessionId)) chip(acts, t("sessions.badgeMissing")); }));
-  const more = el("details", "override-box nxmore");
-  more.append(el("summary", null, t("actions.more")));
-  const moreActs = el("div", "nxacts");
-  moreActs.append(
-    btn(t("next.wontDo"), () => go(async () => { await api.workEnd(c.key); await api.stage(c.key, "held", ""); }, { announce: t("announce.drop") })),
-  );
-  more.append(moreActs);
-  detail.append(acts, more);
-}
-
-ROW_DECORATORS.run = (rowEl, item, ctx) => {
-  appendStatus(rowEl, progressText(item.run, ctx.t));
-};
-ROW_DECORATORS.session = (rowEl, item, ctx) => {
-  const ago = item.candidate.work?.createdAt ? formatRelative(Date.parse(item.candidate.work.createdAt), ctx.nowMs) : "";
-  appendStatus(rowEl, ago ? ctx.t("next.openedAgo").replace("{t}", ago) : "");
-};
-
-DETAIL_RENDERERS.run = renderRunDetail;
 DETAIL_RENDERERS.session = renderSessionDetail;
 
 // ── 做完了行上的发版标记 ──
@@ -441,13 +189,6 @@ export function renderDecideDetail(detail, item, ctx) {
   }, { reload: false, announce: verb === "hold" ? t("announce.hold") : t("announce.drop") });   // 先放着 / 不做各读各的句子
   const decide = el("div", "nxdecide nxacts");
   // 「开始」（D66）：开工之后这一块换成一句结果。
-  // C Task 6（C-2/P-22）：被全停的执行——展开区顶部「继续」（免计次重派）
-  if (item.run?.cancelReason === "blocked-by-gate") {
-    const stopped = el("div", "nxline nxstopped");
-    stopped.append(el("span", null, t("next.stopped.row")));
-    stopped.append(btn(t("next.fail.continue"), () => go(() => api.runResume(item.run.id), { announce: t("announce.resumed") })));   // A2 D44：操作结果进朗读区
-    detail.append(stopped);
-  }
   const startCtl = renderStartControl(decide, { c, ctx, onStarted: (node) => { detail.insertBefore(node, decide); decide.remove(); } });
   decide.append(
     startCtl.split,
@@ -598,5 +339,35 @@ function renderStartControl(host, { c, ctx, onStarted }) {
   draw();
   return { split, dir };
 }
+
+// ── 等你看（review）：草稿 PR 开好——链接 · CI 徽标 · 一句提示；转正式 / 关闭都在 GitHub 上做（D69）──
+function renderReviewDetail(detail, item, ctx) {
+  const { t } = ctx;
+  const run = item.run ?? {};
+  const line = el("div", "nxline");
+  const prLink = el("a", "nxorigin", "PR #" + (run.pr?.number ?? "?") + " · " + t("review.openPr"));
+  prLink.href = run.pr?.url ?? "#";
+  prLink.target = "_blank";
+  prLink.rel = "noopener";
+  line.append(prLink);
+  const ciText = { success: t("ci.ok"), failure: t("ci.bad"), pending: t("ci.wait"), none: t("ci.none"), error: t("ci.bad"), stopped: t("ci.wait"), timeout: t("ci.wait") }[run.ci?.state] ?? t("ci.wait");   // 顶层 ci 组
+  line.append(el("span", "chip", "CI " + ciText));
+  detail.append(line);
+  if (run.ci?.log) {
+    const details = el("details", "nxmore");
+    details.append(el("summary", null, t("ci.logMore")));
+    details.append(el("code", "nxerrdetail", String(run.ci.log).slice(0, 4000)));
+    detail.append(details);
+  }
+  detail.append(el("p", "nxline", t("review.hintGitHub")));
+}
+
+DETAIL_RENDERERS.review = renderReviewDetail;
+
+ROW_DECORATORS.review = (rowEl, item, ctx) => {
+  const run = item.run ?? {};
+  const ci = { success: "✓", failure: "✗", pending: "…", none: "—", error: "✗", stopped: "…", timeout: "…" }[run.ci?.state] ?? "…";
+  appendStatus(rowEl, ctx.t("next.review.row").replace("{n}", run.pr?.number ?? "?").replace("{ci}", ci));
+};
 
 DETAIL_RENDERERS.decide = renderDecideDetail;   // 登记：等你定的行从此走新的展开区，不再走旧 rowActions

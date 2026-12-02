@@ -8,7 +8,7 @@ export const sanitizeKey = (key) => String(key ?? "").replace(/[^A-Za-z0-9._-]/g
 // 去重；终态 run 键不进。纯函数无 IO——host.mjs sweeper 由此取 activeKeys，测试直接钉本函数。
 export function sweepActiveKeys({ runs = [], workSessions = [] } = {}) {
   const out = new Set();
-  for (const r of runs) if (r && (r.status === "running" || r.status === "waiting")) out.add(r.candidateKey);
+  for (const r of runs) if (r && (r.status === "building" || r.status === "ci-wait")) out.add(r.key);   // §23：直线形状；review/failed/stopped 的克隆交保留期清扫
   for (const w of workSessions) if (w && w.key) out.add(w.key);
   return [...out];
 }

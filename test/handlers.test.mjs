@@ -5,8 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createStore } from "../src/store.mjs";
 import { makeRunId } from "../src/store.mjs";
-import { loadTemplates } from "../src/workflows/loader.mjs";
-import { makeHandlers, buildTaskPackage } from "../src/handlers.mjs";
+import { makeHandlers } from "../src/handlers.mjs";
 
 const openStore = () => createStore({ filePath: join(mkdtempSync(join(tmpdir(), "dsh-l-h-")), "s.json") });
 const login = (store, account = "o") => store.setAuth({ account, login: account });
@@ -46,26 +45,6 @@ test("postRefresh：单仓失败容错并记 perRepo.error", async () => {
   assert.equal(store.listCandidates().length, 1);
 });
 
-test("getState：暴露 workflow meta（不含 script）与 runs 摘要", async () => {
-  const store = openStore(); seed(store);
-  const catalog = loadTemplates({ dataDir: mkdtempSync(join(tmpdir(), "dsh-l-hwf-")) });
-  const runId = makeRunId();
-  store.createRun({ id: runId, candidateKey: "o/r#issue#1", templateId: "loop-v1",
-    templateRevision: catalog.templates[0].revision,
-    snapshot: { nodes: catalog.templates[0].nodes, edges: [] },
-    nodeStates: { g1: { status: "waiting", attempt: 0, reworkCount: 0, error: null } },
-    status: "waiting", cancelReason: null, createdAt: "T", updatedAt: "T", history: [] });
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, workflowCatalog: catalog });
-  const state = await h.getState();
-  assert.equal(state.workflow.templates[0].id, "loop-v1");
-  assert.ok(state.workflow.templates[0].nodes.every((n) => !("script" in n)));
-  assert.equal(state.runs.length, 1);
-  assert.deepEqual(state.runs[0].currentNodeIds, ["g1"]);
-  // 缺省 catalog：不传 workflowCatalog 时回空结构（host 侧总是传，兜底给直接调用者）
-  const bare = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
-  assert.deepEqual((await bare.getState()).workflow, { templates: [], warnings: [] });
-});
-
 test("putWatch 校验仓名形状", async () => {
   const store = openStore(); login(store);
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
@@ -92,38 +71,6 @@ test("postOverride：人工推翻分诊 by=human，非法值拒绝", async () =>
   assert.equal((await h.postOverride({ key: "o/r#issue#1", validity: "x", urgency: "P0", action: "start" })).error, "invalid triage");
 });
 
-test("闸门：G1 在 gating 或 triaged 可放行；pass→building+任务包；reject→triaged；G2/G3 409", async () => {
-  const store = openStore(); seed(store);
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
-  const early = await h.postGate({ key: "o/r#issue#1", gate: "G1", decision: "pass" });
-  assert.deepEqual([early.error, early.status], ["gate-requires-gating", 409]);
-  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
-  store.setRepoFacts("o/r", { defaultBranch: "trunk", cloneUrl: "git@github.com:o/r.git" });
-  const r = await h.postGate({ key: "o/r#issue#1", gate: "G1", decision: "pass", note: "" });
-  assert.equal(r.taskPackage.kind, "dsh-l.task-package");
-  assert.equal(r.taskPackage.emit.type, "build.requested");
-  assert.equal(r.taskPackage.repo.defaultBranch, "trunk");
-  assert.equal(store.getCandidate("o/r#issue#1").stage, "building");
-  assert.equal((await h.postGate({ key: "o/r#issue#1", gate: "G2", decision: "pass" })).status, 409);
-  // 收敛 M2 Task 11：已分诊不经迁移可直接放行（取消执行后回已分诊，可再次开工）
-  seed(store, 3);
-  await h.postStage({ key: "o/r#issue#3", stage: "triaged" });
-  const r3 = await h.postGate({ key: "o/r#issue#3", gate: "G1", decision: "pass", note: "" });
-  assert.equal(r3.taskPackage.kind, "dsh-l.task-package");
-  assert.equal(store.getCandidate("o/r#issue#3").stage, "building");
-  seed(store, 2);
-  await h.postStage({ key: "o/r#issue#2", stage: "gating" });
-  await h.postGate({ key: "o/r#issue#2", gate: "G1", decision: "reject", note: "不做" });
-  assert.equal(store.getCandidate("o/r#issue#2").stage, "triaged");
-});
-
-test("postStage：building 只能经 G1 进入；未知候选 404", async () => {
-  const store = openStore(); seed(store);
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
-  assert.equal((await h.postStage({ key: "o/r#issue#1", stage: "building" })).error, "invalid stage");
-  assert.equal((await h.postStage({ key: "nope", stage: "held" })).status, 404);
-});
-
 test("putSettings：intervalMinutes 0..1440 整数，变更回调", async () => {
   const store = openStore();
   let changed = 0;
@@ -140,12 +87,6 @@ test("putSettings：并发 1..4 与保留期 1..90 边界", async () => {
   assert.equal((await h.putSettings({ workspaceRetentionDays: 14 })).workspaceRetentionDays, 14);
   assert.equal((await h.putSettings({ engineConcurrency: 5 })).error, "invalid settings");
   assert.equal((await h.putSettings({ workspaceRetentionDays: 0 })).error, "invalid settings");
-});
-
-test("buildTaskPackage 形状", () => {
-  const pkg = buildTaskPackage({ key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", url: "U", triage: null }, null, () => new Date(0));
-  assert.equal(pkg.repo.cloneUrl, "git@github.com:o/r.git");
-  assert.equal(pkg.gate.at, "1970-01-01T00:00:00.000Z");
 });
 
 test("postRefresh：上游已关闭候选回收 + ingestLog 落痕 + state 可回溯", async () => {
@@ -713,136 +654,6 @@ const fakeRunExecutor = () => {
 };
 const drainRun = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
-test("任务包 v2 生产接线（M4 残留落账）：postRunStart 产 v2 包 + runId 先行 + unknown-template 早守卫", async () => {
-  const store = openStore(); login(store); seed(store);
-  const { makeEngine } = await import("../src/engine/engine.mjs");
-  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor: fakeRunExecutor(), concurrencyOf: () => 2 });
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
-  // unknown-template：404 且不动候选（setGate/setStage 未发生）
-  const bad = await h.postRunStart({ key: "o/r#issue#1", templateId: "nope" });
-  assert.match(bad.error, /unknown-template/);
-  assert.equal(store.getCandidate("o/r#issue#1").stage, "gating");
-  assert.equal(store.listRuns().length, 0);
-  // 正常启动：v2 包 + runId 先行（workflow.runId === 返回 runId）
-  const r = await h.postRunStart({ key: "o/r#issue#1" });
-  assert.equal(r.taskPackage.version, 2);
-  assert.equal(r.taskPackage.role.roleId, "loop-builder");
-  assert.equal(r.taskPackage.role.name, "Loop 构建者");
-  assert.equal(r.taskPackage.role.executionPolicy, "auto");
-  assert.equal(r.taskPackage.workflow.runId, r.runId);
-  assert.equal(r.taskPackage.workflow.templateId, "loop-v1");
-  assert.equal(r.taskPackage.workflow.nodeId, "build");
-  assert.ok(r.taskPackage.workflow.templateRevision);
-  // run 落库与包一致；落库包同为 v2
-  assert.equal(store.getRun(r.runId).candidateKey, "o/r#issue#1");
-  assert.equal(store.getCandidate("o/r#issue#1").taskPackage.version, 2);
-});
-test("任务包 v2 生产接线：postGate 别名路由同款 v2（双路由一致，防双轨）", async () => {
-  const store = openStore(); login(store); seed(store);
-  const { makeEngine } = await import("../src/engine/engine.mjs");
-  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor: fakeRunExecutor(), concurrencyOf: () => 2 });
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
-  const r = await h.postGate({ key: "o/r#issue#1", gate: "G1", decision: "pass" });
-  assert.equal(r.taskPackage.version, 2);
-  assert.equal(r.taskPackage.role.roleId, "loop-builder");
-  assert.equal(r.taskPackage.workflow.runId, r.runId);
-  assert.equal(r.taskPackage.workflow.templateId, "loop-v1");
-});
-
-test("run 路由：start 链/409/gate/cancel/retry/engine 缺省 503", async () => {
-  const store = openStore(); login(store); seed(store);
-  store.setRepoFacts("o/r", { defaultBranch: "trunk", cloneUrl: "git@github.com:o/r.git" });
-  const { makeEngine } = await import("../src/engine/engine.mjs");
-  const { makeWorkspace } = await import("../src/engine/workspace.mjs");
-  const { makeExecutor } = await import("../src/engine/executor.mjs");
-  const executor = fakeRunExecutor();
-  const engine = makeEngine({ store, workspace: makeWorkspace({ dataDir: mkdtempSync(join(tmpdir(), "dsh-l-rt-")), execFile: async () => {} }),
-    executor, concurrencyOf: () => 2 });
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  assert.equal((await h.postRunStart({ key: "o/r#issue#1" })).error, "gate-requires-gating");
-  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
-  const r = await h.postRunStart({ key: "o/r#issue#1" });
-  assert.ok(r.runId); assert.equal(r.workspace, "cloning"); assert.equal(r.taskPackage.kind, "dsh-l.task-package");
-  assert.ok(store.getCandidate("o/r#issue#1").taskPackage);   // 评审 R1-16：pkg 落库（引擎读它组装 prompt）
-  assert.equal((await h.postRunStart({ key: "o/r#issue#1" })).error, "run-already-active");
-  await drainRun();
-  executor.inflight.get(r.runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drainRun();
-  executor.inflight.get(r.runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drainRun(); executor.inflight.get(r.runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "3 files changed"] }); await drainRun();   // C Task 5：改动清单节点
-  assert.equal(store.getRun(r.runId).nodeStates.g2.status, "waiting");
-  assert.equal((await h.postRunGate({ runId: r.runId, nodeId: "g2", decision: "pass" })).ok, true);
-  await drainRun();
-  assert.equal((await h.postRunRetry({ runId: r.runId, nodeId: "deliver" })).error, "retry-requires-failed-or-cancelled");   // 评审 R2-2
-  assert.equal((await h.postRunCancel({ runId: r.runId, reason: "test" })).ok, true);
-  assert.equal(store.getCandidate("o/r#issue#1").stage, "triaged");   // 收敛 M2 Task 11：取消后回已分诊
-  const noEngine = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
-  assert.equal((await noEngine.postRunStart({ key: "o/r#issue#1" })).error, "engine-not-wired");
-});
-test("postGate 别名：G1 pass 追加 runId 并创建 run", async () => {
-  const store = openStore(); login(store); seed(store);
-  const { makeEngine } = await import("../src/engine/engine.mjs");
-  const { makeWorkspace } = await import("../src/engine/workspace.mjs");
-  const { makeExecutor } = await import("../src/engine/executor.mjs");
-  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor: fakeRunExecutor(), concurrencyOf: () => 2 });
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
-  const r = await h.postGate({ key: "o/r#issue#1", gate: "G1", decision: "pass", note: "" });
-  assert.ok(r.taskPackage); assert.ok(r.runId);
-  assert.equal(store.getRun(r.runId).nodeStates.g1.status, "succeeded");
-  assert.equal(store.getCandidate("o/r#issue#1").stage, "building");
-});
-
-test("release/confirm：G3 发版确认落痕；非 shipped/重复确认 409", async () => {
-  const store = openStore(); login(store); seed(store);
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
-  assert.equal((await h.postReleaseConfirm({ key: "o/r#issue#1" })).error, "release-requires-shipped");
-  store.setStage("o/r#issue#1", "shipped", "v2");
-  assert.equal((await h.postReleaseConfirm({ key: "o/r#issue#1", note: "0.2.5" })).ok, true);
-  const c = store.getCandidate("o/r#issue#1");
-  assert.ok(c.release.confirmedAt);
-  assert.equal(c.history.at(-1).event, "release.confirmed");
-  assert.equal((await h.postReleaseConfirm({ key: "o/r#issue#1" })).error, "release-already-confirmed");
-});
-
-test("角色三方法：upsert 往返/删除守卫/getRoles 合并列表", async () => {
-  const store = openStore(); login(store); seed(store);
-  const { makeEngine } = await import("../src/engine/engine.mjs");
-  const { makeWorkspace } = await import("../src/engine/workspace.mjs");
-  const { makeExecutor } = await import("../src/engine/executor.mjs");
-  const { LOOP_V1 } = await import("../src/workflows/builtin.mjs");
-  const { BUILTIN_ROLES } = await import("../src/workflows/roles.mjs");
-  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor: fakeRunExecutor(), concurrencyOf: () => 2 });
-  const fakeT = { id: "user-t", nodes: [{ id: "x", type: "agent", roleId: "busy" }], edges: [] };
-  const templates = { [LOOP_V1.id]: LOOP_V1, "user-t": fakeT };
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine, templates });
-  // upsert 往返
-  assert.equal((await h.postRolesUpsert({ role: { id: "my-builder", name: "我的构建", prompt: "p", executionPolicy: "auto" } })).ok, true);
-  assert.equal(store.getRole("my-builder").prompt, "p");
-  // builtin 覆盖层放行删除（评审 R1-4/P9②）：模板引用内置本体，删覆盖层回落内置
-  await h.postRolesUpsert({ role: { id: "loop-builder", name: "覆盖版", prompt: "覆盖 prompt", executionPolicy: "ask" } });
-  assert.equal((await h.postRolesDelete({ id: "loop-builder" })).ok, true);
-  assert.equal(store.getRole("loop-builder"), null);
-  // 自定义角色被模板引用 → 409（评审 P2②/R1-2：引用守卫含位置详情）
-  await h.postRolesUpsert({ role: { id: "busy", name: "被引用", prompt: "p", executionPolicy: "ask" } });
-  assert.match((await h.postRolesDelete({ id: "busy" })).error, /role-in-use: busy/);
-  // 存活 run 快照守卫（评审 R1-2 修正）：snapshot.nodes roleId 在活跃 run 中 → 409
-  store.saveRun({ id: "r-snap", candidateKey: "o/r#issue#1", templateId: "user-t", templateRevision: "x",
-    snapshot: { id: "user-t", nodes: [{ id: "x", type: "agent", roleId: "my-builder" }], edges: [] },
-    nodeStates: { x: { status: "running", attempt: 1, reworkCount: 0, error: null, artifacts: [] } },
-    status: "running", cancelReason: null, createdAt: "T", updatedAt: "T", history: [] });
-  assert.match((await h.postRolesDelete({ id: "my-builder" })).error, /r-snap/);
-  // delete 空闲成功
-  assert.equal((await h.postRolesUpsert({ role: { id: "tmp", name: "临时", prompt: "x", executionPolicy: "ask" } })).ok, true);
-  assert.equal((await h.postRolesDelete({ id: "tmp" })).ok, true);
-  // getRoles 合并单列表 + overridden
-  const roles = await h.getRoles();
-  assert.ok(roles.roles.length >= 4);   // 4 builtin
-  const lb = roles.roles.find((r) => r.id === "loop-builder");
-  assert.equal(lb.overridden, false);
-  assert.equal(lb.builtin, true);
-});
-
 test("feishu 路由：webhook 写入 credentials、测试发送走注入通知器；未装配 503", async () => {
   const store = openStore(); login(store);
   const saved = [];
@@ -890,17 +701,6 @@ test("postWorkStart：未登录 401；stage 非 gating 且无活跃行 409", asy
   assert.equal((await h.postWorkStart({ key: "o/r#issue#1" })).error, "gate-requires-gating");
 });
 
-test("postWorkStart：fresh + 引擎活跃 run → 409 且不动候选", async () => {
-  const store = openStore(); login(store); seed(store);
-  await store.setStage("o/r#issue#1", "gating", "");
-  const engine = { hasAliveRun: () => true, startRun: () => { throw new Error("startRun-must-not-be-called"); } };
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine, startWork: fakeStartWork(), home: wsHome(), stat: () => null });
-  const r = await h.postWorkStart({ key: "o/r#issue#1" });
-  assert.equal(r.error, "run-already-active");
-  assert.equal(store.getCandidate("o/r#issue#1").stage, "gating");
-  assert.equal(store.getCandidate("o/r#issue#1").gates.G1, null);
-});
-
 test("postWorkStart：fresh + local 未命中 → 422 早守卫（G1 不记账）", async () => {
   const store = openStore(); login(store); seed(store);
   await store.setStage("o/r#issue#1", "gating", "");
@@ -914,20 +714,16 @@ test("postWorkStart：fresh + local 未命中 → 422 早守卫（G1 不记账�
 test("postWorkStart：fresh 成功 → G1 记账 + building + startWork 收 cwd + 响应含包；engine.startRun 未被调", async () => {
   const store = openStore(); login(store); seed(store);
   store.setRepoFacts("o/r", { defaultBranch: "trunk", cloneUrl: "git@github.com:o/r.git" });
-  await store.setStage("o/r#issue#1", "gating", "");
-  let startRunCalled = false;
-  const engine = { hasAliveRun: () => false, startRun: () => { startRunCalled = true; } };
+  await store.setStage("o/r#issue#1", "triaged", "");
+  const runner = { start: async () => { throw new Error("should not be called"); }, alive: () => null };
   const home = wsHome();
   const sw = fakeStartWork();
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine, startWork: sw, home, stat: () => ({ isDirectory: () => true }) });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, runner, startWork: sw, home, stat: () => ({ isDirectory: () => true }) });
   const r = await h.postWorkStart({ key: "o/r#issue#1" });
   assert.equal(r.ok, true);
   assert.equal(r.sessionId, "dsh-l:work-new");
   assert.equal(r.reused, false);
-  assert.equal(r.taskPackage.kind, "dsh-l.task-package");
-  assert.equal(store.getCandidate("o/r#issue#1").gates.G1.decision, "pass");
   assert.equal(store.getCandidate("o/r#issue#1").stage, "building");
-  assert.equal(startRunCalled, false);
   assert.equal(sw._calls.length, 1);
   assert.equal(sw._calls[0].params.key, "o/r#issue#1");
   assert.equal(sw._calls[0].params.cwd, join(home, "workspace", "r"));
@@ -946,22 +742,6 @@ test("postWorkStart：reuse 活跃行同 cwd（无 cwd 入参）→ 200 reused �
   assert.equal(r.taskPackage, null);
   assert.equal(sw._calls.length, 0);
   assert.equal(store.getCandidate("o/r#issue#1").gates.G1, null);
-});
-
-test("postWorkStart：another 需 G1 pass；G1-pass+building → 200 新会话含包；不重复记账", async () => {
-  const store = openStore(); login(store); seed(store);
-  store.setRepoFacts("o/r", { defaultBranch: "trunk", cloneUrl: "git@github.com:o/r.git" });
-  await store.setStage("o/r#issue#1", "building", "G1 pass");
-  const sw = fakeStartWork();
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: sw, home: wsHome(), stat: () => ({ isDirectory: () => true }) });
-  assert.equal((await h.postWorkStart({ key: "o/r#issue#1", another: true })).error, "gate-requires-gating");
-  store.setGate("o/r#issue#1", "G1", "pass", "", null, "workbench-ui");
-  const r = await h.postWorkStart({ key: "o/r#issue#1", another: true });
-  assert.equal(r.ok, true);
-  assert.equal(r.reused, false);
-  assert.equal(r.taskPackage.kind, "dsh-l.task-package");
-  assert.equal(sw._calls[0].params.another, true);
-  assert.ok(store.getCandidate("o/r#issue#1").history.filter((h2) => h2.event === "gate.G1").length >= 1);
 });
 
 test("postWorkStart：managed 通道 → ensure 分支命名 + startWork 收托管目录", async () => {
@@ -993,39 +773,6 @@ test("postWorkStart：managed 通道 → startWork 收 headerCwd = sessionRoot�
   const h2 = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: sw2, home: wsHome(), stat: () => ({ isDirectory: () => true }), sessionRoot: "/data/workspaces" });
   assert.equal((await h2.postWorkStart({ key: "o/r#issue#2" })).ok, true);
   assert.equal("headerCwd" in sw2._calls[0].params, false);
-});
-
-test("postRunStart / postGate：PR 候选 G1 pass → 409 engine-issue-only，零记账零 run", async () => {
-  const store = openStore(); login(store);
-  store.upsertCandidates([{ repo: "o/r", type: "pull", number: 9, title: "pr", author: "a", labels: [], createdAt: "2026-11-01T00:00:00Z", updatedAt: "T", url: "U", meta: {}, pull: { draft: false, headRef: "b" }, bodyExcerpt: "" }]);
-  await store.setStage("o/r#pull#9", "gating", "");
-  let starts = 0;
-  // postRunStart 在守卫之前先调 hasAliveRun——桩必须带它（评审 R3-03）
-  const engine = { hasAliveRun: () => false, startRun: () => { starts++; return { runId: "run-x" }; } };
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  const r1 = await h.postRunStart({ key: "o/r#pull#9" });
-  assert.deepEqual([r1.error, r1.status], ["engine-issue-only", 409]);
-  const r2 = await h.postGate({ key: "o/r#pull#9", gate: "G1", decision: "pass" });
-  assert.deepEqual([r2.error, r2.status], ["engine-issue-only", 409]);
-  const c = store.getCandidate("o/r#pull#9");
-  assert.equal(c.stage, "gating"); assert.equal(c.gates.G1, null); assert.equal(starts, 0);
-});
-
-test("postWorkStart：another+managed+引擎活跃 → 409；another+local+引擎活跃 → 放行", async () => {
-  const store = openStore(); login(store); seed(store);
-  store.setRepoFacts("o/r", { defaultBranch: "trunk", cloneUrl: "git@github.com:o/r.git" });
-  await store.setStage("o/r#issue#1", "building", "G1 pass");
-  store.setGate("o/r#issue#1", "G1", "pass", "", null, "workbench-ui");
-  const engine = { hasAliveRun: () => true };
-  const hw = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine, startWork: fakeStartWork(), workspace: { ensure: async () => ({ dir: "/m" }) }, home: wsHome(), stat: () => null });
-  const blocked = await hw.postWorkStart({ key: "o/r#issue#1", another: true, workspace: "managed" });
-  assert.equal(blocked.error, "run-already-active");
-  const home = wsHome();
-  const sw2 = fakeStartWork();
-  const hl = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine, startWork: sw2, home, stat: () => ({ isDirectory: () => true }) });
-  const ok = await hl.postWorkStart({ key: "o/r#issue#1", another: true });
-  assert.equal(ok.error, undefined);
-  assert.equal(sw2._calls[0].params.another, true);
 });
 
 test("getState：候选 digest 并入 work 摘要（有活跃行/无活跃行两态）", async () => {
@@ -1118,28 +865,27 @@ test("workspace-status：repo+dirty+branch / 非 repo / 不存在 / 相对路径
 
 // ---- 开工会话（Work Session）Task 11：work/sessions 聚合路由（run 行 sessionId = currentNodeIds 序首个非空） ----
 
-test("getWorkSessions：work 行（含另开历史）∪ run 行（sessionId 选取规则 + 缺失 null）+ 候选摘要", async () => {
+test("getWorkSessions：work 行 ∪ run 行（直线形状投影）+ 候选摘要", async () => {
   const store = openStore(); login(store); seed(store, 1); seed(store, 2);
   store.appendWorkSession("o/r#issue#1", { sessionId: "dsh-l:work-a", cwd: "/w/a", approvalPolicy: null, createdAt: "t1", updatedAt: "t1" });
   store.appendWorkSession("o/r#issue#1", { sessionId: "dsh-l:work-b", cwd: "/w/b", approvalPolicy: "never", createdAt: "t2", updatedAt: "t2" });
-  store.createRun({ id: "run-1", candidateKey: "o/r#issue#2", templateId: "loop-v1", templateRevision: 1, snapshot: { nodes: [], edges: [] },
-    nodeStates: { a: { status: "succeeded", attempt: 1 }, b: { status: "running", attempt: 1, sessionId: "dsh-l:run:run-1:b:1" } },
-    status: "running", cancelReason: null, currentNodeIds: ["b", "a"], createdAt: "t", updatedAt: "t", history: [] });
-  store.createRun({ id: "run-2", candidateKey: "o/r#issue#1", templateId: "loop-v1", templateRevision: 1, snapshot: { nodes: [], edges: [] },
-    nodeStates: { a: { status: "pending", attempt: 0 } }, status: "failed", cancelReason: null, currentNodeIds: ["a"], createdAt: "t", updatedAt: "t", history: [] });
+  const r1 = store.startAttempt({ key: "o/r#issue#2", repo: "o/r", branch: "dsh-l/issue-2" });
+  store.patchRun(r1.id, { status: "review", pr: { number: 7, url: "u7", state: "open" }, ci: { state: "success" } });
+  const r2a = store.startAttempt({ key: "o/r#issue#1", repo: "o/r", branch: "dsh-l/issue-1" });
+  store.patchRun(r2a.id, { status: "failed", ci: { state: "failure", log: "boom" } });
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
   const r = await h.getWorkSessions();
   const workA = r.items.find((x) => x.kind === "work" && x.sessionId === "dsh-l:work-a");
   const workB = r.items.find((x) => x.kind === "work" && x.sessionId === "dsh-l:work-b");
   assert.ok(workA && workB, "另开历史行都在");
   assert.equal(workB.cwd, "/w/b");
-  assert.equal(workB.approvalPolicy, "never");
   assert.equal(workB.candidate.title, "t");
-  assert.equal(workB.candidate.stage, "inbox");
-  const run1 = r.items.find((x) => x.kind === "run" && x.runId === "run-1");
-  assert.equal(run1.sessionId, "dsh-l:run:run-1:b:1", "currentNodeIds 序首个非空");
-  const run2 = r.items.find((x) => x.kind === "run" && x.runId === "run-2");
-  assert.equal(run2.sessionId, null, "全空降级 null");
+  const run1 = r.items.find((x) => x.kind === "run" && x.runId === r1.id);
+  assert.ok(run1, "review 行在场");
+  assert.equal(run1.status, "review");
+  assert.equal(run1.pr.number, 7);
+  assert.equal(run1.candidate.stage, "inbox");   // store 不代写 stage——runner 才写
+  const run2 = r.items.find((x) => x.kind === "run" && x.runId === r2a.id);
   assert.equal(run2.candidate.title, "t");
 });
 
@@ -1240,21 +986,6 @@ test("postWorkStart：显式 cwd 落在托管根（sessionRoot）下 → 409 man
   assert.equal(ok.ok, true, "同前缀非托管根不误判");
 });
 
-test("postRunGate：PR 候选的 run 放行 → 409 engine-issue-only（引擎只服务 issue 的补全，评审 I6）", async () => {
-  const store = openStore(); login(store);
-  store.upsertCandidates([{ repo: "o/r", type: "pull", number: 9, title: "pr", author: "a", labels: [], createdAt: "2026-11-01T00:00:00Z", updatedAt: "T", url: "U", meta: {}, pull: { draft: false, headRef: "b" }, bodyExcerpt: "" }]);
-  await store.setStage("o/r#pull#9", "gating", "");
-  const applied = [];
-  // 存量 PR run：在 store 里真实建一条归属 PR 候选的 waiting run（早于「引擎只服务 issue」的例外）；引擎桩不带任何查询方法，
-  // 守卫必须靠 store 生效——靠桩上的假方法过测试的守卫在生产里不拦。
-  store.createRun({ id: "run-x", candidateKey: "o/r#pull#9", templateId: "loop-v1", templateRevision: "r1", snapshot: { nodes: [], edges: [] },
-    nodeStates: {}, status: "waiting", waitingGate: "g2", cancelReason: null, createdAt: "2026-11-22T00:00:00Z", updatedAt: "2026-11-22T00:00:00Z", history: [] });
-  const engine = { applyGateDecision: (...a) => { applied.push(a); } };
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  const r = await h.postRunGate({ runId: "run-x", nodeId: "g2", decision: "pass" });
-  assert.deepEqual([r.error, r.status], ["engine-issue-only", 409]);
-  assert.equal(applied.length, 0, "不触达引擎");
-});
   test("postRefresh：未合并的交付 PR 已关闭 → delivery.closed 回填；已终态的交付不再查 getPr（收敛收口 C1）", async () => {
     const store = openStore(); login(store);
     store.setWatch(["o/good"]);
@@ -1359,96 +1090,7 @@ test("postSettingsWorkdir：改某仓库目录记忆、null 删除；repo 形态
   assert.equal((await h.postSettingsWorkdir({ repo: "o/r" })).error, "invalid cwd");
 });
 // ---- C 计划 Task 3：驳回备注通路（design-v2 §21 C-3）——body.note 要到引擎、落 run.rejectNote 与 history ----
-test("postRunGate：备注作第五参传给引擎；空白驳回路由层 400 gate-note-required 不触达引擎（P-28 路由层）", async () => {
-  const store = openStore(); login(store); seed(store);
-  store.upsertCandidates([{ repo: "o/r", type: "issue", number: 3, title: "t3", author: "a", labels: [], createdAt: "2026-11-01T00:00:00Z", updatedAt: "T", url: "U", meta: {}, pull: null, bodyExcerpt: "" }]);
-  store.createRun({ id: "run-c3", candidateKey: "o/r#issue#3", templateId: "loop-v1", templateRevision: "r", snapshot: { nodes: [], edges: [] },
-    nodeStates: {}, status: "waiting", waitingGate: "g2", cancelReason: null, createdAt: "2026-11-22T00:00:00Z", updatedAt: "2026-11-22T00:00:00Z", history: [] });
-  const applied = [];
-  const engine = { applyGateDecision: (...a) => { applied.push(a); return { ok: true }; } };
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  assert.deepEqual((await h.postRunGate({ runId: "run-c3", nodeId: "g2", decision: "reject", note: "  " })).error, "gate-note-required", "空白驳回：路由层拦");
-  assert.deepEqual((await h.postRunGate({ runId: "run-c3", nodeId: "g2", decision: "reject" })).error, "gate-note-required", "没带备注：路由层拦");
-  assert.equal(applied.length, 0, "两次都没触达引擎");
-  assert.equal((await h.postRunGate({ runId: "run-c3", nodeId: "g2", decision: "reject", note: "把日志打全" })).ok, true);
-  assert.deepEqual(applied[0], ["run-c3", "g2", "reject", null, "把日志打全"], "note 作第五参到引擎");
-});
-
-test("postRunGate 真引擎链：停在 G2 时驳回 → 备注落 run.rejectNote 与 history；pass 清掉（C-3）", async () => {
-  const store = openStore(); login(store); seed(store);
-  const { makeEngine } = await import("../src/engine/engine.mjs");
-  const executor = fakeRunExecutor();
-  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor, concurrencyOf: () => 2 });
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
-  const r = await h.postRunStart({ key: "o/r#issue#1" });
-  await drainRun();
-  executor.inflight.get(r.runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drainRun();
-  executor.inflight.get(r.runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drainRun(); executor.inflight.get(r.runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "3 files changed"] }); await drainRun();   // C Task 5：改动清单节点
-  assert.equal(store.getRun(r.runId).nodeStates.g2.status, "waiting", "build、verify 放行后停在 G2");
-  assert.equal((await h.postRunGate({ runId: r.runId, nodeId: "g2", decision: "reject", note: "把日志打全" })).ok, true);
-  await drainRun();
-  const run = store.getRun(r.runId);
-  assert.equal(run.rejectNote, "把日志打全", "rejectNote 落 run（卡片回显 + 下一轮构建反馈的数据源）");
-  assert.ok(run.history.some((x) => x.event === "gate.reject" && x.detail.includes("note:把日志打全")), "history 留痕带备注");
-  executor.inflight.get(r.runId + ":build").resolve({ ok: true, error: null, artifacts: [] }); await drainRun();
-  executor.inflight.get(r.runId + ":verify").resolve({ ok: true, error: null, artifacts: [] }); await drainRun(); executor.inflight.get(r.runId + ":diff-stat").resolve({ ok: true, error: null, artifacts: ["src/a.ts M", "3 files changed"] }); await drainRun();   // C Task 5：改动清单节点
-  assert.equal(store.getRun(r.runId).nodeStates.g2.status, "waiting", "回炉后再到 G2");
-  assert.equal((await h.postRunGate({ runId: r.runId, nodeId: "g2", decision: "pass", note: "LGTM" })).ok, true);
-  assert.equal(store.getRun(r.runId).rejectNote, null, "pass 清掉已消费的驳回反馈");
-  assert.ok(store.getRun(r.runId).history.some((x) => x.event === "gate.pass" && x.detail.includes("note:LGTM")), "pass 的备注也留痕");
-});
 // ---- C 计划 Task 6（P-24/P-22）：dismiss 路由、终态守卫、resume 路由 ----
-test("postRunDismiss：收掉失败执行——currentRunId 清空、阶段回已分诊、历史 run.dismissed；执行记录逐字段不变（P-24）", async () => {
-  const store = openStore(); login(store); seed(store);
-  const { makeEngine } = await import("../src/engine/engine.mjs");
-  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor: fakeRunExecutor(), concurrencyOf: () => 2 });
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
-  const r = await h.postRunStart({ key: "o/r#issue#1" });
-  const before = store.getRun(r.runId);
-  store.saveRun({ ...before, status: "failed", nodeStates: { ...before.nodeStates, build: { status: "failed", error: "script-failed", errorDetail: "x", attempt: 2, reworkCount: 0 } } });
-  const failed = store.getRun(r.runId);
-  store.setStage("o/r#issue#1", "held", "");
-  assert.equal((await h.postRunDismiss({ key: "o/r#issue#1", runId: r.runId })).ok, true);
-  const c = store.getCandidate("o/r#issue#1");
-  assert.deepEqual([c.currentRunId, c.stage], [null, "triaged"], "指针清空、回已分诊");
-  assert.equal(c.history.at(-1).event, "run.dismissed");
-  assert.deepEqual(store.getRun(r.runId), failed, "执行记录逐字段不变（留档，不被 cancelled 改写）");
-  assert.equal((await h.postRunDismiss({ key: "o/r#ghost#issue#9", runId: r.runId })).error, "candidate-not-found");
-  assert.equal((await h.postRunDismiss({ key: "o/r#issue#1", runId: "run-nope" })).status, 404);
-});
-
-test("postRunCancel：对已失败的执行取消 → 409 run-already-terminal（P-24 终态守卫；收掉失败走 dismiss）", async () => {
-  const store = openStore(); login(store); seed(store);
-  const { makeEngine } = await import("../src/engine/engine.mjs");
-  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor: fakeRunExecutor(), concurrencyOf: () => 2 });
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
-  const r = await h.postRunStart({ key: "o/r#issue#1" });
-  store.saveRun({ ...store.getRun(r.runId), status: "failed" });
-  assert.deepEqual(await h.postRunCancel({ runId: r.runId, reason: "user" }), { error: "run-already-terminal", status: 409 });
-  assert.equal(store.getRun(r.runId).status, "failed");
-});
-
-test("postRunResume：被全停连带取消的执行「继续」→ ok、run 回 running、重派在途；running 的 run 不可再 resume（P-22）", async () => {
-  const store = openStore(); login(store); seed(store); seed(store, 2);
-  const { makeEngine } = await import("../src/engine/engine.mjs");
-  const executor = fakeRunExecutor();
-  const engine = makeEngine({ store, workspace: fakeRunWorkspace(), executor, concurrencyOf: () => 2 });
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine });
-  await h.postStage({ key: "o/r#issue#1", stage: "gating" });
-  await h.postStage({ key: "o/r#issue#2", stage: "gating" });
-  const r1 = await h.postRunStart({ key: "o/r#issue#1" });
-  const r2 = await h.postRunStart({ key: "o/r#issue#2" });
-  await drainRun();
-  engine.blockByGate(r1.runId, "build", "blocked-by-gate"); await drainRun();
-  assert.equal(store.getRun(r2.runId).cancelReason, "blocked-by-gate", "连带取消");
-  assert.equal((await h.postRunResume({ runId: r2.runId })).ok, true);
-  assert.equal(store.getRun(r2.runId).status, "running");
-  assert.ok(executor.inflight.has(r2.runId + ":build"), "重派在途");
-  assert.equal((await h.postRunResume({ runId: r2.runId })).error, "resume-requires-blocked-cancelled");
-});
 // ---- C 计划 Task 8：putSettings noticeLang 校验（C-6）----
 test("putSettings noticeLang：null / zh-CN / en 接受，其它拒绝", async () => {
   const store = openStore(); login(store);
