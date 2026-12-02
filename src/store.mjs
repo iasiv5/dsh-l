@@ -223,7 +223,7 @@ export function createStore({ filePath, now = () => new Date() }) {
     startAttempt({ key, repo, branch }) {
       const c = need(key);
       const id = makeRunId(now);
-      doc.runs[id] = { id, key, repo, branch, pr: null, ci: null, status: "building", rounds: 0, startedAt: now().toISOString(), history: [] };
+      doc.runs[id] = { id, key, repo, branch, pr: null, ci: null, sha: null, status: "building", rounds: 0, startedAt: now().toISOString(), history: [] };
       c.currentRunId = id;
       touch(c, "run.created", id);
       persist();

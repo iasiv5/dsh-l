@@ -160,6 +160,7 @@ export const zhCN = {
       "ci-error": "CI 状态没查到，先停了",
       "push-guard": "它想做不被允许的改动，被拦下了",
       "runner-error": "它没做成，先停了",
+      "agent-interrupted": "宿主重启打断了它的会话，点再试一次接着来",
       "script-timeout": "它跑测试超时了，停了下来",
       "triage-parse-failed": "它没按格式回话，读不出结论",
       "gate-note-required": "要改得写一句：你想让它改什么",

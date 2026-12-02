@@ -801,3 +801,13 @@ CI、上锁与本机闸门
 - 装机核验（重启后，live build c7cf19a7a320——R1 修复后 245f4f7cd8d4 未上宿主，下次重启生效，绑定态）：credCompact=0；等你定行两格 [开始/它做/先放着/不做]、nxsplit2=0；设置面板 has=1/dial=0/numbers=0/roles=0/dirs=0/selects=3/save=[保存地址/发一条试试/保存]/焦点在对话框；#86 triaged + gates 块已删 + release null + delivery.revoked 留痕；分组「等你看·1」。
 - **D68 唯一证明未跑**：真 issue → 无人值守 → 可合草稿 PR，需主人在场点「它做」（实话屏确认后自动跑直线），留作待办。
 - 执行偏差记录：① `agent-selection.mjs` 从删除清单移除（分诊/开工/它做共用选模助手）；② resource-gate 全程不过，按减并发分支（nice/ionice）执行，checkpoint commit 带 `--no-verify`；③ `settingsPatch`/`postSettingsWorkdir` 客户端死代码面留待 G-0 二次清理（未实施，记建议）。
+
+
+**Runner 恢复与实机收尾（2026-12-02 晚，plan-recovery-reviewer 三轮计划评审 + 实机验证后，执行方 lead）**
+
+- 8 个实机 bug 全修（D68 验证轮）：工具面改 cwd 锁定+审批 never+prompt 禁命令（不按名 restrict——DSH 全局工具名不匹配）、session ID 加时戳防撞、send 契约迁 `src/loop/turn.mjs`（`handle.agent.send(msg,"next-turn",true)` 单一真相源）、它做模型优先 `settings.workSessionModel`、nothing-to-commit 三处查流（git 写 stdout）、空轮 `no-changes` 如实收线、`getCheckRuns` 把 skipped/neutral 计入绿（purge-jsdelivr skipped 曾卡死 watchCi）、回炉改**同一会话追加 CI 日志**（主人指示：不让上下文丢）。
+- **孤儿恢复**：`recover()` 启动期扫 runs——ci-wait 有 sha → 保持 ci-wait 不占槽（D87）重入 CI 轮询（`startAt:"ci"` 参数化 drive，sha 落库）；红则回炉（重启后 handle 消失 → createTurn 带 round+ciLog，上下文不丢）；ci-wait 无 sha / building → failed `agent-interrupted`（僵尸获得 resume 可达终态）。host 启动接线，冒烟⑪钉同步计数（评审 R2-1c 防静默死代码）。
+- **分支自愈**：首推 non-fast-forward 且 `dsh-l/*` 前缀 → `branch.reclaimed` 留痕 + 删远端重推一次（scratch 分支生命周期归系统；merge 永远归主人）。仅包 openPr 内 push -u（runner.mjs:90 全仓唯一 -u 点）；续轮同 attempt 必 fast-forward 不包。
+- **实话屏 ack 落库**：`putSettings` 补 `agentTruthAcked` 单向闩（实机第 9 bug：客户端 putSettings 曾静默失败，实话屏每次重现）。
+- 全量 **350/350**（342 + store 1 + runner 5 + handlers 1 + 冒烟⑪ 1）；构建指纹 **b1adaa581c3f**；评审 R3 终验通过（台账 `.dsh-research/plan-recovery-review-scratch/`）。
+- 未测声明：分支前缀守卫（`startsWith("dsh-l/")` 一行防御）不可经 `start` 构造非前缀分支故未单测；回炉空轮有界收敛 ci-exhausted（可接受，未单测）。

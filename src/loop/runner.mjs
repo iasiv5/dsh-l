@@ -27,11 +27,11 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
   // agent 一轮：会话号 dsh-l:it:<runId>:r<round>；工具在 host 侧 setup 收紧（四件文件工具 + guard 兜底），
   // cwd 由 host 侧 workingDirectory.set 锁定。发 prompt、等回合终态、取末条 assistant 文本（executor.mjs 的等待手法）。
   // 首轮：创建会话 + 发初始 prompt；返回 { handle, sessionId, last }
-  async function createTurn(run, c, dir, body, round) {
+  async function createTurn(run, c, dir, body, round, ciLog = null) {
     const sessionId = "dsh-l:it:" + run.id + ":r" + round + ":" + Date.now().toString(36);
     const handle = await world.createAgent(sessionId, { cwd: dir, model: null });
     world.attach?.(sessionId);
-    const prompt = buildPrompt(c, body, round, null);
+    const prompt = buildPrompt(c, body, round, ciLog);   // 回炉（重启后 handle 消失走 createTurn）也带 CI 日志（评审 R3-1）
     const msg = world.userMessage(prompt);
     const last = await driveAgentTurn(world, sessionId, handle, msg);
     return { handle, sessionId, last: String(last ?? "").trim() };
@@ -86,8 +86,19 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     return base;
   }
 
-  async function openPr({ dir, branch, c, summary }) {
-    await sh("git", ["push", "-u", "origin", branch], dir);   // 不 --force、不推标签
+  async function openPr({ dir, branch, c, summary, run }) {
+    try {
+      await sh("git", ["push", "-u", "origin", branch], dir);   // 不 --force、不推标签
+    } catch (e) {
+      // 分支自愈（评审 R3-4：R2 场景只打在首推——pr create 之前，不触碰 run.pr 状态机；续轮同 attempt 必 fast-forward 不包）：
+      // 远端残留上一轮 dsh-l/* 分支 → non-fast-forward（真 git 双形态 "(non-fast-forward)"/"(fetch first)" 均含 rejected）。
+      // scratch 分支生命周期归系统；merge 永远归主人（ADR-0004 不动）。非 dsh-l 前缀照旧抛。
+      const blob = String(e?.stderr ?? "") + String(e?.stdout ?? "") + String(e?.message ?? "");
+      if (!/non-fast-forward|rejected|fetch first/i.test(blob) || !branch.startsWith("dsh-l/")) throw e;
+      if (run) log(run.id, "branch.reclaimed", branch + "（远端是上一轮遗留，收回重推）");
+      await sh("git", ["push", "origin", "--delete", branch], dir).catch(() => {});   // 远端可能已没了
+      await sh("git", ["push", "-u", "origin", branch], dir);
+    }
     const body = ["自动草稿，维护者还没看过", "", summary || ("为 " + c.repo + "#" + c.number + " 的自动尝试。"), "", "它只在一份托管克隆里改了文件，没有在本机运行任何代码。"].join("\n");
     const out = (await sh(ghBin, ["pr", "create", "--draft", "--head", branch, "--title", c.title, "--body", body, "--repo", c.repo], dir)).stdout;
     const m = /https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/(\d+)/.exec(out);
@@ -137,7 +148,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     return { run };
   }
 
-  async function drive(run, c, resumed = false) {
+  async function drive(run, c, resumed = false, startAt = "agent", sha0 = null) {
     try {
       const { dir } = await workspace.ensure({ key: run.key, repo: run.repo, branch: run.branch });
       const body = await provider.getIssueBody({ repo: run.repo, number: candidateNumber(run.key), token: await token(), fetch: doFetch }).catch(() => null);   // 拉不到回落 excerpt（prompt 已写 fallback）
@@ -145,15 +156,17 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
       let sessionId = null;
       let round = resumed ? Math.min(run.rounds, MAX_ROUNDS) : 1;   // R1-15：续跑 round 从 MAX_ROUNDS 起——再红即 failed，至多 1 轮修复机会
       let lastFailLog = resumed ? (run.ci?.log ?? null) : null;   // 回炉日志随轮次贯穿（R3 复核发现的丢日志缺陷：ci-wait 补丁会覆写 run.ci）
+      let sha = sha0;   // 恢复路径携带的已推 sha（评审 R2：孤儿恢复地基）
       for (;;) {
         if (stopped.has(run.id)) return;   // R1-11：循环头复查（含首轮——stop 早于首个 PR 就不会再开）
-        store.patchRun(run.id, { rounds: round, status: "building" });
-        let last;
-        if (!handle) {
-          ({ handle, sessionId, last } = await createTurn(run, c, dir, body, round));
-        } else {
-          last = await continueTurn(handle, sessionId, c, round, lastFailLog);
-        }
+        if (startAt === "agent") {
+          store.patchRun(run.id, { rounds: round, status: "building" });   // 评审 R3-2：building patch 归 agent 段——startAt:"ci" 不翻状态（D87 不占槽）
+          let last;
+          if (!handle) {
+            ({ handle, sessionId, last } = await createTurn(run, c, dir, body, round, lastFailLog));
+          } else {
+            last = await continueTurn(handle, sessionId, c, round, lastFailLog);
+          }
         const msg = lastLine(last);
         await sh("git", ["add", "-A"], dir);
         let empty = false;
@@ -176,7 +189,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
         if (stopped.has(run.id)) return;   // R1-11：push 前复查（三处承诺的第三处）
         const base = await assertPushable(dir, run.branch);
         if (!run.pr) {
-          const pr = await openPr({ dir, branch: run.branch, c, summary: summaryOf(last) });
+          const pr = await openPr({ dir, branch: run.branch, c, summary: summaryOf(last), run });
           store.patchRun(run.id, { pr });
           store.setDelivery(run.key, { prNumber: pr.number, prUrl: pr.url, merged: false, mergedAt: null }, "delivery.pr");   // R1-5：进对账集（merged→shipped / closed→triaged / CI 徽标全靠它）
           log(run.id, "pr.opened", "draft #" + pr.number);
@@ -184,8 +197,10 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
           await sh("git", ["push", "origin", run.branch], dir);
           log(run.id, "round.pushed", "round " + round);
         }
-        const sha = (await sh("git", ["rev-parse", "HEAD"], dir)).stdout.trim();
-        store.patchRun(run.id, { ci: { state: "pending", log: lastFailLog }, status: "ci-wait" });   // D87：等待不占并发槽（listBuilding 只数 building）
+        sha = (await sh("git", ["rev-parse", "HEAD"], dir)).stdout.trim();
+        }
+        startAt = "agent";   // 后续迭代（回炉）都从 agent 段走
+        store.patchRun(run.id, { sha, ci: { state: "pending", log: lastFailLog }, status: "ci-wait" });   // D87：等待不占并发槽；sha 落库（恢复地基）（listBuilding 只数 building）
         const ci = await watchCi({ repo: run.repo, sha, runId: run.id });
         if (ci.state === "stopped") return;   // R1-11：已停，stop 自己收尾
         store.patchRun(run.id, { status: "building", ci: { state: ci.state, log: ci.detail ?? lastFailLog } });
@@ -256,6 +271,31 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     return { ok: true };
   }
 
-  return { start, resume, stop, alive, listBuilding };
+  // 孤儿恢复（§23 补；评审 R1-R3 三轮）：启动期扫 runs。
+  // ci-wait 有 sha → 保持 ci-wait（D87 不占槽）重入 CI 轮询（startAt:"ci"，sha 走库里的）；红则回炉（无 handle → createTurn 带 round+ciLog）。
+  // ci-wait 无 sha / building → 如实收线 failed "agent-interrupted"（僵尸获得 resume 可达终态，评审 R1-2），不 emit（启动期通知轰炸无益）。
+  function recover() {
+    let resumed = 0, interrupted = 0;
+    for (const r of store.listRuns()) {
+      if (stopped.has(r.id)) continue;
+      if (r.status === "ci-wait" && r.sha) {
+        const c = store.getCandidate(r.key);
+        if (!c) {   // 候选已不在（被回收等）：按中断收线
+          store.patchRun(r.id, { status: "failed", error: "agent-interrupted" });
+          interrupted += 1;
+          continue;
+        }
+        resumed += 1;
+        drive(r, c, true, "ci", r.sha).catch(() => {});   // fire-and-forget：与 start 同源
+      } else if (r.status === "ci-wait" || r.status === "building") {
+        store.patchRun(r.id, { status: "failed", error: "agent-interrupted" });
+        store.setStage(r.key, "building", "宿主重启打断了它的执行，点再试一次接着来");
+        interrupted += 1;   // 评审 R2-3#3①：计入 interrupted——否则 T4 日志条件在此分支命中时静默不打日志
+      }   // stopped/failed/review：终态跳过（评审 R2-3#3② 同理不 emit）
+    }
+    return { resumed, interrupted };
+  }
+
+  return { start, resume, stop, alive, listBuilding, recover };
 }
 

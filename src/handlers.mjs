@@ -658,6 +658,9 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
         if (v !== null && v !== "zh-CN" && v !== "en") return fail("invalid settings");
         patch.noticeLang = v;
       }
+      if (body && body.agentTruthAcked === true) {
+        patch.agentTruthAcked = true;   // 单向闩：只进不退（§23 D80 知情确认一次性；评审 R3——客户端 putSettings 曾静默失败）
+      }
       if (Object.keys(patch).length === 0) return fail("invalid settings");
       store.setSettings(patch);
       onSettingsChange(store.getSettings());

@@ -158,7 +158,13 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     token: () => github.resolveToken({ credentials: ctx.credentials, tokenRef: config?.githubTokenRef ?? null, execFile, ghPath: join(dir, "bin", "gh") }),
     fetch: globalThis.fetch,
     concurrencyOf: () => store.getSettings().engineConcurrency ?? 2,
-    emit: (evt) => { Promise.resolve(notifier.sendNotice(formatNotice(evt, store.getSettings().noticeLang ?? "zh-CN"))).catch(() => {}); },
+    emit: (evt) => { Promise.resolve(notifier.sendNotice(formatNotice(evt, store.getSettings().noticeLang ?? "zh-CN"))).catch(() => {});
+  // 孤儿恢复（§23 补；评审 R2-1）：启动期一次性——recover 已在 makeRunner 返回对象导出，不用可选链（未导出显式炸）。
+  const recovered = runner.recover();
+  if (recovered.resumed || recovered.interrupted) {
+    (ctx.logger ?? console).info?.("[dsh-l] runner.recover", `resumed=${recovered.resumed} interrupted=${recovered.interrupted}`);   // host.mjs:274 先例
+  }
+ },
   });
   const workWorld = composeWorkWorld({
     agents: ctx.agents,

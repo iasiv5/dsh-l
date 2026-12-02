@@ -29,14 +29,14 @@ function fakeStore() {
     setDelivery: (key, patch) => { cands[key].delivery = { ...(cands[key].delivery ?? {}), ...patch }; },
   };
 }
-function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败", checkSeq = null, checkThrows = false } = {}) {
+function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败", checkSeq = null, checkThrows = false, pushFailFirst = false } = {}) {
   const log = [];
   const calls = { exec: [], creates: [], checkCalls: 0 };
   const store = fakeStore();
   const world = {
     createAgent: async (sessionId, { cwd, allow, model } = {}) => {
       calls.creates.push({ sessionId, cwd, allow, model });
-      return { agent: { send: async (msg, mode, flag) => { log.push(["sent", String(msg?.content?.[0]?.text ?? "").slice(0, 80)]); if (!hang) setImmediate(() => world._h?.(sessionId, { type: "turn/end", message: { role: "assistant", content: [{ type: "text", text: "改好了 " + sessionId + "\nfix: t" }] } })); } } };
+      return { agent: { send: async (msg, mode, flag) => { log.push(["sent", String(msg?.content?.[0]?.text ?? "")]);   /* 全文记录：回炉 prompt 的 CI 日志段在 80 字符之外 */ if (!hang) setImmediate(() => world._h?.(sessionId, { type: "turn/end", message: { role: "assistant", content: [{ type: "text", text: "改好了 " + sessionId + "\nfix: t" }] } })); } } };
     },
     onSessionEvent: (h) => { world._h = h; },
     userMessage: (text) => ({ role: "user", content: [{ type: "text", text }] }),
@@ -59,7 +59,13 @@ function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败
       if (c.startsWith("git ls-files")) return { stdout: "100644 " };
       if (c.startsWith("git diff main...HEAD") || c.startsWith("git diff ")) return { stdout: "+改动内容" };
       if (c.startsWith("git commit")) return { stdout: "" };
-      if (c.startsWith("git push")) return { stdout: "" };
+      if (c.startsWith("git push")) {
+        if (pushFailFirst && !calls.exec.some((x) => x.includes("--delete"))) {
+          // 首推 -u 被远端拒（真 git 双形态 "(non-fast-forward)"；评审 R3-4）
+          throw Object.assign(new Error("Command failed: " + c), { stderr: "To github.com:o/r.git\n ! [rejected]         dsh-l/issue-1 -> dsh-l/issue-1 (non-fast-forward)" });
+        }
+        return { stdout: "" };
+      }
       if (c.startsWith("/gh/dir/gh run list")) return { stdout: "123" };
       if (c.includes("run view") && c.includes("--log-failed")) return { stdout: failLog };
       if (c.includes("pr create")) return { stdout: "https://github.com/o/r/pull/9\n" };
@@ -161,4 +167,80 @@ test("runner stop/resume：hang 轮 stop → stopped；resume 失败 run 复用�
   assert.equal(f.calls.exec.filter((c) => c.includes("pr create")).length, before, "断点续跑不再 openPr");
   assert.throws(() => f.runner.resume("run-nope"), /run not found/);   // resume 改同步 throw（fire-and-forget）
   assert.throws(() => h.runner.resume(hangRun.id), /only failed runs resume/, "stopped 不可续跑");
+});
+
+// ---- 孤儿恢复（§23 补；评审 R1-R3）：recover() 三态 + 分支自愈 ----
+
+test("runner recover：ci-wait 有 sha → 保持 ci-wait 重入 CI 轮询，绿 → review（不占槽、不重克隆、不重 agent）", async () => {
+  const f = mk();
+  const run = { id: "run-orphan", key: "o/r#issue#1", repo: "o/r", branch: "dsh-l/issue-1", pr: { number: 7, url: "u", state: "open" }, ci: { state: "pending", log: null }, sha: "sha-orphan", status: "ci-wait", rounds: 1, startedAt: "", history: [] };
+  f.store.runs[run.id] = run;
+  f.store.cands["o/r#issue#1"].currentRunId = run.id;
+  const createsBefore = f.calls.creates.length;
+  const out = f.runner.recover();
+  assert.deepEqual(out, { resumed: 1, interrupted: 0 });
+  const st = await f.untilTerminal(run.id);
+  assert.equal(st, "review");
+  assert.equal(f.store.getRun(run.id).ci.state, "success");
+  assert.equal(f.store.cands["o/r#issue#1"].stage, "review");
+  assert.equal(f.calls.creates.length, createsBefore, "恢复不重开 agent 会话");
+  assert.ok(!f.calls.exec.some((c) => c.startsWith("gh repo clone") || c.includes("pr create")), "恢复路径不克隆不重开 PR");
+});
+
+test("runner recover：ci-wait 有 sha + CI 红 → 无 handle 回炉（createTurn 带 round+ciLog）→ 绿 → review rounds=2", async () => {
+  const f = mk({ checkSeq: 1 });
+  const run = { id: "run-orphan2", key: "o/r#issue#1", repo: "o/r", branch: "dsh-l/issue-1", pr: { number: 7, url: "u", state: "open" }, ci: { state: "pending", log: "boom" }, sha: "sha-orphan", status: "ci-wait", rounds: 1, startedAt: "", history: [] };
+  f.store.runs[run.id] = run;
+  f.store.cands["o/r#issue#1"].currentRunId = run.id;
+  const out = f.runner.recover();
+  assert.deepEqual(out, { resumed: 1, interrupted: 0 });
+  const st = await f.untilTerminal(run.id);
+  assert.equal(st, "review");
+  assert.equal(f.store.getRun(run.id).rounds, 2);
+  const sentAll = f.log.filter((x) => x[0] === "sent").map((x) => x[1]);
+  assert.ok(sentAll.some((x) => /上一轮 CI 没过/.test(x) && /FAILED/.test(x)), "回炉 prompt 带失败日志全文（无 handle 路径也不丢上下文；预置 boom 被 fetchFailLog 新值覆写，评审已预告无害）");
+});
+
+test("runner recover：ci-wait 无 sha 存量 → failed agent-interrupted（计入 interrupted、不 emit、stage note）", async () => {
+  const f = mk();
+  const run = { id: "run-legacy", key: "o/r#issue#1", repo: "o/r", branch: "dsh-l/issue-1", pr: { number: 7, url: "u", state: "open" }, ci: { state: "pending", log: null }, status: "ci-wait", rounds: 1, startedAt: "", history: [] };
+  f.store.runs[run.id] = run;
+  f.store.cands["o/r#issue#1"].currentRunId = run.id;
+  const emitsBefore = f.log.filter((x) => x[0] === "emit").length;
+  const out = f.runner.recover();
+  assert.deepEqual(out, { resumed: 0, interrupted: 1 }, "无 sha 分支计入 interrupted（评审 R2-3#3①）");
+  const r = f.store.getRun(run.id);
+  assert.equal(r.status, "failed");
+  assert.equal(r.error, "agent-interrupted");
+  assert.ok(f.store.cands["o/r#issue#1"].history.some((h) => h.detail?.includes("宿主重启打断了它的执行")));
+  assert.equal(f.log.filter((x) => x[0] === "emit").length, emitsBefore, "启动期不 emit（评审 R2-3#3②）");
+});
+
+test("runner recover：building → failed agent-interrupted（resume 可达终态，不再僵尸）", async () => {
+  const f = mk();
+  const run = { id: "run-zombie", key: "o/r#issue#1", repo: "o/r", branch: "dsh-l/issue-1", pr: null, ci: null, status: "building", rounds: 0, startedAt: "", history: [] };
+  f.store.runs[run.id] = run;
+  f.store.cands["o/r#issue#1"].currentRunId = run.id;
+  const out = f.runner.recover();
+  assert.deepEqual(out, { resumed: 0, interrupted: 1 });
+  const r = f.store.getRun(run.id);
+  assert.equal(r.status, "failed");
+  assert.equal(r.error, "agent-interrupted");
+  // resume 可达（僵尸的两条死路都通了一条）
+  const again = f.runner.resume(run.id);
+  assert.equal(again.run.status, "building");
+});
+
+test("runner 分支自愈：首推 non-fast-forward → 删远端 dsh-l/* 重推一次 → PR 照开 + branch.reclaimed 留痕", async () => {
+  const f = mk({ pushFailFirst: true });
+  const c = f.store.cands["o/r#issue#1"];
+  f.store.setStage(c.key, "triaged", "");
+  const { run } = await f.runner.start(c.key);
+  const st = await f.untilTerminal(run.id);
+  assert.equal(st, "review");
+  assert.ok(f.calls.exec.some((x) => x.includes("push origin --delete dsh-l/issue-1")), "自愈：删远端遗留分支");
+  const pushes = f.calls.exec.filter((x) => x.startsWith("git push -u origin dsh-l/issue-1"));
+  assert.ok(pushes.length >= 2, "删后重推一次");
+  assert.ok(f.store.getRun(run.id).history.some((h) => h.event === "branch.reclaimed"), "自愈留痕");
+  assert.equal(f.store.cands[c.key].delivery.prNumber, 9, "PR 照开");
 });

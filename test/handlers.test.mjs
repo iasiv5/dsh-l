@@ -1152,3 +1152,12 @@ test("postRunCancel / postRunRetry 代理 runner；路由不在 host 表的已�
   const rr = await h.postRunRetry({ runId: "run-1" });
   assert.deepEqual(resumes, ["run-1"], "retry → runner.resume");
 });
+
+// ---- 实话屏 ack 单向闩（评审 R3；D68 实机：客户端 putSettings 曾静默失败） ----
+test("putSettings agentTruthAcked：true 落库（单向闩只进不退；空补丁守卫不另计数——已有 :175 用例）", async () => {
+  const store = openStore(); login(store);
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
+  const out = await h.putSettings({ agentTruthAcked: true });
+  assert.equal(out.agentTruthAcked, true, "ack 落库");
+  assert.equal(store.getSettings().agentTruthAcked, true, "store 读回");
+});

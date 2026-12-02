@@ -160,6 +160,7 @@ export const en = {
       "ci-error": "Couldn't read CI status; it stopped",
       "push-guard": "It tried something not allowed and was blocked",
       "runner-error": "It didn't make it; stopped and waits",
+      "agent-interrupted": "The host restart interrupted its session; hit retry to continue",
       "script-timeout": "Its test run timed out and stopped",
       "triage-parse-failed": "It replied in an unreadable format — no verdict",
       "gate-note-required": "Changing requires a note: say what you want changed",

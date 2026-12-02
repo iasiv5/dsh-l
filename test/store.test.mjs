@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createStore, DEFAULT_WATCH_REPOS, candidateKey, makeRunId } from "../src/store.mjs";
@@ -435,4 +435,19 @@ test("store v5 新增（G 真环 D78）：gating→triaged、verifying→buildin
   assert.equal(got.pr.number, 9);
   assert.ok(got.history.some((h) => h.event === "pr.opened"));
   assert.equal(s2.getCandidate(run.key).stage, "triaged", "store 不代写 stage——stage 由 runner 显式 setStage");
+});
+
+test("run 记录 sha 字段：startAttempt 初始 null、patchRun 可写、重开读回（孤儿恢复地基，评审 R2）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-l-store-sha-"));
+  try {
+    const filePath = join(dir, "store.json");
+    const s1 = createStore({ filePath, now: () => new Date("2026-12-02T00:00:00Z") });
+    s1.upsertCandidates([{ repo: "o/r", type: "issue", number: 1, title: "t", author: "a", labels: [], createdAt: "2026-11-01T00:00:00Z", updatedAt: "T", url: "U", meta: {}, pull: null, bodyExcerpt: "" }]);
+    const run = s1.startAttempt({ key: "o/r#issue#1", repo: "o/r", branch: "dsh-l/issue-1" });   // startAttempt 直接回 run 对象（非 {run}）
+    assert.equal(run.sha, null, "初始 null");
+    s1.patchRun(run.id, { sha: "sha-abc" });
+    assert.equal(s1.getRun(run.id).sha, "sha-abc");
+    const s2 = createStore({ filePath, now: () => new Date("2026-12-02T00:00:00Z") });
+    assert.equal(s2.getRun(run.id).sha, "sha-abc", "重开读回");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

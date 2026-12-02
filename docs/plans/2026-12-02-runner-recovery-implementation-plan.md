@@ -162,7 +162,7 @@ Step：
 
 Step：
 1. `npm run build` exit 0；lib 与源码同指纹（R5 仓约「build 先于 test」，评审 R1-3 已采纳改序）。
-2. `set -o pipefail; nice -n 19 ionice -c3 npm test 2>&1 | grep -E '^ℹ|^✖' | head -20` → exit 0，`ℹ pass 349`、`ℹ fail 0`（基线 342 + T1 store 1 + T5 runner 5 + T7 handlers 1 = 7。计数沿革：评审 R1-4 初判 349 含重复用例 → R2 自纠为 348 → R2-3#2 增补 T5 用例5 回到 349——构成不同，口径以此为准）。
+2. `set -o pipefail; nice -n 19 ionice -c3 npm test 2>&1 | grep -E '^ℹ|^✖' | head -20` → exit 0，`ℹ pass 350`、`ℹ fail 0`（基线 342 + T1 store 1 + T5 runner 5 + T7 handlers 1 + T4 冒烟⑪ 1 = 8。计数沿革：评审 R1-4 初判 349 含重复用例 → R2 自纠 348 → R2-3#2 增补 T5 用例5 → R3 收口后执行期补计 T4 冒烟⑪（评审 R2-1c 要求的可达断言本身即新 test()）——口径以 350 为准）。
 3. `git add -A && git commit && git push origin main`（pre-commit 全量再绿一次）。
 4. 更新 `docs/design-v2.md` §23 落地注记追加一行（恢复语义 + 自愈语义）。
 
@@ -178,6 +178,6 @@ Step：
 
 ## 最终验证
 
-1. `set -o pipefail; nice -n 19 ionice -c3 npm test 2>&1 | grep -E '^ℹ|^✖' | head -20` → exit 0、fail 0、pass = **349**（逐任务 N：T1 +1、T5 +5、T7 +1）。
+1. `set -o pipefail; nice -n 19 ionice -c3 npm test 2>&1 | grep -E '^ℹ|^✖' | head -20` → exit 0、fail 0、pass = **350**（逐任务 N：T1 +1、T5 +5、T7 +1、T4 冒烟⑪ +1）。
 2. `npm run build` exit 0。
 3. `git status --short` 干净；`git log origin/main..HEAD` 为空（已推送）。
