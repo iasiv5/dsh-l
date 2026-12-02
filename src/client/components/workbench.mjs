@@ -184,6 +184,14 @@ const CSS = [
   ".degradedBanner.is-limited{border-color:color-mix(in srgb,#d29922 40%,transparent);background:color-mix(in srgb,#d29922 10%,canvas)}",
   ".bannerAct{border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:7px;background:transparent;color:inherit;font-size:12.5px;padding:4px 10px;cursor:pointer}",
   ".bannerAct:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
+  // ── 实话屏（§23 D80）：一次性知情确认卡 ──
+  ".truthscreen{position:absolute;inset:0;z-index:80;display:flex;align-items:flex-start;justify-content:center;padding:18vh 12px 12px;background:color-mix(in srgb,canvas 55%,transparent)}",
+  ".truthscreen [role=dialog]{width:min(420px,100%);display:flex;flex-direction:column;gap:12px;padding:20px;border-radius:14px;background:canvas;color:canvastext;border:1px solid color-mix(in srgb,currentColor 12%,transparent);box-shadow:0 32px 64px -24px rgb(0 0 0/.4),0 4px 16px rgb(0 0 0/.14)}",
+  ".truthscreen h3{margin:0;font-size:15px}",
+  ".truthbody{display:flex;flex-direction:column;gap:8px}",
+  ".truthbody p{margin:0;font-size:13px;line-height:1.55;color:color-mix(in srgb,currentColor 78%,transparent)}",
+  ".truthscreen .save{height:40px;border:none;border-radius:8px;background:canvastext;color:canvas;font-weight:600;cursor:pointer}",
+  ".truthscreen .save:hover{background:color-mix(in srgb,canvastext 84%,canvas)}",
   // ── 设置面板（design-v2 §22 D72）：一屏一组折叠；标签列 + 控件列；箭头用边框画，不用字符 ──
   ".settingsoverlay{position:absolute;inset:0;z-index:70;display:flex;align-items:flex-start;justify-content:center;padding:10vh 12px 12px;overflow:auto;background:color-mix(in srgb,canvas 55%,transparent)}",
   ".settings,.settings *{box-sizing:border-box}",

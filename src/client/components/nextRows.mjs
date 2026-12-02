@@ -252,21 +252,14 @@ function renderFailedDetail(detail, item, ctx) {
     detail.append(more);
   }
   // 三按钮（O20）：额度/限流→晚点再试；次数用完→归已分诊再从头新开（不让主人看到「次数已用完」）；上下文超长重试无用→不出再试一次，主按钮就是我来做
-  const firstBad = (r.failedNodeIds ?? []).concat(r.cancelledNodeIds ?? [])[0] ?? "";
-  const tryAgain = async () => {
-    try { await api.runRetry(r.id, firstBad); } catch (e) {
-      if (String(e?.message ?? e) === "attempt-exhausted") { await api.stage(c.key, "triaged", ""); await api.runStart(c.key, ""); return; }
-      throw e;
-    }
-  };
+  const tryAgain = async () => { await api.runRetry(r.id); };   // D84：断点续跑（复用分支/PR，round 重置至多一轮）
   const quota = r.error === "model-quota" || r.error === "model-rate-limited";
-  const mine = async () => { await api.runDismiss(c.key, r.id); await ctx.startWork?.(c, { t, view: ctx.view, lang: ctx.lang ?? "zh-CN" }); };   // P-24：dismiss（执行留档）→ 开工会话
+  const mine = async () => { await api.runCancel(r.id, "handover", "held"); await ctx.startWork?.(c, { t, view: ctx.view, lang: ctx.lang ?? "zh-CN" }); };   // D84：先收掉直线再开工ss（执行留档）→ 开工会话
   const acts = el("div", "nxacts");
   if (r.error !== "model-context-overflow") acts.append(btn(quota ? t("next.fail.retryLater") : t("next.fail.retry"), () => go(tryAgain, { announce: t("announce.retry") })));   // A2 D44：操作结果进朗读区
   acts.append(btn(t("next.fail.mine"), () => go(mine, { announce: t("announce.done") })));
   acts.append(btn(t("next.fail.drop"), () => go(async () => {
-    await api.runDismiss(c.key, r.id);
-    await api.stage(c.key, "closed", "");   // P-23：归 closed（不做）；closed 不因新回复回「等你定」
+    await api.runCancel(r.id, "drop", "closed");   // D84：不要了 = stop 终态 closed（关 PR 删分支）；closed 不因新回复回「等你定」
     const outcome = el("div", "nxoutcome");
     outcome.append(el("span", null, t("next.fail.dropped")));
     outcome.append(btn(t("next.card.undo"), () => go(async () => { await api.stage(c.key, "triaged", ""); }, { announce: t("announce.undo") })));   // 撤销：回已分诊并重载
@@ -502,12 +495,14 @@ function renderStartControl(host, { c, ctx, onStarted }) {
   const { t, api, lang } = ctx;
   let outcome = null;
   let pick;                      // 这一次的目录去向：换了目录才有（D17）
+  const isItDoable = c.type === "issue" && c.stage === "triaged";   // D88：只有 triaged issue 可「它做」
   let dirOpen = false;           // 目录行点开没有
   let dirToken = 0;              // 目录探测的回合：晚到的结果不覆盖新状态
   const dir = el("div", "nxdirline");   // 目录行：开始按钮正下方一行
   const probeCache = new Map();  // 目录探测的结果（这一次展开期间有效）：点开目录行不重复探测
   const split = el("span", "split nxsplit");
   split.append(btn(t("next.start.go"), () => begin()));
+  if (isItDoable) split.append(btn(t("it.do"), () => doIt()));   // D80：两个并排主按钮，无 ▾（一次性选择不需要菜单）
   const begin = async () => {
     const r = await ctx.startWork(c, { t, view: ctx.view, lang, pick });   // 选择器被取消返回 undefined：什么都不做
     if (r === undefined) return;
@@ -517,6 +512,25 @@ function renderStartControl(host, { c, ctx, onStarted }) {
     } else if (r?.error) {
       const human = errorText(r.error, t);
       chip(host, t("work.startFailed") + (human ? "：" + human : " (" + r.error + ")"), true);
+    }
+  };
+  // 「它做」（§23 D80/D90）：实话屏一次 → run/start；无人值守到草稿 PR。响应 noCi → 就地一句话（D83 软核对）。
+  const doIt = async () => {
+    if (!ctx.settings?.agentTruthAcked) {
+      const ok = await ctx.showTruthScreen?.();
+      if (!ok) return;   // 关掉 = 不开工
+    }
+    const r = await api.runStart(c.key);
+    if (r?.ok) {
+      const done = el("div", "nxoutcome nxacts");
+      done.append(el("b", null, t("it.started")));
+      if (r.noCi) done.append(el("span", "chip muted", t("it.noci")));
+      outcome = done;
+      onStarted(done);
+      ctx.announce?.(t("it.started"));
+      draw();
+    } else {
+      chip(host, t("work.startFailed") + " (" + (r?.error ?? "?") + ")", true);
     }
   };
   // 开工之后：这一块换成一句结果；结果进朗读区（D44）。不重绘：会话在侧栏打开与这里并行，旧「我来做」路径就不重绘，保持。

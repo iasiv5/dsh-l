@@ -176,6 +176,7 @@ export const en = {
   notices: { doneWait: "It finished and waits for you: {title}", stopped: "It stopped: {reason}" },
 
   read: { doing: "Reading {n}…", failed: "It couldn't read them — try again later", retry: "Retry", more: "Read 10 more" },
+  it: { do: "It does it", started: "It has started — waiting for the draft PR", noci: "This repo has no CI — nothing will verify it; the draft waits for you", truth: { title: "Honest words before you let go", l1: "It only edits files inside a managed clone; it runs nothing on your machine.", l2: "When done it opens a draft PR — public, authored as you.", l3: "CI verifies it; merging is always your call.", ok: "Got it" } },
   next: {
     check: "Check", decide: "Decide", working: "Working", done: "Done", shelved: "Shelved",
     fail: { retry: "Try again", retryLater: "Try later", mine: "I'll do it", drop: "Discard", dropped: "Discarded · Undo", continue: "Resume", scriptOther: "One step didn't run: {node}" },

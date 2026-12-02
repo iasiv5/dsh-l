@@ -30,11 +30,8 @@ export const api = {
   stage: (key, stage, note) => send("dsh-l/candidate/stage", { key, stage, note }),
   gate: (key, gate, decision, note) => send("dsh-l/candidate/gate", { key, gate, decision, note }),
   runStart: (key, note = "") => send("dsh-l/run/start", { key, note }),
-  runGate: (runId, nodeId, decision, note = "", targetNode = null) => send("dsh-l/run/gate", { runId, nodeId, decision, note, targetNode }),
-  runCancel: (runId, reason = "user") => send("dsh-l/run/cancel", { runId, reason }),
-  runRetry: (runId, nodeId) => send("dsh-l/run/retry", { runId, nodeId }),
-  runDismiss: (key, runId) => send("dsh-l/run/dismiss", { key, runId }),
-  runResume: (runId) => send("dsh-l/run/resume", { runId }),
+  runCancel: (runId, reason = "user", final = "held") => send("dsh-l/run/cancel", { runId, reason, final }),
+  runRetry: (runId) => send("dsh-l/run/retry", { runId }),
 
   releaseConfirm: (key, note = "") => send("dsh-l/release/confirm", { key, note }),
   workStart: (key, cwd = null, another = false, lang = "zh-CN", workspace = null) => send("dsh-l/work/start", { key, cwd, another, lang, workspace: workspace ?? undefined }),

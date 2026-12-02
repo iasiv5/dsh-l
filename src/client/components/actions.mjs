@@ -312,6 +312,33 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
     sessionsFeed: () => (sessionsFeed ? sessionsFeed() : []),
     // 新清单「开始 │ 我来做」的入口（A1 第二批）：与 rowActions 的「开工」同一条路径；api 与目录记忆取这里的 seam 与 strip 钩子记下的 state。
     startWork: (candidate, opts) => startWork(candidate, { api: a, pickDirectory, state: lastState, ...opts }),
+    // 实话屏（§23 D80/D90）：首次点「它做」的一次性知情确认；「知道了」写 agentTruthAcked 并返回 true。
+    showTruthScreen: async (view2) => {
+      const shadow = (view2 ?? {}).shadow;
+      const overlay = document.createElement("div");
+      overlay.className = "truthscreen";
+      const card = document.createElement("div");
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-label", t("it.truth.title"));
+      card.tabIndex = -1;
+      const h = document.createElement("h3"); h.textContent = t("it.truth.title");
+      const body = document.createElement("div"); body.className = "truthbody";
+      for (const key of ["it.truth.l1", "it.truth.l2", "it.truth.l3"]) { const pEl = document.createElement("p"); pEl.textContent = t(key); body.append(pEl); }
+      const okB = btn(t("it.truth.ok"), async () => {
+        try { await a.putSettings({ agentTruthAcked: true }); } catch {}
+        close(); done(true);
+      });
+      okB.className = "save";
+      const close = () => overlay.remove();
+      let done;
+      const finished = new Promise((res) => { done = res; });
+      card.append(h, body, okB);
+      overlay.append(card);
+      overlay.onclick = (e) => { if (e.target === overlay) { close(); done(false); } };
+      (shadow ?? document).append ? (shadow ?? document).append(overlay) : null;
+      card.focus();
+      return finished;
+    },
     // 新清单目录行的「换个目录」（A1 第二批）：直接弹选择器，无视记忆。
     pickDir: (candidate, opts) => pickWorkspace(opts.view.shadow, { t: opts.t, candidate, ui: { pickDirectory }, status: (cwd) => api.workspaceStatus(cwd), defaultDir: (repo) => a.workDefaultDir(repo) }),
     // 无目录不发起（不得回退到本地检出）；有目录照常另开。

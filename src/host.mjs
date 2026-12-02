@@ -14,6 +14,7 @@ import { makeWorkspace, sweepActiveKeys } from "./engine/workspace.mjs";
 import { makeExecutor } from "./engine/executor.mjs";
 import { makeEngine } from "./engine/engine.mjs";
 import { isGateSession, judgeToolCall, parseRunSession } from "./engine/gate.mjs";
+import { makeRunner } from "./loop/runner.mjs";
 import { makeFeishu, formatNotice } from "./feishu.mjs";
 import { loadTemplateDefs } from "./workflows/loader.mjs";
 import * as github from "./github.mjs";
@@ -151,6 +152,44 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     },
   });
   // 开工会话 world（GLOSSARY「开工会话」；Task 4 装配）：调用序红线在 composeWorkWorld 内。
+  // itWorld（§23 D80/D89）：「它做」的 agent 世界——四件文件工具在 setup 收紧 + guard 兜底；
+  // cwd 锁定托管克隆（workingDirectory.set）、无人值守（approval.setPolicy "never"）、显式选模（makeTriage:71 手法）。
+  const itWorld = {
+    async createAgent(sessionId, { cwd, allow, model } = {}) {
+      const configured = resolveAgentSelection(model, ctx.agentDefaultModel?.currentSelection?.() ?? { provider: "", model: "" });
+      const handle = await ctx.agents.create({
+        sessionId,
+        meta: { cwd },
+        agentOptions: configured,
+        setup: (agentCtx, agent) => {
+          agentCtx.tools.restrict({ allow: allow ?? ["read", "write", "edit", "glob", "grep"] });
+          agentCtx.tools.guard(() => "dsh-l it: files only");
+          agent.model?.select?.(configured);
+          ctx.workingDirectory.set(agent, cwd);
+          ctx.approval.setPolicy(agent, "never");
+        },
+      });
+      return handle;
+    },
+    onSessionEvent: (handler) => ctx.on("session/event", (session, event) => handler(String(session?.id ?? ""), event)),
+    userMessage: (text) => ({ id: randomUUID(), role: "user", content: [{ type: "text", text }], source: { kind: "user" } }),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    attach: (sessionId) => attachToLoopWorkspace(ctx, sessionId, sessionRoot),
+    setTitle: (agent, title) => nameSession(ctx, agent, title),
+  };
+  const runner = makeRunner({
+    store,
+    workspace,
+    world: itWorld,
+    ghBin: join(dir, "bin", "gh"),
+    execFile,
+    provider: github,
+    token: () => github.resolveToken({ credentials: ctx.credentials, tokenRef: config?.githubTokenRef ?? null, execFile, ghPath: join(dir, "bin", "gh") }),
+    fetch: globalThis.fetch,
+    now,
+    concurrencyOf: () => store.getSettings().engineConcurrency ?? 2,
+    emit: (evt) => { Promise.resolve(notifier.sendNotice(formatNotice(evt, store.getSettings().noticeLang ?? "zh-CN"))).catch(() => {}); },
+  });
   const workWorld = composeWorkWorld({
     agents: ctx.agents,
     workingDirectory: ctx.workingDirectory,
@@ -191,6 +230,7 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     // M1 启动时读一次模板目录（内置 loop-v1 + workflows/*.json）；用户模板改动重启生效——design-v2 §3。
     workflowCatalog: loadTemplates({ dataDir: dir }),
     engine,
+    runner,
     feishu: { notifier, setWebhook },
     templates: templateDefs,   // M4 T6/R1-1②：引用守卫数据源（templates 全量定义）
     // 开工会话（Work Session）：composeWorkWorld 以 ctx 服务装配；settings 传取值函数（评审 impl#1——
@@ -231,11 +271,8 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     "/dsh-l/work/default-dir": { GET: handlers.getWorkDefaultDir },
     "/dsh-l/work/sessions": { GET: handlers.getWorkSessions },
     "/dsh-l/work/end": { POST: handlers.postWorkEnd },
-    "/dsh-l/run/gate": { POST: handlers.postRunGate },
     "/dsh-l/run/cancel": { POST: handlers.postRunCancel },
     "/dsh-l/run/retry": { POST: handlers.postRunRetry },
-    "/dsh-l/run/dismiss": { POST: handlers.postRunDismiss },
-    "/dsh-l/run/resume": { POST: handlers.postRunResume },
 
     "/dsh-l/release/confirm": { POST: handlers.postReleaseConfirm },
     "/dsh-l/roles": { GET: handlers.getRoles, POST: handlers.postRolesUpsert },

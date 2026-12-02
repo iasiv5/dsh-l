@@ -61,7 +61,7 @@ const underDir = (p, root) => {
   return p === r || p.startsWith(r + "/");
 };
 
-export function makeHandlers({ store, provider, triage, credentials, tokenRef = null, githubClientId = null, execFile, fetch = globalThis.fetch, now = () => new Date(), onSettingsChange = () => {}, listCatalog = async () => [], hostDefault = () => null, ghBin = null, ghTmp = null, spawn = null, workflowCatalog = { templates: [], warnings: [] }, engine = null, feishu = null, templates = {}, startWork = null, home = null, stat = null, workspace = null, sessionRoot = null, archiveSession = null, listPresets = async () => [], resolveLocalDir = null, workspaceTitleOf = async () => null, paths = null }) {
+export function makeHandlers({ store, provider, triage, credentials, tokenRef = null, githubClientId = null, execFile, fetch = globalThis.fetch, now = () => new Date(), onSettingsChange = () => {}, listCatalog = async () => [], hostDefault = () => null, ghBin = null, ghTmp = null, spawn = null, workflowCatalog = { templates: [], warnings: [] }, engine = null, runner = null, feishu = null, templates = {}, startWork = null, home = null, stat = null, workspace = null, sessionRoot = null, archiveSession = null, listPresets = async () => [], resolveLocalDir = null, workspaceTitleOf = async () => null, paths = null }) {
   // 两级 token 链（gh-as-source 2026-11-20）：credentials 引用覆写 → gh 登录态兜底；token 只存 gh 凭据库。
   const token = () => provider.resolveToken({ credentials, tokenRef, execFile, ghPath: ghBin });
   // 任务包 v2 生产接线（M4 契约补全，M5 后落账）：makeRunId 先行 + 首个 agent 节点角色 + workflow 块；
@@ -456,25 +456,19 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
     },
     // ---- M2 run 路由（design-v2 §7/§12）：全部走收活闸门 + engine 门槛（未装配 503）。 ----
     async postRunStart(body) {
-      if (!engine) return fail("engine-not-wired", 503);
+      if (!runner) return fail("runner-not-wired", 503);
       const gate = requireAuth(); if (gate) return gate;
       const key = body?.key;
       const c = store.getCandidate(key);
       if (!c) return fail("not found", 404);
-      if (engine.hasAliveRun(key)) return fail("run-already-active", 409);   // 评审 R1-5：先于闸门校验
-      if (c.type !== "issue") return fail("engine-issue-only", 409);   // 收敛 M2 Task 10（ADR-0003）：引擎只服务 issue，不动候选即拒
-      if (!["gating", "triaged"].includes(c.stage)) return fail("gate-requires-gating", 409);   // 收敛 M2 Task 11：已分诊可直接开工
-      const templateId = body?.templateId ?? null;
-      const tpl = resolveStartTpl(templateId);
-      if (!tpl) return fail("unknown-template: " + templateId, 404);   // 早守卫：不动候选即拒
-      const runId = makeRunId(now);   // runId 先行（M4 契约）：包内 workflow.runId 与 run 落库一致
-      const pkg = buildTaskPackage(c, store.getRepoFacts(c.repo), now, buildV2Ctx(tpl, runId));
-      store.setGate(key, "G1", "pass", body?.note ?? "", pkg, "workbench-ui");
-      store.setStage(key, "building", "G1 pass");
+      if (c.type !== "issue") return fail("engine-issue-only", 409);   // ADR-0003：PR 候选只有我来做
+      if (c.stage !== "triaged") return fail("triaged-only", 409);   // D88：inbox 先让它读；building/review 已在做
       try {
-        engine.startRun(key, { taskPackage: pkg, templateId, runId });
-        return { ok: true, taskPackage: pkg, runId, workspace: "cloning" };
-      } catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
+        const { run } = await runner.start(key);
+        const facts = store.getRepoFacts(c.repo) ?? {};
+        const noCi = !Array.isArray(facts.workflows) || facts.workflows.length === 0;   // D83 软核对：不拦截，就地一句话
+        return { ok: true, runId: run.id, ...(noCi ? { noCi: true } : {}) };
+      } catch (e) { return fail(String(e?.message ?? e), e?.status ?? 409); }
     },
     // ---- 开工会话（GLOSSARY「开工会话」）：G1 双出口之二「我来开」。守卫序（架构快照 1-7）：
     // auth → 404 → 活跃行复用快路径（零记账零 startWork）→ cwd 冲突 409 → another 需 G1 pass →
@@ -564,47 +558,23 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       try { exists = Boolean(cwd && stat?.(cwd)?.isDirectory?.()); } catch { exists = false; }
       return { repo, cwd: cwd ?? null, exists, workspaceTitle: cwd ? await workspaceTitleOf(cwd) ?? null : null };
     },
-    async postRunGate(body) {
-      if (!engine) return fail("engine-not-wired", 503);
-      const gate = requireAuth(); if (gate) return gate;
-      const { runId, nodeId, decision, note, targetNode } = body ?? {};
-      if (!["pass", "reject"].includes(decision)) return fail("invalid gate");
-      // C Task 3（P-28/D27 路由层）：要改必须写一句——驳回备注空白直接拦，不触达引擎
-      if (decision === "reject" && !String(note ?? "").trim()) return fail("gate-note-required", 400);
-      // 引擎只服务 issue（ADR-0003）的补全：存量 PR run 也不得放行——按 run 归属的候选类型拦，先于触达引擎。
-      // run 从 store 读（引擎未对外暴露 getRun；测试桩须在 store 里真实建 run，不得靠桩上的假方法过测试）。
-      const run = store.getRun?.(runId) ?? null;
-      if (run && store.getCandidate(run.candidateKey)?.type !== "issue") return fail("engine-issue-only", 409);
-      try { engine.applyGateDecision(runId, nodeId, decision, targetNode ?? null, note ?? ""); return { ok: true }; }
-      catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
-    },
+
     async postRunCancel(body) {
-      if (!engine) return fail("engine-not-wired", 503);
+      if (!runner) return fail("runner-not-wired", 503);
       const gate = requireAuth(); if (gate) return gate;
-      try { engine.cancelRun(body?.runId, body?.reason ?? "user"); return { ok: true }; }
+      try { return await runner.stop(body?.runId, { reason: body?.reason ?? "user", final: body?.final ?? "held" }); }
       catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
     },
     async postRunRetry(body) {
-      if (!engine) return fail("engine-not-wired", 503);
+      if (!runner) return fail("runner-not-wired", 503);
       const gate = requireAuth(); if (gate) return gate;
-      try { engine.retryNode(body?.runId, body?.nodeId); return { ok: true }; }
-      catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
+      try { return await runner.resume(body?.runId); }
+      catch (e) { return fail(String(e?.message ?? e), e?.status ?? 409); }
     },
     // C Task 6（P-24）：收掉失败的执行——执行记录原样留档，候选指针清空回已分诊
-    async postRunDismiss(body) {
-      const gate = requireAuth(); if (gate) return gate;
-      const c = store.getCandidate(body?.key); if (!c) return fail("candidate-not-found", 404);
-      const runId = body?.runId ?? c.currentRunId; if (!runId) return fail("run not found", 404);
-      try { store.dismissRun(body?.key, runId); return { ok: true }; }
-      catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
-    },
+
     // C Task 6（P-22）：被全停的执行「继续」——免计次重派
-    async postRunResume(body) {
-      if (!engine) return fail("engine-not-wired", 503);
-      const gate = requireAuth(); if (gate) return gate;
-      try { engine.resumeBlocked(body?.runId); return { ok: true }; }
-      catch (e) { return fail(String(e?.message ?? e), e?.status ?? 400); }
-    },
+
     // G3 发版闸人工确认（design-v2 §13.5）：只落痕，不代跑发版；重复确认 409。
     async postReleaseConfirm(body) {
       const gate = requireAuth(); if (gate) return gate;
