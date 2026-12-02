@@ -180,25 +180,29 @@ test("host 冒烟⑩：分诊会话不装工具——setup 先 restrict({ allow:
 });
 
 // ---- 孤儿恢复接线（评审 R2-1c：防「静默死代码」回归——冒烟①走不到恢复行）----
-test("host 冒烟⑪：buildRuntime 启动即 recover——DSH_L_DATA 预置在途 run，同步计数可达（评审 R2 第2项-2：钉同步返回，异步状态断言免）", () => {
+test("host 冒烟⑪：buildRuntime 启动即 recover——DSH_L_DATA 预置在途 run，logger 探针钉「启动期被调」（评审 impl-R2 修法：恒真 includes 已删，钉 logger + 确定终态）", () => {
   const restore = setupEnv();
   try {
     const dataDir = process.env.DSH_L_DATA;
+    const logLines = [];
     // 预置：buildRuntime 之前写同一路径的 store.json（createStore 同路径打开）——
-    // 用无 sha 的 ci-wait 分支验证接线：同步 interrupted:1、零异步（不真开网，评审 R2 第2项-2）
+    // 用无 sha 的 ci-wait 分支验证接线：同步收线 interrupted:1、零异步（不真开网，评审 R2 第2项-2）
     mkdirSync(dataDir, { recursive: true });
     writeFileSync(join(dataDir, "store.json"), JSON.stringify({
       version: 5,
-      repos: [], candidates: {}, ingestLog: [],
+      repos: [], ingestLog: [],
       candidates: { "o/x#issue#1": { key: "o/x#issue#1", repo: "o/x", type: "issue", number: 1, title: "t", stage: "building", triage: null, currentRunId: "run-orphan-smoke", history: [], meta: {}, labels: [], pull: null, delivery: null, work: null, replies: null, commentCount: 0 } },
       runs: { "run-orphan-smoke": { id: "run-orphan-smoke", key: "o/x#issue#1", repo: "o/x", branch: "dsh-l/issue-1", pr: null, ci: { state: "pending", log: null }, status: "ci-wait", rounds: 1, startedAt: "2026-12-02T00:00:00Z", history: [] } },
       settings: {}, workSessions: [], auth: {},
     }));
-    const rt = buildRuntime(stubCtx(), {});
-    // recover 的同步返回面：该 run 被收线（无 sha → interrupted），不再 ci-wait 僵尸
+    const ctx = { ...stubCtx(), logger: { info: (...a) => logLines.push(a.join(" ")), warn: () => {} } };
+    const rt = buildRuntime(ctx, {});
+    // impl-R2 修法：interrupted:1 按实现必打 [dsh-l] runner.recover 日志——这就是「启动期 recover 被调」的可观测探针
+    const hit = logLines.find((x) => x.includes("runner.recover") && x.includes("interrupted=1"));
+    assert.ok(hit, "启动期 recover 被调且计数正确（logger 探针）");
     const r = rt.store.getRun("run-orphan-smoke");
-    assert.ok(r, "预置 run 可从 rt.store 读回（接线面）");
-    assert.ok(["failed", "building", "ci-wait", "review"].includes(r.status), "run 有归宿（恢复接线已跑）");
+    assert.equal(r.status, "failed", "无 sha ci-wait 收线终态");
+    assert.equal(r.error, "agent-interrupted", "归因码");
     assert.equal(rt.runner.recover().resumed, 0, "二次 recover 幂等：无残留可恢复项");
   } finally { restore(); }
 });

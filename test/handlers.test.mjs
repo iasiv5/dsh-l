@@ -1160,4 +1160,12 @@ test("putSettings agentTruthAcked：true 落库（单向闩只进不退；空补
   const out = await h.putSettings({ agentTruthAcked: true });
   assert.equal(out.agentTruthAcked, true, "ack 落库");
   assert.equal(store.getSettings().agentTruthAcked, true, "store 读回");
+  // 单向闩「不退」半边（评审 impl-R4）：false 只写 → patch 空 → 空补丁守卫拒（不可写值=invalid）
+  const back = await h.putSettings({ agentTruthAcked: false });
+  assert.equal(back.error, "invalid settings", "false-only 写入被拒");
+  assert.equal(store.getSettings().agentTruthAcked, true, "store 仍 true");
+  // 混合体夹带 false：闩忽略之，其他键正常落——「不退」的真实保证
+  const mixed = await h.putSettings({ intervalMinutes: 5, agentTruthAcked: false });
+  assert.equal(mixed.intervalMinutes, 5, "混合体其他键照常");
+  assert.equal(mixed.agentTruthAcked, true, "夹带 false 不回退");
 });

@@ -159,13 +159,14 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     fetch: globalThis.fetch,
     concurrencyOf: () => store.getSettings().engineConcurrency ?? 2,
     emit: (evt) => { Promise.resolve(notifier.sendNotice(formatNotice(evt, store.getSettings().noticeLang ?? "zh-CN"))).catch(() => {});
-  // 孤儿恢复（§23 补；评审 R2-1）：启动期一次性——recover 已在 makeRunner 返回对象导出，不用可选链（未导出显式炸）。
+  },
+  });
+  // 孤儿恢复（§23 补；评审 R2-1 / impl-R1 修正：原插进 emit 体——每次通知都全量扫 runs 并误标并发中活 run。
+  // 现移至 makeRunner 调用闭合之后：启动期一次性——recover 已在返回对象导出，不用可选链（未导出显式炸）。
   const recovered = runner.recover();
   if (recovered.resumed || recovered.interrupted) {
     (ctx.logger ?? console).info?.("[dsh-l] runner.recover", `resumed=${recovered.resumed} interrupted=${recovered.interrupted}`);   // host.mjs:274 先例
   }
- },
-  });
   const workWorld = composeWorkWorld({
     agents: ctx.agents,
     workingDirectory: ctx.workingDirectory,

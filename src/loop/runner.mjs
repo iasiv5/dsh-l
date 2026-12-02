@@ -287,10 +287,14 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
         }
         resumed += 1;
         drive(r, c, true, "ci", r.sha).catch(() => {});   // fire-and-forget：与 start 同源
-      } else if (r.status === "ci-wait" || r.status === "building") {
+      } else if (r.status === "ci-wait") {
         store.patchRun(r.id, { status: "failed", error: "agent-interrupted" });
         store.setStage(r.key, "building", "宿主重启打断了它的执行，点再试一次接着来");
         interrupted += 1;   // 评审 R2-3#3①：计入 interrupted——否则 T4 日志条件在此分支命中时静默不打日志
+      } else if (r.status === "building") {
+        store.patchRun(r.id, { status: "failed", error: "agent-interrupted" });
+        store.setStage(r.key, "building", "宿主重启打断了它的会话，点再试一次接着来");
+        interrupted += 1;
       }   // stopped/failed/review：终态跳过（评审 R2-3#3② 同理不 emit）
     }
     return { resumed, interrupted };

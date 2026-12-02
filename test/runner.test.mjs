@@ -244,3 +244,16 @@ test("runner 分支自愈：首推 non-fast-forward → 删远端 dsh-l/* 重推
   assert.ok(f.store.getRun(run.id).history.some((h) => h.event === "branch.reclaimed"), "自愈留痕");
   assert.equal(f.store.cands[c.key].delivery.prNumber, 9, "PR 照开");
 });
+
+test("runner 分支自愈负例：非 dsh-l/ 前缀分支不自愈（照旧抛，评审 impl-R3）", async () => {
+  const f = mk({ pushFailFirst: true });
+  const run = { id: "run-nonprefix", key: "o/r#issue#1", repo: "o/r", branch: "feature/x", pr: null, ci: { state: "failure", log: "boom" }, sha: "sha-x", status: "failed", rounds: 1, startedAt: "", history: [] };
+  f.store.runs[run.id] = run;
+  f.store.cands["o/r#issue#1"].currentRunId = run.id;
+  const again = f.runner.resume(run.id);   // resume 只接 failed——经此路构造任意 branch 的 drive
+  assert.equal(again.run.status, "building");
+  const st = await f.untilTerminal(run.id);
+  assert.equal(st, "failed");
+  assert.ok(!f.calls.exec.some((x) => x.includes("--delete")), "非前缀：不删远端");
+  assert.ok(!f.store.getRun(run.id).history.some((h) => h.event === "branch.reclaimed"), "非前缀：无自愈留痕");
+});
