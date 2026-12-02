@@ -732,7 +732,7 @@ test("candidateRow：六态状态点 + 元数据脚注（P0-2/P0-6）", async ()
   assert.equal(foot5.textContent, "它说该做 · 真问题 · 很急");
   const root6 = new FakeElement("div");
   renderRow(root6, mk({ stage: "shipped" }), t, { expanded: false, onToggle: () => {} });
-  assert.ok(String(dotOf(root6).className).includes("st-gating"), "shipped 未确认发版 → st-gating");
+  assert.ok(String(dotOf(root6).className).includes("st-done"), "shipped → st-done（D78：PR 即闸，shipped 就是做完）");
   const root7 = new FakeElement("div");
   renderRow(root7, mk({ stage: "building" }), t, { expanded: false, onToggle: () => {}, run: { status: "succeeded" }, seen: true });
   assert.ok(!String(dotOf(root7).className).includes("st-unread"), "seen:true 后非 unread（rev-impl S1 断言补全）");

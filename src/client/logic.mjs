@@ -129,30 +129,20 @@ export function badgeLabel({ count, label, template }) {
 
 // 角色 tab 行卡数据组装（design-v2 §14.4/M4）：uses = workflow.templates 全部模板 agent 节点 roleId 计数。
 // query 为搜索过滤（匹配 name/id/description）；数据源为 meta 投影（roleId 在位，script 不出）。
-export function roleRows({ roles, workflow, query = "" } = {}) {
-  const uses = new Map();
-  for (const t of workflow?.templates ?? []) {
-    for (const n of t.nodes ?? []) {
-      if (n.type === "agent" && n.roleId) uses.set(n.roleId, (uses.get(n.roleId) ?? 0) + 1);
-    }
-  }
-  const q = query.trim().toLowerCase();
-  return (roles ?? [])
-    .filter((r) => !q || [r.name, r.id, r.description ?? ""].some((f) => String(f).toLowerCase().includes(q)))
-    .map((r) => ({ ...r, uses: uses.get(r.id) ?? 0 }));
-}
 
 // 待我确认聚合（design-v2 §13.5）：gate 等待 + failed 分区 + G3 待发版。
 // 角标口径（D5）：count = gate 等待数 + 待发版数——failed 不计入（失败走清单行内与飞书推送）。
 // flagged 排除（评审 R5-b / §13.5 括号口径）：上游消失（upstream-gone 留痕）的候选不计入 gate 等待。
 export function needsReview({ candidates, runs = [] } = {}) {
-  const gone = new Set((candidates ?? [])
-    .filter((c) => (c.history ?? []).some((h) => h.event === "upstream-gone"))
-    .map((c) => c.key));
-  const gateRuns = (runs ?? []).filter((r) => r.status === "waiting" && r.waitingGate && !gone.has(r.candidateKey));
+  const reviewItems = [];
   const failedRuns = (runs ?? []).filter((r) => r.status === "failed");
-  const releaseList = (candidates ?? []).filter((c) => c.stage === "shipped" && !c.release?.confirmedAt);
-  return { gateRuns, failedRuns, releaseList, count: gateRuns.length + releaseList.length };
+  const reviewKeys = new Set();
+  for (const it of nextGroups({ candidates, runs }).find((g) => g.id === "check")?.items ?? []) {
+    reviewKeys.add(it.candidate.key);
+    if (it.kind === "review") reviewItems.push(it.run);
+  }
+  const releaseList = (candidates ?? []).filter((c) => c.stage === "review" && c.delivery?.prNumber && !c.delivery?.merged);
+  return { reviewItems, failedRuns, releaseList, count: reviewKeys.size };
 }
 
 // 看板列（design-v2 §13.6）：6 列与清单分组同构（bucketOf）；卡片 movable 仅白名单
@@ -174,15 +164,14 @@ export function kanbanColumns({ candidates } = {}) {
 // 六态判定（P0-2 契约 §7）：优先级 failed > gating > unread > running > done > idle；seen 为布尔
 // （workbench 持有 seenRuns 集合，调用处换算，logic 层不收集合）。gating 统一承载 G1 待拍板 /
 // waiting run / G3 待发版三来源——与 needsReview 收件箱口径互补。
-export function candidateState({ candidate: c, run = null, seen = false }) {
+export function candidateState({ candidate, run = null, seen = false } = {}) {
   if (run?.status === "failed") return "failed";
-  if (c?.stage === "gating" || run?.status === "waiting" || (c?.stage === "shipped" && !c?.release?.confirmedAt)) return "gating";
-  if (run?.status === "succeeded" && !seen) return "unread";
-  if (run?.status === "running" || c?.stage === "building" || c?.stage === "verifying") return "running";
-  if (c?.stage === "shipped") return "done";
+  if (run?.status === "building" || run?.status === "ci-wait") return seen ? "running" : "unread";
+  if (candidate?.stage === "review" || run?.status === "review") return "gating";
+  if (candidate?.stage === "building") return seen ? "running" : "unread";
+  if (candidate?.stage === "shipped" || candidate?.delivery?.merged) return "done";
   return "idle";
 }
-
 // 会话行六态（P0-2）：孤儿行（item=null，summary 兜底行）仅认 summary.running，其余 idle。
 // 契约注记（rev-impl S2）：不区分 item.kind——kind="run" 的行停在闸门（stage=gating）同样呈现
 // 「待你处理」，属对计划 §7「work 门」的有意泛化，测试钉死该语义。

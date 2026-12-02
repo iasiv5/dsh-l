@@ -173,7 +173,7 @@ export const en = {
   stateDot: { running: "Running", gating: "Needs you", unread: "Unseen results", done: "Done", failed: "Failed", idle: "Idle" },
   candidate: { draft: "draft" },
   sessions: { badgeGone: "Upstream closed", badgeMissing: "Not in session list", open: "Open", another: "Start another", anotherFailed: "Start another failed" },
-  review: { openPr: "Open the PR on GitHub", hintGitHub: "When you have looked, mark it ready or close it on GitHub — merging is always your call.", confirm: "Confirm released", notePlaceholder: "Note (optional, recorded with the action)", gateWait: "Upstream {nodes} finished; the run is paused at {gate} for your approval.", gateWaitGeneric: "The run is paused at {gate} for your approval.", gatePassEffect: "After approval: {next}", gateRejectGeneric: "Rejecting re-runs downstream from this gate's configured fallback target.", passBtn: "Approve (continue)", rejectBtn: "Reject (rework)", waited: "Waiting for {d}" },
+  review: { openPr: "Open the PR on GitHub", hintGitHub: "When you have looked, mark it ready or close it on GitHub — merging is always your call." },
   feishu: { url: "Feishu webhook URL", save: "Save address", saveOk: "Webhook saved", test: "Send a test", testOk: "Test message sent", testFail: "Test send failed" },
   badge: { pending: "Pending ({n})" },
   delivery: { pending: "Awaiting merge", merged: "Merged", closed: "Closed" },

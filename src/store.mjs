@@ -175,13 +175,6 @@ export function createStore({ filePath, now = () => new Date() }) {
       touch(c, "triage." + by, result.validity + "/" + result.urgency + "/" + result.action);
       persist();
     },
-    setGate(key, gate, decision, note = "", taskPackage = null, via = "workbench-ui") {
-      const c = need(key);
-      c.gates[gate] = { decision, note, via, at: now().toISOString() };
-      if (taskPackage) c.taskPackage = taskPackage;
-      touch(c, "gate." + gate, decision + " via " + via);
-      persist();
-    },
     getSettings: () => doc.settings,
     setSettings(patch) { doc.settings = { ...doc.settings, ...patch }; persist(); },
     // 开工目录记忆（design-v2 §20 第 13 条）：postWorkStart 成功后按仓库写入。
@@ -245,13 +238,6 @@ export function createStore({ filePath, now = () => new Date() }) {
     },
     getRun: (id) => doc.runs[id] ?? null,
     listRuns: () => Object.values(doc.runs),
-    // G3 发版确认落痕（design-v2 §13.5 / M2 T3）：候选 release 块 + history，不代跑发版。
-    setRelease(key, note = "") {
-      const c = need(key);
-      c.release = { confirmedAt: now().toISOString(), note };
-      touch(c, "release.confirmed", note);
-      persist();
-    },
     appendRunHistory(id, event, detail = "") {
       const run = doc.runs[id];
       if (!run) throw Object.assign(new Error("run not found: " + id), { status: 404 });

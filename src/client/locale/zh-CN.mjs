@@ -173,7 +173,7 @@ export const zhCN = {
   stateDot: { running: "执行中", gating: "待你处理", unread: "有未看结果", done: "已完成", failed: "失败", idle: "常规" },
   candidate: { draft: "草稿" },
   sessions: { badgeGone: "上游已关闭", badgeMissing: "不在会话列表", open: "打开", another: "另开会话", anotherFailed: "另开会话失败" },
-  review: { openPr: "在 GitHub 上打开 PR", hintGitHub: "看完在 GitHub 上转正式或关闭——合并永远由你决定。", confirm: "确认已发版", notePlaceholder: "备注（可选，随动作留痕）", gateWait: "上游 {nodes} 已完成，run 停在 {gate} 等你放行。", gateWaitGeneric: "run 停在 {gate} 等你放行。", gatePassEffect: "放行后继续：{next}", gateRejectGeneric: "驳回将按该闸门配置的回退目标重跑后续节点。", passBtn: "放行（继续下游）", rejectBtn: "驳回（回退重跑）", waited: "已等待 {d}" },
+  review: { openPr: "在 GitHub 上打开 PR", hintGitHub: "看完在 GitHub 上转正式或关闭——合并永远由你决定。" },
   feishu: { url: "飞书 Webhook URL", save: "保存地址", saveOk: "Webhook 已保存", test: "发一条试试", testOk: "测试消息已发送", testFail: "测试发送失败" },
   badge: { pending: "待确认 ({n})" },
   delivery: { pending: "待合并", merged: "已合并", closed: "已关闭" },

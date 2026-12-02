@@ -94,7 +94,7 @@ export function stampActionKeys(rootEl, key) {
 const ROW_DECORATORS = {};
 export function decorateNextRow(rowEl, item, ctx) {
   ROW_DECORATORS[item.kind]?.(rowEl, item, ctx);
-  stampActionKeys(rowEl, item.candidate.key);   // A-7：行上的补充（发版标记）也打稳定键
+  stampActionKeys(rowEl, item.candidate.key);   // A-7：行上的补充也打稳定键
 }
 
 function renderSessionDetail(detail, item, ctx) {
@@ -118,26 +118,6 @@ DETAIL_RENDERERS.session = renderSessionDetail;
 // ── 做完了行上的发版标记 ──
 // 「确认已发版」不再是一张卡：已交付且还没确认发版的行，行尾一枚可点的标记，点了走 /dsh-l/release/confirm（路由不变）；
 // 已确认的换成一枚不可点的「已发版」。行是折叠的、没有展开区可放错误行，所以失败把人话写回标记本身。
-ROW_DECORATORS.done = (rowEl, item, ctx) => {
-  const { t, api, view } = ctx;
-  const c = item.candidate;
-  if (c.release?.confirmedAt) {
-    rowEl.append(el("span", "chip nxrelease", t("next.released")));
-    return;
-  }
-  const mark = btn(t("review.confirm"), async () => {
-    try {
-      await api.releaseConfirm(c.key, "");
-      await view.reload();
-      ctx.announce?.(ctx.t("announce.release"));
-    } catch (e) {
-      mark.textContent = errorText(e, t) ?? (t("errors.actionFailed") + " (" + (e?.message ?? e) + ")");
-      mark.classList.add("is-error");
-    }
-  });
-  mark.className = "nxrelease";
-  rowEl.append(mark);
-};
 
 
 // ── 等你定：展开区三块——它的理由、你定、更多（design-v2 §21 D11、D18） ──
