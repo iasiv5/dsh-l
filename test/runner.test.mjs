@@ -29,9 +29,9 @@ function fakeStore() {
     setDelivery: (key, patch) => { cands[key].delivery = { ...(cands[key].delivery ?? {}), ...patch }; },
   };
 }
-function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败", checkSeq = null, checkThrows = false, pushFailFirst = false } = {}) {
+function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败", checkSeq = null, checkThrows = false, pushFailFirst = false, neverPush = false, pushKilled = false, credFail = false, credFailFirst = false, credAlways = false, cmdTimeoutMs, turnTimeoutMs } = {}) {
   const log = [];
-  const calls = { exec: [], creates: [], checkCalls: 0 };
+  const calls = { exec: [], creates: [], checkCalls: 0, credRetried: false };
   const store = fakeStore();
   const world = {
     createAgent: async (sessionId, { cwd, allow, model } = {}) => {
@@ -59,6 +59,12 @@ function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败
       if (c.startsWith("git ls-files")) return { stdout: "100644 " };
       if (c.startsWith("git diff main...HEAD") || c.startsWith("git diff ")) return { stdout: "+改动内容" };
       if (c.startsWith("git commit")) return { stdout: "" };
+      if (neverPush && c.startsWith("git push")) return new Promise(() => {});   // 永挂：sh() 超时竞速的靶
+      if (pushKilled && c.startsWith("git push")) throw Object.assign(new Error("Command failed: " + c), { killed: true, signal: "SIGKILL", code: null });   // promisify(execFile) 超时杀进程的真实形态（评审 N1）
+      // cred* 三桩用真非零退出形态：code 是数字 1（评审 N5——不带 code 的桩会让归码测试假绿）
+      if (credFail && c.startsWith("git push")) throw Object.assign(new Error("Command failed: " + c), { code: 1, stderr: 'cannot get required service "credentials" in inactive context' });
+      if (credFailFirst && c.startsWith("git push") && !calls.credRetried) { calls.credRetried = true; throw Object.assign(new Error("Command failed: " + c), { code: 1, stderr: 'cannot get required service "credentials" in inactive context' }); }
+      if (credAlways && c.startsWith("git push")) throw Object.assign(new Error("Command failed: " + c), { code: 1, stderr: 'cannot get required service "credentials" in inactive context' });
       if (c.startsWith("git push")) {
         if (pushFailFirst && !calls.exec.some((x) => x.includes("--delete"))) {
           // 首推 -u 被远端拒（真 git 双形态 "(non-fast-forward)"；评审 R3-4）
@@ -83,6 +89,7 @@ function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败
     fetch: async (url) => { calls.fetch.push(url); return { ok: true, json: async () => ({ html_url: "https://github.com/o/r/pull/9" }) }; },
     now: () => new Date("2026-12-02T00:00:00Z"),
     concurrencyOf: () => 2,
+    cmdTimeoutMs, turnTimeoutMs,
     emit: (evt) => log.push(["emit", evt.type, evt.key ?? "", evt.reason ?? ""]),
   });
   const untilTerminal = async (runId, ms = 2000) => {
@@ -256,4 +263,11 @@ test("runner 分支自愈负例：非 dsh-l/ 前缀分支不自愈（照旧抛�
   assert.equal(st, "failed");
   assert.ok(!f.calls.exec.some((x) => x.includes("--delete")), "非前缀：不删远端");
   assert.ok(!f.store.getRun(run.id).history.some((h) => h.event === "branch.reclaimed"), "非前缀：无自愈留痕");
+});
+
+test("sh() 挂死：cmdTimeoutMs 内 run 达 failed 终态（P0 Task 4）", async () => {
+  const f = mk({ neverPush: true, cmdTimeoutMs: 30 });
+  const { run } = await f.runner.start("o/r#issue#1");
+  const st = await f.untilTerminal(run.id);
+  assert.equal(st, "failed");
 });

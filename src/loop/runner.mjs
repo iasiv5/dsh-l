@@ -7,12 +7,18 @@ const AGENT_TOOLS = ["read", "write", "edit", "glob", "grep"];   // D53/D89
 const CI_POLL_MS = 30_000, CI_WAIT_CAP_MS = 30 * 60_000, MAX_ROUNDS = 3;
 const SECRET_RE = /gh[uopr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}/;   // R1-18：含 ghu_
 
-export function makeRunner({ store, workspace, world, ghBin, execFile, provider, token = async () => null, fetch: doFetch = globalThis.fetch, now = () => new Date(), concurrencyOf = () => 2, emit = () => {} }) {
+export function makeRunner({ store, workspace, world, ghBin, execFile, provider, token = async () => null, fetch: doFetch = globalThis.fetch, now = () => new Date(), concurrencyOf = () => 2, cmdTimeoutMs = 10 * 60_000, turnTimeoutMs = 20 * 60_000, emit = () => {} }) {
   const ghEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: "0", PATH: (ghBin ? ghBin.slice(0, ghBin.lastIndexOf("/")) + ":" : "") + process.env.PATH });
-  const sh = async (cmd, args, cwd) => {
-    const r = await execFile(cmd, args, cwd ? { cwd, env: ghEnv() } : { env: ghEnv() });
-    return { stdout: String(r.stdout ?? "") };
-  };
+  const sh = (cmd, args, cwd) => new Promise((resolve, reject) => {
+    // 竞速超时（P0 Task 4）：注入桩无真进程，竞速 reject 即达目的；真进程由 opts.timeout 晚 1000ms 兜底强杀，
+    // 两者任一触发都归 cmd-timeout，不依赖注册序（评审 Q21）。被杀形态 code=null/killed=true 由 classifyRunFailure 归码（N1）。
+    const opts = cwd ? { cwd, env: ghEnv(), timeout: cmdTimeoutMs + 1000, killSignal: "SIGKILL" } : { env: ghEnv(), timeout: cmdTimeoutMs + 1000, killSignal: "SIGKILL" };
+    const timer = setTimeout(() => reject(Object.assign(new Error("cmd timed out: " + cmd + " " + args.join(" ")), { code: "cmd-timeout" })), cmdTimeoutMs);
+    Promise.resolve(execFile(cmd, args, opts)).then(
+      (r) => { clearTimeout(timer); resolve({ stdout: String(r.stdout ?? "") }); },
+      (e) => { clearTimeout(timer); reject(e); }
+    );
+  });
   const getRunById = (id) => store.getRun(id);   // R1-10：原名 run 与 start 解构 {run} 撞名自遮蔽
   const stopped = new Set();   // R1-11：协作式取消——watchCi 与每个固定程序步骤前复查
   const alive = (key) => {
