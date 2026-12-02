@@ -1,4 +1,4 @@
-import { classifyFailure } from "./engine/executor.mjs";   // C Task 4（P-21）：读侧与执行侧同一张归码表
+import { classifyFailure } from "./loop/codes.mjs";   // C Task 4（P-21）：读侧与执行侧同一张归码表（engine 删除后迁至此）
 
 const LIMIT = 10;
 const FENCE = "\u0060\u0060\u0060";

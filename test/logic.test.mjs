@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { groupCandidates, filterCandidates, pickTriageBatch, stageCounts, settingsPatch } from "../src/client/logic.mjs";
 import { stripCells, runBlock, needsReview, kanbanColumns, badgeLabel, roleRows } from "../src/client/logic.mjs";
-import { LOOP_V1, DEVFLOW_LITE } from "../src/workflows/builtin.mjs";
 
 const t = (k) => k;
 let seq = 0;
@@ -28,6 +27,7 @@ test("pickTriageBatch：只取 inbox，尊重仓库过滤，上限 10", () => {
   assert.equal(pickTriageBatch(list, { repo: "all" }).length, 10);
   assert.ok(pickTriageBatch(list, { repo: "o/a" }).every((k) => Number(k.slice(1)) % 2 === 1));
 });
+test("stageCounts：七段计数（含退役 gating 原样计入 triage）", () => {
   const counts = stageCounts([{ stage: "inbox", triage: null }, { stage: "triaged", triage: {} }, { stage: "gating", triage: {} }, { stage: "building", triage: {} }]);
   assert.deepEqual(counts, { ingest: 4, backlog: 1, triage: 3, feedback: 1, build: 1, verify: 0, ship: 0 });
 });
@@ -43,41 +43,6 @@ test("settingsPatch：下拉未变不提交 triageModel；改为跟随 → null�
   assert.deepEqual(settingsPatch({ intervalMinutes: 5, engineConcurrency: 2, triageModel: null }, { intervalMinutes: 5, modelValue: "", engineConcurrency: 2 }), { intervalMinutes: 5 });   // 全未变 → 空补丁（提前 return 路径无 triageModel 键）
 });
 
-test("stripCells：前环计数 + 环内模板节点全灰", () => {
-  const out = stripCells({ candidates: [{ stage: "inbox" }, { stage: "triaged" }], workflow: { templates: [LOOP_V1] } });
-  assert.deepEqual(out.pre.map((c) => c.key), ["ingest", "backlog", "triage", "feedback"]);
-  assert.equal(out.pre[0].count, 2);   // stageCounts.ingest = all.length（logic.mjs:38，评审 R5 采纳）
-  assert.equal(out.pre[1].count, 1);   // backlog = stage==="inbox" 计数（logic.mjs:39）
-  assert.equal(out.fallback, false);
-  assert.deepEqual(out.loop.map((n) => n.id), ["g1", "build", "verify", "diff-stat", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);   // M6 三件套
-  assert.ok(out.loop.every((n) => n.dim === true));   // M1 无执行器，环内恒灰
-});
-test("stripCells 多模板（M7 T7/§18.6 最小形）：按活跃 run templateId 匹配管线", () => {
-  const meta = (tpl) => ({ id: tpl.id, nodes: tpl.nodes.map(({ id, name, type }) => ({ id, name, type })) });
-  const workflow = { templates: [meta(LOOP_V1), meta(DEVFLOW_LITE)] };
-  const runs = [{ id: "r1", templateId: "devflow-lite", status: "running", currentNodeIds: ["design"] }];
-  const out = stripCells({ candidates: [], workflow, runs });
-  assert.deepEqual(out.loop.map((n) => n.id), ["requirement", "design", "implement", "review", "test", "diff-stat", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);
-  assert.equal(out.loop.find((n) => n.id === "design").count, 1);   // 在途计数随匹配模板
-  // 无活跃 run → 回退 templates[0]
-  const out0 = stripCells({ candidates: [], workflow, runs: [] });
-  assert.deepEqual(out0.loop.map((n) => n.id), ["g1", "build", "verify", "diff-stat", "g2", "mr-open", "mr-push-check", "mr-open-check", "deliver"]);
-});
-test("stripCells：无 workflow meta 回退旧 7 段", () => {
-  const out = stripCells({ candidates: [], workflow: null });
-  assert.equal(out.fallback, true);
-  assert.deepEqual(out.loop, []);
-});
-test("stripCells：环内 chip 按 runs 在途计数着色（评审 R1-15/R2-2 数据源）", () => {
-  const out = stripCells({ candidates: [], workflow: { templates: [LOOP_V1] },
-    runs: [{ currentNodeIds: ["build"] }, { currentNodeIds: ["build", "verify"] }] });
-  const byId = Object.fromEntries(out.loop.map((n) => [n.id, n]));
-  assert.equal(byId.build.count, 2);
-  assert.equal(byId.build.dim, false);
-  assert.equal(byId.verify.count, 1);
-  assert.equal(byId.g1.dim, true);
-  assert.deepEqual(stripCells({ candidates: [], workflow: { templates: [LOOP_V1] } }).loop[0].dim, true);   // 无 runs 兼容（M1 用例同款）
-});
 test("runBlock：按 currentRunId 取 runs 摘要，未命中/无 run 返回 null", () => {
   const runs = [{ id: "r1", status: "running", waitingGate: null, currentNodeIds: ["build"], error: null }];
   assert.equal(runBlock({ currentRunId: "r1" }, runs).id, "r1");
@@ -85,29 +50,6 @@ test("runBlock：按 currentRunId 取 runs 摘要，未命中/无 run 返回 nul
   assert.equal(runBlock({ currentRunId: null }, runs), null);
   assert.equal(runBlock({}, runs), null);
 });
-test("roleRows：搜索过滤 + builtin 标记 + uses 计数", () => {
-  const roles = [
-    { id: "loop-builder", name: "Loop 构建者", description: "构建执行", executionPolicy: "auto", builtin: true },
-    { id: "devflow-architect", name: "架构师", description: "技术方案", executionPolicy: "ask", builtin: true },
-    { id: "my-custom", name: "自定义", description: "", executionPolicy: "ask", builtin: false },
-  ];
-  const workflow = { templates: [
-    { id: "loop-v1", nodes: [{ id: "g1", type: "gate" }, { id: "build", type: "agent", roleId: "loop-builder" }] },
-    { id: "user-t", nodes: [{ id: "x", type: "agent", roleId: "my-custom" }, { id: "y", type: "agent", roleId: "my-custom" }] },
-  ] };
-  const rows = roleRows({ roles, workflow });
-  assert.equal(rows.length, 3);
-  const lb = rows.find((r) => r.id === "loop-builder");
-  assert.equal(lb.uses, 1);   // loop-v1 build 节点引一次
-  assert.equal(lb.builtin, true);
-  const mc = rows.find((r) => r.id === "my-custom");
-  assert.equal(mc.uses, 2);   // user-t 两个 agent 节点引两次
-  assert.equal(mc.builtin, false);
-  // 搜索过滤
-  const filtered = roleRows({ roles, workflow, query: "架构" });
-  assert.deepEqual(filtered.map((r) => r.id), ["devflow-architect"]);
-});
-
 // ---- Task 2：待我确认聚合 + 看板列（评审 D5/D6）----
 test("needsReview：gate 等待 + G3 待发版聚合（failed 入分区不入角标）", () => {
   const candidates = [
@@ -203,22 +145,6 @@ test("formatAge：ageDays → 显示段（P0-6）", async () => {
   assert.equal(formatAge(undefined), "");
 });
 
-test("gateWaitInfo：waitingGate 前后节点按模板序推导；gateId 取 waitingGateId（P0-3）", async () => {
-  const { gateWaitInfo } = await import("../src/client/logic.mjs");
-  const tpl = { nodes: LOOP_V1.nodes.map(({ id, name, type }) => ({ id, name, type })) };   // 模拟 metaOf 投影
-  const run = { waitingGate: "g2", waitingGateId: "G2", failedNodeIds: [], cancelledNodeIds: [] };
-  const info = gateWaitInfo({ run, template: tpl });
-  assert.equal(info.gateId, "G2");
-  assert.deepEqual(info.upstreamNames, ["build", "verify", "改动清单"]);   // C Task 5：diff-stat 也在 g2 上游（按模板序）
-  assert.ok(info.nextNames.includes("发起 MR"), "后续节点含发起 MR");
-  const g1 = gateWaitInfo({ run: { waitingGate: "g1", waitingGateId: "G1", failedNodeIds: [], cancelledNodeIds: [] }, template: tpl });
-  assert.deepEqual(g1.upstreamNames, []);
-  const failed = gateWaitInfo({ run: { waitingGate: "g2", waitingGateId: "G2", failedNodeIds: ["build"], cancelledNodeIds: [] }, template: tpl });
-  assert.deepEqual(failed.upstreamNames, ["verify", "改动清单"], "failed 节点不计入已完成上游");
-  assert.deepEqual(gateWaitInfo({ run: { waitingGate: "g2", waitingGateId: "G2" }, template: null }).upstreamNames, []);
-  assert.deepEqual(gateWaitInfo({ run: { waitingGate: "ghost", waitingGateId: null }, template: tpl }).nextNames, []);
-});
-
 test("prettyKey：owner/repo#type#number → owner/repo#number；畸形键原样（P0-3）", async () => {
   const { prettyKey } = await import("../src/client/logic.mjs");
   assert.equal(prettyKey("iasiv5/dsh-m#pull#12"), "iasiv5/dsh-m#12");
@@ -302,19 +228,6 @@ test("sortGateRunsByWait：畸形 waitingSince 不崩且沉底（P2 Task 1）", 
 });
 
 // ---- P2 Task 5：gateWaitInfo nextNodes 投影 ----
-test("gateWaitInfo nextNodes：name+type 投影，nextNames 兼容保留（P2 Task 5）", async () => {
-  const { gateWaitInfo } = await import("../src/client/logic.mjs");
-  const tpl = { nodes: LOOP_V1.nodes.map(({ id, name, type }) => ({ id, name, type })) };
-  const info = gateWaitInfo({ run: { waitingGate: "g2", waitingGateId: "G2", failedNodeIds: [], cancelledNodeIds: [] }, template: tpl });
-  assert.deepEqual(info.nextNodes, [
-    { name: "发起 MR", type: "agent" },
-    { name: "推送检查", type: "script" },
-    { name: "MR 检查", type: "script" },
-    { name: "交付汇总", type: "script" },
-  ]);
-  assert.deepEqual(info.nextNames, ["发起 MR", "推送检查", "MR 检查", "交付汇总"], "nextNames 兼容保留");
-});
-
 // ---- P2 Task 6：卡住检测判定 ----
 test("stalledOf 档位 + STALL_MS 常量（P2 Task 6）", async () => {
   const { stalledOf, STALL_MS } = await import("../src/client/logic.mjs");
@@ -343,70 +256,6 @@ test("runDirName：与 workspace.sanitizeKey 同构（o/r#issue#1 → o_r_issue_
     assert.equal(errorText(new Error(""), t), null, "空消息 → null");
   });
 
-  test("nextGroups：五组次序固定、空组保留；存活执行优先于阶段；失败排在等你看最上面，闸门卡最久等待优先（design-v2 §21，A1 第一批）", async () => {
-    const { nextGroups, NEXT_GROUP_ORDER } = await import("../src/client/logic.mjs");
-    const mkRun = (id, status, extra = {}) => ({ id, status, candidateKey: "", currentNodeIds: [], failedNodeIds: [], ...extra });
-    const work = { sessionId: "dsh-l:work-1", cwd: "/w", approvalPolicy: null, createdAt: "2026-11-26T00:00:00Z", updatedAt: "2026-11-26T00:00:00Z" };
-    const gateOld = c("building", { key: "a-gate-old", currentRunId: "run-ga" });
-    const gateNew = c("gating", { key: "b-gate-new", currentRunId: "run-gb" });
-    const failed = c("held", { key: "c-failed", currentRunId: "run-f" });   // 失败后引擎把阶段落到 held
-    const running = c("building", { key: "d-running", currentRunId: "run-r" });
-    const mine = c("building", { key: "e-mine", work });   // 没有存活执行、有活跃开工会话
-    const mineV = c("verifying", { key: "f-mine", work });
-    const inbox = c("inbox", { key: "g-inbox" });
-    const triaged = c("triaged", { key: "h-triaged" });
-    const gatingNoRun = c("gating", { key: "i-gating-no-run" });   // 存量「待拍板」托盘：展示归等你定（design-v2 §20 第 3 条）
-    const retryReady = c("building", { key: "j-retry", currentRunId: "run-c" });   // 取消后的重试态：可再次开工
-    const done = c("shipped", { key: "k-done", currentRunId: "run-ok" });
-    const held = c("held", { key: "l-held" });
-    const closedFailed = c("closed", { key: "m-closed", currentRunId: "run-f2" });   // 已关闭优先于失败
-    const runs = [
-      mkRun("run-ga", "waiting", { waitingSince: "2026-11-20T00:00:00Z" }),
-      mkRun("run-gb", "waiting", { waitingSince: "2026-11-22T00:00:00Z" }),
-      mkRun("run-f", "failed", { error: "boom", failedNodeIds: ["verify"] }),
-      mkRun("run-r", "running", { currentNodeIds: ["build"] }),
-      mkRun("run-c", "cancelled"),
-      mkRun("run-ok", "succeeded"),
-      mkRun("run-f2", "failed"),
-      mkRun("run-stale", "failed"),   // 没有候选指向它：旧 run 留档，不该把任何候选拉进等你看
-    ];
-    const g = nextGroups({ candidates: [mine, triaged, done, gateNew, closedFailed, inbox, held, running, gateOld, gatingNoRun, failed, retryReady, mineV], runs });
-    assert.deepEqual(NEXT_GROUP_ORDER, ["check", "decide", "working", "done", "shelved"]);
-    assert.deepEqual(g.map((x) => x.id), NEXT_GROUP_ORDER, "五组恒按固定次序返回");
-    const group = (id) => g.find((x) => x.id === id);
-    const keys = (id) => group(id).items.map((it) => it.candidate.key);
-    const kinds = (id) => group(id).items.map((it) => it.kind);
-    assert.deepEqual(keys("check"), ["c-failed", "a-gate-old", "b-gate-new"], "失败最上面，闸门卡最久等待优先");
-    assert.deepEqual(kinds("check"), ["failed", "gate", "gate"]);
-    assert.deepEqual(keys("working"), ["d-running", "e-mine", "f-mine"], "它在做在前，你在做在后");
-    assert.deepEqual(kinds("working"), ["run", "session", "session"]);
-    assert.deepEqual(keys("decide"), ["h-triaged", "g-inbox", "i-gating-no-run", "j-retry"], "保持候选原序");
-    assert.deepEqual(kinds("decide"), ["decide", "decide", "decide", "decide"]);
-    assert.deepEqual(keys("done"), ["k-done"]);
-    assert.deepEqual(keys("shelved"), ["m-closed", "l-held"]);
-    assert.equal(group("check").items[1].run, runs[0], "条目带候选当前执行的摘要（同一引用）");
-    assert.equal(group("decide").items[0].candidate, triaged, "条目带候选（同一引用）");
-    assert.equal(group("decide").items[3].run.status, "cancelled", "重试态的 run 摘要仍随条目携带");
-    const empty = nextGroups({ candidates: [], runs: [] });
-    assert.deepEqual(empty.map((x) => [x.id, x.items.length]), NEXT_GROUP_ORDER.map((id) => [id, 0]), "空输入也返回五组");
-  });
-
-  test("nextCount：角标与页头计数只算 等你看 + 等你定（D6）；needsReview 口径不动", async () => {
-    const { nextCount, nextGroups, needsReview } = await import("../src/client/logic.mjs");
-    const mkRun = (id, status, extra = {}) => ({ id, status, candidateKey: "", waitingGate: "g2", waitingGateId: "G2", failedNodeIds: [], ...extra });
-    const gate = c("building", { key: "o/r#issue#1", currentRunId: "run-g" });
-    const failed = c("held", { key: "o/r#issue#2", currentRunId: "run-f" });
-    const triaged = c("triaged", { key: "o/r#issue#3" });
-    const running = c("building", { key: "o/r#issue#4", currentRunId: "run-r" });
-    const done = c("shipped", { key: "o/r#issue#5", currentRunId: "run-ok" });   // 未确认发版：旧口径计入，新口径不计
-    const runs = [mkRun("run-g", "waiting"), mkRun("run-f", "failed"), mkRun("run-r", "running"), mkRun("run-ok", "succeeded")];
-    const candidates = [gate, failed, triaged, running, done];
-    assert.deepEqual(nextCount({ candidates, runs }), { check: 2, decide: 1, count: 3 });
-    assert.equal(nextCount({ candidates, runs }).count, nextGroups({ candidates, runs }).filter((x) => x.id === "check" || x.id === "decide").reduce((n, x) => n + x.items.length, 0), "与 nextGroups 同口径");
-    assert.deepEqual(nextCount({}), { check: 0, decide: 0, count: 0 });
-    assert.equal(needsReview({ candidates, runs }).count, 2, "旧口径不变：闸门等待 1 + 待发版 1（失败不计入）");
-  });
-
 test("triageRemaining：inbox 总数（「再读 10 条」在不在的依据）；无 inbox 为 0（design-v2 §21 补充 A-1）", async () => {
   const { triageRemaining } = await import("../src/client/logic.mjs");
   const mk = (stage) => ({ key: "o/r#issue#" + Math.random(), repo: "o/r", type: "issue", number: 1, title: "t", stage });
@@ -414,4 +263,55 @@ test("triageRemaining：inbox 总数（「再读 10 条」在不在的依据）�
   assert.equal(triageRemaining([mk("triaged")]), 0);
   assert.equal(triageRemaining([]), 0);
   assert.equal(triageRemaining(undefined), 0);
+});
+
+test("nextGroups（直线形状，§23）：等你看(review+failed)→等你定→在做的(building/ci-wait/session)；做完了/先不做的折叠；review+failed 都在 check 且 failed 在前", async () => {
+  const { nextGroups, NEXT_GROUP_ORDER } = await import("../src/client/logic.mjs");
+  const c = (stage, key, over = {}) => ({ key, stage, triage: null, currentRunId: null, history: [], meta: {}, ...over });
+  const work = { sessionId: "dsh-l:work-1", cwd: "/w", approvalPolicy: null, createdAt: "2026-11-26T00:00:00Z", updatedAt: "2026-11-26T00:00:00Z" };
+  const review = c("review", "a-review", { currentRunId: "run-p", delivery: { prNumber: 5, prUrl: "u", ci: "success" } });
+  const failed = c("building", "b-failed", { currentRunId: "run-f" });
+  const triaged = c("triaged", "c-triaged");
+  const building = c("building", "d-building", { currentRunId: "run-r" });
+  const ciwait = c("building", "e-ciwait", { currentRunId: "run-w" });
+  const mine = c("building", "f-mine", { work });
+  const inbox = c("inbox", "g-inbox");
+  const done = c("shipped", "h-done");
+  const held = c("held", "i-held");
+  const closed = c("closed", "j-closed");
+  const runs = [
+    { id: "run-p", key: review.key, status: "review", pr: { number: 5, url: "u", state: "open" }, ci: { state: "success" } },
+    { id: "run-f", key: failed.key, status: "failed", ci: { state: "failure", log: "boom" } },
+    { id: "run-r", key: building.key, status: "building" },
+    { id: "run-w", key: ciwait.key, status: "ci-wait" },
+  ];
+  const g = nextGroups({ candidates: [review, failed, triaged, building, ciwait, mine, inbox, done, held, closed], runs });
+  const byId = Object.fromEntries(g.map((x) => [x.id, x.items]));
+  assert.deepEqual(g.map((x) => x.id), NEXT_GROUP_ORDER, "五组次序固定");
+  assert.deepEqual(byId.check.map((it) => it.kind), ["failed", "review"], "等你看：失败在前、review 次之");
+  assert.deepEqual(byId.decide.map((it) => it.candidate.key), ["c-triaged", "g-inbox"], "等你定：triaged + inbox");
+  assert.deepEqual(byId.working.map((it) => it.kind), ["run", "run", "session"], "在做的：building + ci-wait + session");
+  assert.deepEqual(byId.done.map((it) => it.candidate.key), ["h-done"], "做完了");
+  assert.deepEqual(byId.shelved.map((it) => it.candidate.key), ["i-held", "j-closed"], "先不做的：held + closed");
+});
+
+test("nextCount（直线形状，§23）：角标与页头计数只算 等你看 + 等你定", async () => {
+  const { nextCount } = await import("../src/client/logic.mjs");
+  const c = (stage, key, over = {}) => ({ key, stage, triage: null, currentRunId: null, history: [], meta: {}, ...over });
+  const candidates = [
+    c("review", "a", { currentRunId: "run-p" }),
+    c("building", "b", { currentRunId: "run-f" }),
+    c("triaged", "c"),
+    c("inbox", "d"),
+    c("building", "e", { work: { sessionId: "s", cwd: "/w" } }),
+    c("shipped", "f"),
+    c("held", "g"),
+    c("closed", "h"),
+  ];
+  const runs = [
+    { id: "run-p", key: "a", status: "review" },
+    { id: "run-f", key: "b", status: "failed" },
+  ];
+  const n = nextCount({ candidates, runs });
+  assert.deepEqual(n, { check: 2, decide: 2, count: 4 }, "等你看 2 + 等你定 2；count 字段沿用（=check+decide）");
 });

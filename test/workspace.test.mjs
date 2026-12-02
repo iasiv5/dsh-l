@@ -97,12 +97,12 @@ test("M6/D5：sweep 脏检查三态——净删除/脏跳过/命令失败 fail-c
 
 // ---- 开工会话（Work Session）Task 9：sweepActiveKeys 纯函数（R1-5/R3-3 断言面打在 active 计算） ----
 
-test("sweepActiveKeys：running/waiting run 键 ∪ workSessions 全键去重；终态 run 键不进", () => {
+test("sweepActiveKeys：building/ci-wait run 键 ∪ workSessions 全键去重；其余 run 键不进（直线形状，§23）", () => {
   const runs = [
-    { candidateKey: "o/live#issue#1", status: "running" },
-    { candidateKey: "o/wait#issue#2", status: "waiting" },
-    { candidateKey: "o/done#issue#3", status: "succeeded" },
-    { candidateKey: "o/failed#issue#4", status: "failed" },
+    { key: "o/live#issue#1", status: "building" },
+    { key: "o/wait#issue#2", status: "ci-wait" },
+    { key: "o/done#issue#3", status: "review" },
+    { key: "o/failed#issue#4", status: "failed" },
   ];
   const workSessions = [
     { key: "o/cold#issue#9", rows: [{ sessionId: "dsh-l:work-a", cwd: "/w" }] },
