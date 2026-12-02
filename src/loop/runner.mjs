@@ -2,6 +2,7 @@
 // 固定程序 commit / push（护栏 D57）/ gh pr create --draft → 轮询 CI（红则喂日志迭代 ≤3 回，D59 新解）。
 // 没有节点、没有工作流、没有本地 verify。全部 IO 注入，测试不真 clone 不真开网。
 import { driveAgentTurn } from "./turn.mjs";
+import { classifyRunFailure } from "./codes.mjs";
 
 const AGENT_TOOLS = ["read", "write", "edit", "glob", "grep"];   // D53/D89
 const CI_POLL_MS = 30_000, CI_WAIT_CAP_MS = 30 * 60_000, MAX_ROUNDS = 3;
@@ -242,10 +243,12 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
         return;
       }
     } catch (e) {
-      const code = e?.code === "push-guard" ? "push-guard" : "runner-error";
-      store.patchRun(run.id, { status: "failed" });
-      store.setStage(run.key, "building", String(e?.message ?? e).slice(0, 160));
+      if (stopped.has(run.id)) return;   // 评审 Q3：stop 后超时到达不得翻成 failed——与 :161/:189 同为 stopped 复查点
       const detail = String(e?.stderr ?? "") + String(e?.stdout ?? "") + String(e?.message ?? e);
+      const errCode = classifyRunFailure(e, detail);
+      const code = e?.code === "push-guard" ? "push-guard" : "runner-error";   // emit/history 口径不动（B12）
+      store.patchRun(run.id, { status: "failed", error: errCode });
+      store.setStage(run.key, "building", String(e?.message ?? e).slice(0, 160));
       log(run.id, code, detail.slice(0, 400));   // retro D：execFile 的 message 只有命令名，stderr/stdout 才是诊断主体
       emit({ type: "it-failed", key: run.key, reason: code });
     }

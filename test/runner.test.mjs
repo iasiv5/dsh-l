@@ -271,3 +271,24 @@ test("sh() 挂死：cmdTimeoutMs 内 run 达 failed 终态（P0 Task 4）", asyn
   const st = await f.untilTerminal(run.id);
   assert.equal(st, "failed");
 });
+
+test("失败落库归码：credentials 形态 stderr（真形态 code:1）→ run.error=credentials-service", async () => {
+  const f = mk({ credFail: true });
+  const { run } = await f.runner.start("o/r#issue#1");
+  await f.untilTerminal(run.id);
+  assert.equal(f.store.getRun(run.id).error, "credentials-service");
+});
+
+test("失败落库归码：sh 超时 → run.error=cmd-timeout（Task 4 的 code 透传）", async () => {
+  const f = mk({ neverPush: true, cmdTimeoutMs: 30 });
+  const { run } = await f.runner.start("o/r#issue#1");
+  await f.untilTerminal(run.id);
+  assert.equal(f.store.getRun(run.id).error, "cmd-timeout");
+});
+
+test("失败落库归码：真进程被 execFile timeout 杀（killed 形态）→ run.error=cmd-timeout", async () => {
+  const f = mk({ pushKilled: true });
+  const { run } = await f.runner.start("o/r#issue#1");
+  await f.untilTerminal(run.id);
+  assert.equal(f.store.getRun(run.id).error, "cmd-timeout");   // e.code=null/killed=true 的真实形态（评审 N1）
+});
