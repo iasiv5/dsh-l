@@ -296,3 +296,24 @@ test("失败落库归码：真进程被 execFile timeout 杀（killed 形态）�
   await f.untilTerminal(run.id);
   assert.equal(f.store.getRun(run.id).error, "cmd-timeout");   // e.code=null/killed=true 的真实形态（评审 N1）
 });
+
+test("credentials 重试：从 push 步续走（不重跑 agent）→ 第二次 push 成功 → review（P0 Task 6/N7）", async () => {
+  const f = mk({ credFailFirst: true });
+  const { run } = await f.runner.start("o/r#issue#1");
+  const st = await f.untilTerminal(run.id);
+  assert.equal(st, "review");
+  const r = f.store.getRun(run.id);
+  assert.equal(r.history.filter((x) => x.event === "creds.retry").length, 1);
+  assert.equal(r.error ?? null, null);
+  assert.equal(f.calls.exec.filter((x) => x.startsWith("git push -u origin dsh-l/issue-1")).length, 2, "push 被重试（评审 N7：从头重走会撞 no-changes，push 只有一次）");
+  assert.equal(f.calls.creates.length, 1, "重试不重跑 agent");
+});
+
+test("credentials 恒败：只重试一次即 failed（终态可达，P0 Task 6/Q1）", async () => {
+  const f = mk({ credAlways: true });
+  const { run } = await f.runner.start("o/r#issue#1");
+  const st = await f.untilTerminal(run.id);
+  assert.equal(st, "failed");
+  assert.equal(f.store.getRun(run.id).error, "credentials-service");
+  assert.equal(f.store.getRun(run.id).history.filter((x) => x.event === "creds.retry").length, 1);
+});

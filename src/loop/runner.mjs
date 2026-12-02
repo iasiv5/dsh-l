@@ -155,7 +155,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     return { run };
   }
 
-  async function drive(run, c, resumed = false, startAt = "agent", sha0 = null) {
+  async function drive(run, c, resumed = false, startAt = "agent", sha0 = null, retried = false) {
     try {
       const { dir } = await workspace.ensure({ key: run.key, repo: run.repo, branch: run.branch });
       const body = await provider.getIssueBody({ repo: run.repo, number: candidateNumber(run.key), token: await token(), fetch: doFetch }).catch(() => null);   // 拉不到回落 excerpt（prompt 已写 fallback）
@@ -165,34 +165,36 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
       let lastFailLog = resumed ? (run.ci?.log ?? null) : null;   // 回炉日志随轮次贯穿（R3 复核发现的丢日志缺陷：ci-wait 补丁会覆写 run.ci）
       let sha = sha0;   // 恢复路径携带的已推 sha（评审 R2：孤儿恢复地基）
       for (;;) {
+        let last = null;   // 循环体顶声明（P0 Task 6/N7：startAt="push" 续走跳过 agent 段，push 段的 openPr summary 仍引用它——declare-before-use，否则 ReferenceError 被吞成永久 building）
         if (stopped.has(run.id)) return;   // R1-11：循环头复查（含首轮——stop 早于首个 PR 就不会再开）
         if (startAt === "agent") {
           store.patchRun(run.id, { rounds: round, status: "building" });   // 评审 R3-2：building patch 归 agent 段——startAt:"ci" 不翻状态（D87 不占槽）
-          let last;
           if (!handle) {
             ({ handle, sessionId, last } = await createTurn(run, c, dir, body, round, lastFailLog));
           } else {
             last = await continueTurn(handle, sessionId, c, round, lastFailLog);
           }
-        const msg = lastLine(last);
-        await sh("git", ["add", "-A"], dir);
-        let empty = false;
-        try {
-          await sh("git", ["commit", "-m", msg || ("fix: " + c.title)], dir);
-        } catch (e) {
-          // git 把 nothing to commit 写到 stdout（不是 stderr）——三处都查（主人实证 2026-12-02：工作区复用时 agent 见已修好不再改动，属正常空轮）
-          const out = String(e?.stdout ?? "") + "\n" + String(e?.stderr ?? "") + "\n" + String(e?.message ?? "");
-          if (!/nothing to commit/i.test(out)) throw e;
-          empty = true;
-          log(run.id, "round.empty", "agent 没有产生改动");
+          const msg = lastLine(last);
+          await sh("git", ["add", "-A"], dir);
+          let empty = false;
+          try {
+            await sh("git", ["commit", "-m", msg || ("fix: " + c.title)], dir);
+          } catch (e) {
+            // git 把 nothing to commit 写到 stdout（不是 stderr）——三处都查（主人实证 2026-12-02：工作区复用时 agent 见已修好不再改动，属正常空轮）
+            const out = String(e?.stdout ?? "") + "\n" + String(e?.stderr ?? "") + "\n" + String(e?.message ?? "");
+            if (!/nothing to commit/i.test(out)) throw e;
+            empty = true;
+            log(run.id, "round.empty", "agent 没有产生改动");
+          }
+          if (empty && !run.pr) {
+            // 首轮空轮：agent 看完判定无需改动（或上一轮修复已在分支里）——如实归因收线，不硬开 PR（实证 2026-12-02：gh pr create 撞已有 PR 报 already exists）
+            store.patchRun(run.id, { status: "failed", error: "no-changes" });
+            store.setStage(run.key, "building", "它看完说不用改——上一轮的修复可能还在分支上，你来拿主意");
+            emit({ type: "it-failed", key: run.key, reason: "no-changes", title: c.title });
+            return;
+          }
         }
-        if (empty && !run.pr) {
-          // 首轮空轮：agent 看完判定无需改动（或上一轮修复已在分支里）——如实归因收线，不硬开 PR（实证 2026-12-02：gh pr create 撞已有 PR 报 already exists）
-          store.patchRun(run.id, { status: "failed", error: "no-changes" });
-          store.setStage(run.key, "building", "它看完说不用改——上一轮的修复可能还在分支上，你来拿主意");
-          emit({ type: "it-failed", key: run.key, reason: "no-changes", title: c.title });
-          return;
-        }
+        // push 段（P0 Task 6/N7：自 agent 块抽出——credentials 重试经 startAt="push" 从这里续走，HEAD 已提交无需重跑 agent）
         if (stopped.has(run.id)) return;   // R1-11：push 前复查（三处承诺的第三处）
         const base = await assertPushable(dir, run.branch);
         if (!run.pr) {
@@ -205,7 +207,6 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
           log(run.id, "round.pushed", "round " + round);
         }
         sha = (await sh("git", ["rev-parse", "HEAD"], dir)).stdout.trim();
-        }
         startAt = "agent";   // 后续迭代（回炉）都从 agent 段走
         store.patchRun(run.id, { sha, ci: { state: "pending", log: lastFailLog }, status: "ci-wait" });   // D87：等待不占并发槽；sha 落库（恢复地基）（listBuilding 只数 building）
         const ci = await watchCi({ repo: run.repo, sha, runId: run.id });
@@ -246,6 +247,12 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
       if (stopped.has(run.id)) return;   // 评审 Q3：stop 后超时到达不得翻成 failed——与 :161/:189 同为 stopped 复查点
       const detail = String(e?.stderr ?? "") + String(e?.stdout ?? "") + String(e?.message ?? e);
       const errCode = classifyRunFailure(e, detail);
+      if (errCode === "credentials-service" && !retried) {
+        // credentials 类环境病（12-02 杀过两次 run）自动重试一次：从 push 步续走（HEAD 已提交，无需重跑 agent——评审 N7）。
+        // sha0 是形参 catch 可见；不可引用 try 块内的 sha（Q1）。已知不覆盖：clone 段的 credentials 错误（归 interrupted）。
+        log(run.id, "creds.retry", detail.slice(0, 200));
+        return drive(run, c, resumed, "push", sha0, true);
+      }
       const code = e?.code === "push-guard" ? "push-guard" : "runner-error";   // emit/history 口径不动（B12）
       store.patchRun(run.id, { status: "failed", error: errCode });
       store.setStage(run.key, "building", String(e?.message ?? e).slice(0, 160));
