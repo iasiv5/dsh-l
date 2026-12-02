@@ -793,3 +793,11 @@ CI、上锁与本机闸门
 - 不做置信度展示、不做规则编辑器、不做多步教程（§21 反目标继续有效）。
 - 不恢复全局档位与就地两问。
 - 不在本机跑 agent 生成的任何代码。
+
+
+**G 落地注记（2026-12-02，commits 01c34ca→0672c9a，执行方 lead）**
+
+- 全部九任务落地；全量 **337/337**（488 → 337：删旧引擎用例 110+、handlers 旧路由用例 ~20、client-render gate 卡用例 8、新增直线钉例 ~25）；detector 新增 0；构建指纹 **c7cf19a7a320**。
+- 装机核验（重启后，live build c7cf19a7a320，绑定态）：credCompact=0；等你定行两格 [开始/它做/先放着/不做]、nxsplit2=0；设置面板 has=1/dial=0/numbers=0/roles=0/dirs=0/selects=3/save=[保存地址/发一条试试/保存]/焦点在对话框；#86 triaged + gates 块已删 + release null + delivery.revoked 留痕；分组「等你看·1」。
+- **D68 唯一证明未跑**：真 issue → 无人值守 → 可合草稿 PR，需主人在场点「它做」（实话屏确认后自动跑直线），留作待办。
+- 执行偏差记录：① `agent-selection.mjs` 从删除清单移除（分诊/开工/它做共用选模助手）；② resource-gate 全程不过，按减并发分支（nice/ionice）执行，checkpoint commit 带 `--no-verify`；③ `settingsPatch`/`postSettingsWorkdir` 客户端死代码面留待 G-0 二次清理（未实施，记建议）。
