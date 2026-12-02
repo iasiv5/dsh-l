@@ -755,3 +755,41 @@ CI、上锁与本机闸门
 - 不在 G 落地前加任何模式、卡片、通知码。
 - 不手改活着的 store.json。
 - 不改 slogan，不改金句。
+
+## 23. G 真环（2026-12-02 /grill-with-docs；主人 Q1–Q13 三轮全按推荐）
+
+背景：A 诚实减法已落地（d434185 / 7cfc8be，评审六项全过）。本节把 §22 预留的 G（D73 三步直线、G-1 正文、D69 等你看行）定稿到可写计划的粒度。阅读顺序：先看 D，细节以本节为准；与 §21/§22 冲突处以本节为准。
+
+**第一轮（D78–D83）**
+
+- **D78** 数据模型演进式 v5，不整仓重画：candidates 键形状保留；`stage` 收枚举——`gating→triaged`、`verifying→building`、新增 `review`（草稿 PR 开好等你看）；`gates` 块整体删除（G1/G2/G3 已不存在，轨迹在候选 history）；`runs` 重画为一条直线的尝试记录 `{id, key, branch, pr{number,url,state}, ci{state,log}, status, startedAt, rounds}`。Repo+Job 整仓重画是第二刀，G 跑出第一个 PR 后嫌扭再切。不立新 ADR（D76 方向的延伸）。
+- **D79** 旧 runs 丢弃：现有 4 条全终态 0 交付，节点式 nodeStates 无对应物，事件轨迹在候选 history；v5 迁移清空 runs 块、`currentRunId` 清空，迁移留痕一句「N 条旧执行记录退役」。
+- **D80** 「它做」回归形态：行上两格「开始 │ 它做 ▾」，▾ 只改这一次；**不恢复全局档位与就地两问**（§21 D20–D23 退役；「第二问只有一个选项」不再犯）；首次点「它做」弹一屏写实话（D32 简化版）：它只在托管克隆里改文件、不在你电脑跑任何东西、结果是一张草稿 PR、公开可见、署名是你；单按钮「知道了」，确认一次存 `settings.agentTruthAcked`，不再问第二次。
+- **D81** 验证 = PR 上的 CI 迭代，没有本地 verify：build 完直接开草稿 PR（不等测试）→ GitHub Actions 跑 → 红了固定程序取 failing log 喂回 agent 再改一轮 → 推同一分支 → 最多 3 回（D59 的新解）→ 仍红停手、等你看行写「CI 三轮没过」。不在本机跑任何测试（D54 的自然结论）。
+- **D82** 「停下」= 取消本轮 + 关草稿 PR + 删远端工作分支 + 执行目录交保留期 sweeper，留痕「你让它停了」。不是「只停不再迭代」——那会留下一张没人看的草稿 PR 和一根悬空分支。
+- **D83** 上锁软核对：点「它做」时若该仓没有 PR 触发的 CI（核对一次并缓存），就地说一句「这个仓没有 CI，改完没人验，草稿直接等你」，可继续（主人手点=知情）；硬核对（无锁不挑）留给 E/F 的自动挑活。
+
+**第二轮（D84–D88）**
+
+- **D84** 失败行三按钮新语义：**再试一次** = 从断点续跑——已有分支/PR 的复用它们（CI 红就再来一轮修复、push 失败就重试 push），没有才全新开；**我来做** = 现语义（收掉这次 + 开工会话）；**不要了** = 关草稿 PR、删分支、归「先不做的」，可撤销。
+- **D85** CI 徽标：摄取对账时对每个有活跃 PR 的候选多查一次 checks（通常 ≤3 条，每刷新 +1 请求，预算内）；清单徽标只在手动刷新时更新（自动刷新 0=关）；「它做」流程内部的 CI 轮询独立于清单刷新。
+- **D86** PR 合并（对账 `delivery.merged` 已有）→ `review→shipped`，做完了行写「已合并 · PR #n」——产品第一个真 shipped；被关闭未合并 → `review→triaged` 回等你定，留痕「PR #n 被关闭」。
+- **D87** 「它做」并发上限沿用 `settings.engineConcurrency`（默认 2）；CI 等待不占并发槽（睡着等，不是 agent 轮）。
+- **D88** 只有 `triaged` 可「它做」（G-1 的 prompt 要带「它的判断」，inbox 没有）；inbox 行只给「让它读」。
+
+**第三轮（D89–D90）**
+
+- **D89** 删除清单（G-0）：文件 `src/engine/{engine,executor,scheduler,gate}.mjs`（**保留** `engine/workspace.mjs`——gh repo clone + 保留期清扫，https+gh 凭据 helper 通道现成，D56 复用）、`src/workflows/` 全目录、`src/agent-selection.mjs`；路由删 8 条：`candidate/gate`、`run/gate`、`run/retry`、`run/resume`、`run/dismiss`、`release/confirm`、`roles`、`roles/delete`；`run/start` 保留名字变「它做」入口、`run/cancel` 变「停下」；**K0 命令闸门整体删**（`attachCommandGate` + `judgeCommand`，D74 兑现），agent 工具约束移到会话创建时——`createAgent` setup 里 `restrict({ allow: [read, write, edit, glob, grep] })` + guard 兜底（K0 手法换位置）；分诊摘工具（D51）原样保留；handlers 删 `buildTaskPackage` / `buildV2Ctx` / roles 两 handler / `postReleaseConfirm` / `postGate`；分诊（`postTriage`）与摄取对账照旧。v5 迁移细则：`held` 原样（先放着语义没变）、`gates` 删、`currentRunId` 清空、`agentTruthAcked` 新增。测试计数预期 **488 → ~370±20**（随文件删 110：engine 37/executor 23/scheduler 19/gate 8/workflows 14/roles 4/task-package 5；handlers 内再删约 15–20；client-render gate 卡用例改写；新增约 25——v5 迁移、它做三步、实话屏、停下、CI 迭代、软核对、review 行），以实测为准；守卫价值由旧钉例转移给新钉例。
+- **D90** 「它做」永远在托管克隆（Run Directory），**不弹目录选择器**（本地检出是「我来做」的地盘；把路径约束押在别人家目录上等于没约束）；实话屏第一句写明「它只在一份托管克隆里改」。
+
+**计划拆分**
+
+一份实施计划，任务序：G-0（v5 迁移 + 删除清单 + 新 runs 形状）→ G-1（prompt 带正文全文 + 它的判断 +「CI 绿是验收」）→ 三步直线（固定程序克隆建分支 → agent 四件工具改 → 固定程序 commit/push/开草稿 PR）→ CI 迭代与停下 → 等你看行（PR #n · CI 徽标）与失败卡新语义 → 实话屏与软核对 → 通知两种（D42 修订）→ 产物与装机核验。
+
+**反目标**
+
+- 不做 PR 候选的「它做」（ADR-0003 继续有效）。
+- 不做本地 verify（不在本机跑任何测试）。
+- 不做置信度展示、不做规则编辑器、不做多步教程（§21 反目标继续有效）。
+- 不恢复全局档位与就地两问。
+- 不在本机跑 agent 生成的任何代码。
