@@ -72,6 +72,8 @@ export async function runTriage(world, { candidates, lang = "zh-CN", model = nul
     handle = await world.createAgent(sessionId, { model });
     try { world.setTitle?.(handle.agent, triageTitle(candidates.length, lang)); } catch {}   // 收敛 M1 Task 6：创建时设标题
     try { await world.attach?.(sessionId); } catch {}   // 收敛 M1 Task 6：挂接宿主工作区（先于 send）
+    // 契约出处 src/loop/turn.mjs（retro A 2026-12-02）：send 形状 = handle.agent.send(userMessage, "next-turn", true)；
+    // turn/end 判定与末条文本抽取在 driveAgentTurn——本处事件循环因归码（endKind/endErrCode）保留专属实现，形状改动两处同步。
     await handle.agent.send(world.userMessage(buildPrompt(candidates, lang)), "next-turn", true);
     const deadline = Date.now() + timeoutMs;
     while (endKind === null && Date.now() < deadline) await world.sleep(500);

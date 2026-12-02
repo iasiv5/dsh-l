@@ -19,6 +19,7 @@ test("sendNotice：webhook 就绪发 POST；未配置静默；网络失败不 th
 
 test("formatNotice（§23 D42 修订）：review-ready 与 it-failed 两种；en 生效；未收录 reason 兜 generic", () => {
   assert.match(formatNotice({ type: "review-ready", key: "o/r#issue#1", prNumber: 9, title: "修复登录闸" }), /草稿 PR #9 开好了，等你看一眼：修复登录闸/);
+  assert.match(formatNotice({ type: "it-failed", key: "o/r#issue#1", title: "t", reason: "ci-exhausted" }), /（o\/r#issue#1）$/, "retro K：末尾带候选 key 消歧");
   assert.match(formatNotice({ type: "it-failed", key: "o/r#issue#1", title: "修复登录闸", reason: "ci-exhausted" }), /CI 三轮都没过，先停了等你/);
   assert.match(formatNotice({ type: "it-failed", key: "o/r#issue#1", title: "修复登录闸", reason: "push-guard" }, "en"), /blocked/);
   assert.match(formatNotice({ type: "it-failed", key: "o/r#issue#1", title: "修复登录闸", reason: "never-heard-of-it" }), /它没做成/);

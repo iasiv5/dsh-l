@@ -15,3 +15,12 @@ deps seam 统一命名 `a`（`const a = deps.api ?? api`）；组件内其它局
 ## R3 内联样式压过 coarse 层
 
 coarse 层（触屏 44px 触点/16px 输入字号）靠媒体查询实现，**元素内联 style 会压过它**。组件禁止内联 `min-height:`（workbench.mjs 的共享 CSS 数组除外）与 `font-size:14px` 判例值；触点尺寸一律交给 coarse 层接管。机械守护：design-lint R2/R3。
+
+
+## 宿主 API 调用须指认镜像调用点（retro 2026-12-02）
+
+新增或修改对 DSH 宿主服务的调用（`agents.create` / `handle.agent.send` / `tools.restrict` / `approval.setPolicy` / `workingDirectory.set` 等）时，**必须指认它镜像的既有调用点**（如 `makeTriage`、`composeWorkWorld`、`src/loop/turn.mjs`）；指认不出就不许合入。
+
+原因：D68 实机验证一轮揪出 8 个 bug，其中 3 个（工具名不在 `restrictableNames`、session 形状、`handle.send` 不存在——正确形状是 `handle.agent.send(msg, "next-turn", true)`）全是「凭记忆发明调用形状」而非抄可工作样板。测试桩沿用同一个错误形状，双向一致地错，全量绿照样漏。
+
+查契约的固定去处：`src/loop/turn.mjs`（send/turn 契约 + 文档）、`src/triage.mjs`（restrict/guard 时序）、`src/worksession.mjs`（composeWorkWorld 的 cwd/policy/send 时序红线）。

@@ -1,6 +1,8 @@
 // G 真环直线执行器（design-v2 §23 D73/D81）：固定程序克隆建分支 → agent（四件文件工具，无 shell）改 →
 // 固定程序 commit / push（护栏 D57）/ gh pr create --draft → 轮询 CI（红则喂日志迭代 ≤3 回，D59 新解）。
 // 没有节点、没有工作流、没有本地 verify。全部 IO 注入，测试不真 clone 不真开网。
+import { driveAgentTurn } from "./turn.mjs";
+
 const AGENT_TOOLS = ["read", "write", "edit", "glob", "grep"];   // D53/D89
 const CI_POLL_MS = 30_000, CI_WAIT_CAP_MS = 30 * 60_000, MAX_ROUNDS = 3;
 const SECRET_RE = /gh[uopr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}/;   // R1-18：含 ghu_
@@ -31,7 +33,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     world.attach?.(sessionId);
     const prompt = buildPrompt(c, body, round, null);
     const msg = world.userMessage(prompt);
-    const last = await driveAgent(world, sessionId, handle, msg);
+    const last = await driveAgentTurn(world, sessionId, handle, msg);
     return { handle, sessionId, last: String(last ?? "").trim() };
   }
   // 回炉：同一会话追加 CI 失败日志（不让上下文丢——主人 2026-12-02 指示）
@@ -44,7 +46,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
       "请根据失败原因修正你上一轮的改动（同一目录、同一分支）。改完在回复最后单独一行给出新的 commit message。",
     ].join("\n");
     const msg = world.userMessage(followUp);
-    const last = await driveAgent(world, sessionId, handle, msg);
+    const last = await driveAgentTurn(world, sessionId, handle, msg);
     return String(last ?? "").trim();
   }
 
@@ -67,26 +69,6 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
   // 等一个已创建的 agent 会话跑完本轮，返回末条 assistant 文本。事件约定（executor.mjs 同款）：
   // session/event → { type: "message", message: { role, content } } 与 turn 终态。这里用轮询等价实现：
   // driveAgent 通过 world.onSessionEvent 订阅并在终态 resolve；world 桩里由测试驱动。
-  function driveAgent(world, sessionId, handle, message) {
-    return new Promise((resolve, reject) => {
-      let last = null;
-      const off = world.onSessionEvent((sid, event) => {
-        if (sid !== sessionId) return;
-        const text = lastAssistantText(event);
-        if (text) last = text;
-        if (isTurnEnd(event)) { off?.(); resolve(last); }
-        if (isTurnError(event)) { off?.(); reject(new Error("agent-turn-error")); }
-      });
-      Promise.resolve(handle.agent.send(message, "next-turn", true)).catch((e) => { off?.(); reject(e); });
-    });
-  }
-  const lastAssistantText = (event) => {
-    const m = event?.message ?? event?.data?.message ?? null;
-    if (!m || m.role !== "assistant") return null;
-    return (m.content ?? []).filter((p) => p?.type === "text").map((p) => p.text).join("");
-  };
-  const isTurnEnd = (event) => event?.type === "turn/end" || event?.type === "session/turn-end" || event?.data?.type === "turn.end";
-  const isTurnError = (event) => Boolean(event?.reason?.error);
 
   // 推送护栏（D57）：只推工作分支；改动不含 .github/、不含符号链接、不含像钥匙的东西；不强推、不推标签。
   async function assertPushable(dir, branch) {
@@ -115,12 +97,15 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
 
   async function watchCi({ repo, sha, runId }) {
     const deadline = now().getTime() + CI_WAIT_CAP_MS;
+    let polls = 0;
     for (;;) {
       if (stopped.has(runId)) return { state: "stopped" };   // R1-11：轮询中被打断
       const tk = await token();
       const ci = await provider.getCheckRuns({ repo, sha, token: tk, fetch: doFetch }).catch((e) => ({ state: "error", detail: String(e?.message ?? e).slice(0, 160) }));   // R1-1：error ≠ none——私仓 404 不是「没接 CI」
       if (ci.state === "success" || ci.state === "failure" || ci.state === "error" || ci.state === "stopped") return ci;
       if (now().getTime() > deadline) return { state: "timeout" };
+      if (polls % 5 === 0) log(runId, "ci.poll", "pending ×" + polls + (ci.conclusions ? " [" + ci.conclusions.join(",") + "]" : ""));   // retro E：轮询可见性（skipped 卡死 20min 无迹可查的教训）
+      polls += 1;
       await world.sleep(CI_POLL_MS);
     }
   }
@@ -239,7 +224,8 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
       const code = e?.code === "push-guard" ? "push-guard" : "runner-error";
       store.patchRun(run.id, { status: "failed" });
       store.setStage(run.key, "building", String(e?.message ?? e).slice(0, 160));
-      log(run.id, code, String(e?.message ?? e).slice(0, 400));
+      const detail = String(e?.stderr ?? "") + String(e?.stdout ?? "") + String(e?.message ?? e);
+      log(run.id, code, detail.slice(0, 400));   // retro D：execFile 的 message 只有命令名，stderr/stdout 才是诊断主体
       emit({ type: "it-failed", key: run.key, reason: code });
     }
   }
@@ -273,4 +259,3 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
   return { start, resume, stop, alive, listBuilding };
 }
 
-// agentTurn 的依赖从 world 来（host 侧 itWorld 接线）：这里不 import 任何宿主模块。

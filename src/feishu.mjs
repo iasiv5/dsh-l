@@ -11,15 +11,15 @@ const TABLES = { "zh-CN": zhCN, en };
 export function formatNotice(evt, lang = "zh-CN") {
   const dict = TABLES[lang] ?? TABLES["zh-CN"];
   const fill = (tpl, vars) => Object.entries(vars ?? {}).reduce((s, [k, v]) => s.split("{" + k + "}").join(v), tpl);
-  if (evt?.type === "review-ready") return fill(dict.notices.reviewReady, { title: String(evt.title ?? evt.key ?? ""), pr: evt.prNumber ?? "?" });
+  if (evt?.type === "review-ready") return fill(dict.notices.reviewReady, { title: String(evt.title ?? evt.key ?? ""), pr: evt.prNumber ?? "?" }) + "（" + String(evt.key ?? "") + "）";
   if (evt?.type === "it-failed") {
     const code = String(evt?.reason ?? "");
     const reason = dict.errors.codes[code] ?? dict.errors.generic;
-    return fill(dict.notices.itFailed, { title: String(evt.title ?? evt.key ?? ""), reason });
+    return fill(dict.notices.itFailed, { title: String(evt.title ?? evt.key ?? ""), reason }) + "（" + String(evt.key ?? "") + "）";
   }
   const code = String(evt?.error ?? "");
   const reason = dict.errors.codes[code] ?? dict.errors.generic;
-  return fill(dict.notices.itFailed, { title: String(evt?.title ?? evt?.key ?? ""), reason });
+  return fill(dict.notices.itFailed, { title: String(evt?.title ?? evt?.key ?? ""), reason }) + "（" + String(evt?.key ?? "") + "）";
 }
 
 export function makeFeishu({ fetch: f = globalThis.fetch, getWebhook } = {}) {

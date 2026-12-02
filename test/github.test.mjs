@@ -401,3 +401,26 @@ test("getCheckRuns 三态 + getWorkflows + getIssueBody + getPr headSha（G 真�
   const pr = await github.getPr({ repo: "o/r", number: 9, token: "tk", fetch: async () => ({ ok: true, json: async () => ({ number: 9, state: "open", merged_at: null, html_url: "u", head: { ref: "dsh-l/issue-9", sha: "abc123" } }) }) });
   assert.equal(pr.headSha, "abc123", "getPr 带 headSha（CI 徽标与迭代的数据源）");
 });
+
+// ---- retro B：getCheckRuns conclusion 矩阵（8 种钉全——skipped 卡死 watchCi 的实机 bug 2026-12-02）----
+test("getCheckRuns conclusion 矩阵：failure 族挡绿；skipped/neutral 不挡绿；全 pending 挂起；空 none", async () => {
+  const { getCheckRuns } = await import("../src/github.mjs");
+  const mk = (conclusions) => conclusions.map((c, i) => ({ id: i, name: "c" + i, status: "completed", conclusion: c }));
+  const fetchWith = (conclusions) => async () => ({ ok: true, json: async () => ({ check_runs: mk(conclusions) }) });
+  // 挡绿族（一律 failure）
+  for (const bad of ["failure", "timed_out", "action_required", "cancelled"]) {
+    assert.equal((await getCheckRuns({ repo: "o/r", sha: "s", token: "t", fetch: fetchWith(["success", bad]) })).state, "failure", bad + " → failure");
+  }
+  // 不挡绿族（全 OK → success）
+  for (const ok of ["success", "skipped", "neutral"]) {
+    assert.equal((await getCheckRuns({ repo: "o/r", sha: "s", token: "t", fetch: fetchWith(["success", ok]) })).state, "success", ok + " 不挡绿");
+  }
+  // 实机案例（purge-jsdelivr skipped + test/validate success → 曾判 pending 卡死）
+  assert.equal((await getCheckRuns({ repo: "o/r", sha: "s", token: "t", fetch: fetchWith(["skipped", "success", "success"]) })).state, "success", "实证组合 → success");
+  // 有未完成（conclusion null）→ pending
+  const fetchPending = async () => ({ ok: true, json: async () => ({ check_runs: [{ id: 1, name: "t", status: "in_progress", conclusion: null }, { id: 2, name: "v", status: "completed", conclusion: "success" }] }) });
+  assert.equal((await getCheckRuns({ repo: "o/r", sha: "s", token: "t", fetch: fetchPending })).state, "pending");
+  // 空表 → none
+  const fetchNone = async () => ({ ok: true, json: async () => ({ check_runs: [] }) });
+  assert.equal((await getCheckRuns({ repo: "o/r", sha: "s", token: "t", fetch: fetchNone })).state, "none");
+});
