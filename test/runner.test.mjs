@@ -317,3 +317,25 @@ test("credentials 恒败：只重试一次即 failed（终态可达，P0 Task 6/
   assert.equal(f.store.getRun(run.id).error, "credentials-service");
   assert.equal(f.store.getRun(run.id).history.filter((x) => x.event === "creds.retry").length, 1);
 });
+
+test("再次 start 回喂上一轮失败摘要进首轮 prompt（P0 Task 7）", async () => {
+  const f = mk({ credAlways: true });
+  const key = "o/r#issue#1";
+  const first = await f.runner.start(key);
+  await f.untilTerminal(first.run.id);
+  f.store.setStage(key, "triaged", "");   // 失败后留在 building，不回 triaged 则 start 409（评审 Q5）
+  const before = f.log.filter((x) => x[0] === "sent").length;   // 非位置式：对重试是否开 agent 会话不敏感（评审员 R2 ①）
+  f.runner.start(key).catch(() => {});
+  await f.untilTerminal("run-2");
+  const prompts = f.log.filter((x) => x[0] === "sent").map((x) => x[1]);   // mk 夹具 :39 全量记录 send 文本
+  assert.match(prompts[before], /上一轮尝试未能完成[^\n]*credentials-service/);   // run-2 首轮
+  assert.ok(!/上一轮尝试未能完成/.test(prompts[before - 1]), "run-1 的最后一条 prompt 不含回喂");
+});
+
+test("agent turn 挂死：turnTimeoutMs 后 run 落 failed 且 error=agent-timeout（P0 Task 7/Q8）", async () => {
+  const f = mk({ hang: true, turnTimeoutMs: 40 });
+  const { run } = await f.runner.start("o/r#issue#1");
+  const st = await f.untilTerminal(run.id);
+  assert.equal(st, "failed");
+  assert.equal(f.store.getRun(run.id).error, "agent-timeout");
+});
