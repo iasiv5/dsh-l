@@ -810,4 +810,5 @@ CI、上锁与本机闸门
 - **分支自愈**：首推 non-fast-forward 且 `dsh-l/*` 前缀 → `branch.reclaimed` 留痕 + 删远端重推一次（scratch 分支生命周期归系统；merge 永远归主人）。仅包 openPr 内 push -u（runner.mjs:90 全仓唯一 -u 点）；续轮同 attempt 必 fast-forward 不包。
 - **实话屏 ack 落库**：`putSettings` 补 `agentTruthAcked` 单向闩（实机第 9 bug：客户端 putSettings 曾静默失败，实话屏每次重现）。
 - 全量 **350/350**（342 + store 1 + runner 5 + handlers 1 + 冒烟⑪ 1）；构建指纹 **b1adaa581c3f**；评审 R3 终验通过（台账 `.dsh-research/plan-recovery-review-scratch/`）。
+- **修复轮验证**（impl 评审 R1 阻断 + R2/R3 重要后）：全量 **351/351**（增非前缀自愈负例）、构建指纹 **e3aff7635061**；impl 评审三轮终验「可发版」（台账 `.dsh-research/recovery-impl-review-scratch/ledger.md`）。上行 350/b1adaa581c3f 为 impl 提交时点快照，修后实态以此行为准。
 - 前缀守卫负例**已测**（impl 评审 R3 指出「不可构造」不成立）：经 `resume()` 路径预置 `branch:"feature/x"` 的 failed run 构造非前缀 drive——断言不删远端、无 branch.reclaimed 留痕（runner 分支自愈负例用例）。仍未单测的仅：回炉空轮有界收敛 ci-exhausted（可接受，评审已认）。

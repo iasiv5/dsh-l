@@ -85,6 +85,7 @@ Step：
 6. `stopped`/`failed`/`review`：跳过。
 7. 并发守卫：恢复的 ci-wait run 不受 `concurrencyOf` 限制（它本来就在跑）。
 8. **返回对象补导出**（评审 R2-1a，阻断）：makeRunner 的 return（runner.mjs:259，现为 `{ start, resume, stop, alive, listBuilding }`）补 `recover`——不导出则 T4 的调用静默变死代码。
+附注（实施增补，impl 评审 R4）：① recover 对「candidate 缺失」（候选已被上游回收等）的 ci-wait run 按 agent-interrupted 收线——计划未列，实装补入（合理防御）；② T6 自愈判定正则取 `/non-fast-forward|rejected|fetch first/i.test(stderr+stdout+message)`——比本计划字面宽（多 fetch first 与 e.message 两个来源），方向无害（超集 = 更保守的自愈触发面，runner-git fixture 亲证双形态均含 rejected）。
 
 验证：`node --test test/runner.test.mjs`——新增用例见 T5。
 
