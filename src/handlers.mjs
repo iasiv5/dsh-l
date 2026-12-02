@@ -27,7 +27,7 @@ const underDir = (p, root) => {
   return p === r || p.startsWith(r + "/");
 };
 
-export function makeHandlers({ store, provider, triage, credentials, tokenRef = null, githubClientId = null, execFile, fetch = globalThis.fetch, now = () => new Date(), onSettingsChange = () => {}, listCatalog = async () => [], hostDefault = () => null, ghBin = null, ghTmp = null, spawn = null, workflowCatalog = { templates: [], warnings: [] }, engine = null, runner = null, feishu = null, templates = {}, startWork = null, home = null, stat = null, workspace = null, sessionRoot = null, archiveSession = null, listPresets = async () => [], resolveLocalDir = null, workspaceTitleOf = async () => null, paths = null }) {
+export function makeHandlers({ store, provider, triage, credentials, tokenRef = null, githubClientId = null, execFile, fetch = globalThis.fetch, now = () => new Date(), onSettingsChange = () => {}, listCatalog = async () => [], hostDefault = () => null, ghBin = null, ghTmp = null, spawn = null, workflowCatalog = { templates: [], warnings: [] }, runner = null, feishu = null, templates = {}, startWork = null, home = null, stat = null, workspace = null, sessionRoot = null, archiveSession = null, listPresets = async () => [], resolveLocalDir = null, workspaceTitleOf = async () => null, paths = null }) {
   // 两级 token 链（gh-as-source 2026-11-20）：credentials 引用覆写 → gh 登录态兜底；token 只存 gh 凭据库。
   const token = () => provider.resolveToken({ credentials, tokenRef, execFile, ghPath: ghBin });
   // 任务包 v2 生产接线（M4 契约补全，M5 后落账）：makeRunId 先行 + 首个 agent 节点角色 + workflow 块；
@@ -565,8 +565,8 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       const active = store.getWorkSession(key);
       if (!active) return fail("no-work-session", 404);
       store.endWorkSession(key);
-      const engineBusy = engine ? engine.hasAliveRun(key) : false;
-      if (c.stage === "building" && !store.getWorkSession(key) && !engineBusy) store.setStage(key, "triaged", "work session ended");
+      const runnerBusy = runner ? runner.alive(key) : null;   // P0 Task 8：engine 已随 G-0 删除，旧守卫恒 false 让用户动作能把 building 打回 triaged（两写者打架）
+      if (c.stage === "building" && !store.getWorkSession(key) && !runnerBusy) store.setStage(key, "triaged", "work session ended");
       store.recordHistory(key, "work-session.ended", active.sessionId);
       try { await archiveSession?.(active.sessionId); } catch {}
       return { ok: true, sessionId: active.sessionId };

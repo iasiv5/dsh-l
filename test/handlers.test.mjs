@@ -695,7 +695,7 @@ const wsHome = () => mkdtempSync(join(tmpdir(), "dsh-l-wsh-"));
 
 test("postWorkStart：未登录 401；stage 非 gating 且无活跃行 409", async () => {
   const store = openStore(); seed(store);
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: fakeStartWork() });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: fakeStartWork() });
   assert.equal((await h.postWorkStart({ key: "o/r#issue#1" })).error, "auth-required");
   login(store);
   assert.equal((await h.postWorkStart({ key: "o/r#issue#1" })).error, "triaged-only");
@@ -704,7 +704,7 @@ test("postWorkStart：未登录 401；stage 非 gating 且无活跃行 409", asy
 test("postWorkStart：fresh + local 未命中 → 422 早守卫（G1 不记账）", async () => {
   const store = openStore(); login(store); seed(store);
   await store.setStage("o/r#issue#1", "triaged", "");
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: fakeStartWork(), home: wsHome(), stat: () => null });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: fakeStartWork(), home: wsHome(), stat: () => null });
   const r = await h.postWorkStart({ key: "o/r#issue#1" });
   assert.equal(r.error, "workspace-not-found");
   assert.equal(r.status, 422);
@@ -733,7 +733,7 @@ test("postWorkStart：reuse 活跃行同 cwd（无 cwd 入参）→ 200 reused �
   const store = openStore(); login(store); seed(store);
   store.appendWorkSession("o/r#issue#1", WS_ACTIVE("dsh-l:work-x", "/w"));
   const sw = fakeStartWork();
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: sw, home: wsHome(), stat: () => null });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: sw, home: wsHome(), stat: () => null });
   const r = await h.postWorkStart({ key: "o/r#issue#1" });
   assert.equal(r.ok, true);
   assert.equal(r.sessionId, "dsh-l:work-x");
@@ -749,7 +749,7 @@ test("postWorkStart：managed 通道 → ensure 分支命名 + startWork 收托�
   const ensureCalls = [];
   const workspace = { ensure: async (req) => { ensureCalls.push(req); return { dir: "/managed/dir" }; } };
   const sw = fakeStartWork();
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: sw, workspace, home: wsHome(), stat: () => null });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: sw, workspace, home: wsHome(), stat: () => null });
   const r = await h.postWorkStart({ key: "o/r#issue#1", workspace: "managed" });
   assert.equal(r.ok, true);
   assert.equal(ensureCalls[0].branch, "work-issue-1");
@@ -764,11 +764,11 @@ test("postWorkStart：managed 通道 → startWork 收 headerCwd = sessionRoot�
   await store.setStage("o/r#issue#2", "triaged", "");
   const workspace = { ensure: async () => ({ dir: "/managed/dir" }) };
   const sw = fakeStartWork();
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: sw, workspace, home: wsHome(), stat: () => ({ isDirectory: () => true }), sessionRoot: "/data/workspaces" });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: sw, workspace, home: wsHome(), stat: () => ({ isDirectory: () => true }), sessionRoot: "/data/workspaces" });
   assert.equal((await h.postWorkStart({ key: "o/r#issue#1", workspace: "managed" })).ok, true);
   assert.equal(sw._calls[0].params.headerCwd, "/data/workspaces");
   const sw2 = fakeStartWork();
-  const h2 = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: sw2, home: wsHome(), stat: () => ({ isDirectory: () => true }), sessionRoot: "/data/workspaces" });
+  const h2 = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: sw2, home: wsHome(), stat: () => ({ isDirectory: () => true }), sessionRoot: "/data/workspaces" });
   assert.equal((await h2.postWorkStart({ key: "o/r#issue#2" })).ok, true);
   assert.equal("headerCwd" in sw2._calls[0].params, false);
 });
@@ -912,7 +912,7 @@ test("postTriage confidence 透传 + 缺失率日志（P2 Task 8）", async () =
 test("postWorkStart：显式 cwd 不存在 → 422 workspace-not-found，零记账（stat 抛错或非目录）；stat 返回 null 照旧放行", async () => {
   const store = openStore(); login(store); seed(store);
   await store.setStage("o/r#issue#1", "triaged", "");
-  const mkh = (stat) => makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: fakeStartWork(), home: wsHome(), stat });
+  const mkh = (stat) => makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: fakeStartWork(), home: wsHome(), stat });
   const gone = await mkh(() => { throw new Error("ENOENT"); }).postWorkStart({ key: "o/r#issue#1", cwd: "/gone/dir" });
   assert.deepEqual([gone.error, gone.status], ["workspace-not-found", 422]);
   const notDir = await mkh(() => ({ isDirectory: () => false })).postWorkStart({ key: "o/r#issue#1", cwd: "/file.txt" });
@@ -930,7 +930,7 @@ test("postWorkStart：fresh 成功后按仓库记住目录（本地默认记解�
   await store.setStage("o/r#issue#2", "triaged", "");
   const home = wsHome();
   mkdirSync(join(home, "workspace", "r"), { recursive: true });
-  const mkh = () => makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: fakeStartWork(), home, stat: () => ({ isDirectory: () => true }) });
+  const mkh = () => makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: fakeStartWork(), home, stat: () => ({ isDirectory: () => true }) });
   assert.equal((await mkh().postWorkStart({ key: "o/r#issue#1" })).ok, true);   // 本地默认：服务端解析 ~/workspace/r
   assert.equal(store.getSettings().workDirs["o/r"], join(home, "workspace", "r"));
   assert.equal((await mkh().postWorkStart({ key: "o/r#issue#2", cwd: "/picked" })).ok, true);
@@ -941,7 +941,7 @@ test("postWorkStart：managed 成功后记住 \"managed\"", async () => {
   const store = openStore(); login(store); seed(store);
   await store.setStage("o/r#issue#1", "triaged", "");
   const workspace = { ensure: async () => ({ dir: "/managed/dir" }) };
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: fakeStartWork(), workspace, home: wsHome(), stat: () => null, sessionRoot: "/data/workspaces" });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: fakeStartWork(), workspace, home: wsHome(), stat: () => null, sessionRoot: "/data/workspaces" });
   assert.equal((await h.postWorkStart({ key: "o/r#issue#1", workspace: "managed" })).ok, true);
   assert.equal(store.getSettings().workDirs["o/r"], "managed");
 });
@@ -973,7 +973,7 @@ test("postWorkStart：显式 cwd 落在托管根（sessionRoot）下 → 409 man
   const store = openStore(); login(store); seed(store);
   await store.setStage("o/r#issue#1", "triaged", "");
   const sw = fakeStartWork();
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: sw, home: wsHome(), stat: () => ({ isDirectory: () => true }), sessionRoot: "/data/workspaces" });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: sw, home: wsHome(), stat: () => ({ isDirectory: () => true }), sessionRoot: "/data/workspaces" });
   const r = await h.postWorkStart({ key: "o/r#issue#1", cwd: "/data/workspaces/iasiv5_dsh-m_pull_82" });
   assert.deepEqual([r.error, r.status], ["managed-dir-explicit", 409]);
   assert.equal(sw._calls.length, 0, "零调用");
@@ -1004,7 +1004,7 @@ test("postWorkEnd：结束当前活跃行、留痕 work-session.ended、调 arch
   store.appendWorkSession("o/r#issue#1", { sessionId: "dsh-l:work-b", cwd: "/w", approvalPolicy: null, createdAt: "t", updatedAt: "t" });
   await store.setStage("o/r#issue#1", "building", "G1 pass");
   const archived = [];
-  const mk = () => makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, archiveSession: async (id) => { archived.push(id); } });
+  const mk = () => makeHandlers({ store, provider: PROVIDER(), triage: noTriage, archiveSession: async (id) => { archived.push(id); } });
   // 第一次：结束 b，回退到 a；仍有活跃行 → 阶段不动
   const r1 = await mk().postWorkEnd({ key: "o/r#issue#1" });
   assert.deepEqual([r1.ok, r1.sessionId], [true, "dsh-l:work-b"], "结束的是当前活跃行");
@@ -1024,7 +1024,7 @@ test("postWorkEnd：无活跃行 → 404 no-work-session；归档钩子抛错不
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
   assert.deepEqual([(await h.postWorkEnd({ key: "o/r#issue#1" })).error, 404], ["no-work-session", 404]);
   store.appendWorkSession("o/r#issue#1", { sessionId: "dsh-l:work-b", cwd: "/w", approvalPolicy: null, createdAt: "t", updatedAt: "t" });
-  const boom = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, archiveSession: async () => { throw new Error("registry down"); } });
+  const boom = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, archiveSession: async () => { throw new Error("registry down"); } });
   assert.equal((await boom.postWorkEnd({ key: "o/r#issue#1" })).ok, true, "归档失败不阻断结束");
   assert.equal(store.getWorkSession("o/r#issue#1"), null);
   assert.equal(store.getCandidate("o/r#issue#1").stage, "inbox", "非 building 的候选不改阶段（seed 默认 inbox）");
@@ -1034,7 +1034,7 @@ test("postWorkEnd：有存活执行时不改阶段——用户动作不得成为
   const store = openStore(); login(store); seed(store);
   store.appendWorkSession("o/r#issue#1", { sessionId: "dsh-l:work-a", cwd: "/w", approvalPolicy: null, createdAt: "t", updatedAt: "t" });
   await store.setStage("o/r#issue#1", "building", "G1 pass");
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => true } });   // run 仍在 running / waiting
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, runner: { alive: () => ({ id: "run-x", status: "building" }) } });   // run 仍在 building（夹具从已删的 engine 迁到 runner.alive；期望值不变，评审 N3）
   assert.equal((await h.postWorkEnd({ key: "o/r#issue#1" })).ok, true, "会话照常结束");
   assert.equal(store.getWorkSession("o/r#issue#1"), null);
   assert.equal(store.getCandidate("o/r#issue#1").stage, "building", "有存活执行 → 阶段不动，留给引擎");
