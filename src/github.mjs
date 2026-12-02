@@ -108,8 +108,10 @@ export async function getCheckRuns({ repo, sha, token, fetch: f = globalThis.fet
   if (!res.ok) throw new Error("github api " + res.status + " for check-runs");
   const runs = (await res.json()).check_runs ?? [];
   if (runs.length === 0) return { state: "none" };
-  if (runs.some((c) => c.conclusion === "failure")) return { state: "failure" };
-  if (runs.every((c) => c.conclusion === "success")) return { state: "success" };
+  const FAIL_BLOCK = new Set(["failure", "timed_out", "action_required", "cancelled"]);
+  const OK = new Set(["success", "skipped", "neutral"]);   // skipped/neutral 不挡绿（实证 2026-12-02：purge-jsdelivr skipped 卡死 watchCi）
+  if (runs.some((c) => FAIL_BLOCK.has(c.conclusion))) return { state: "failure" };
+  if (runs.every((c) => OK.has(c.conclusion))) return { state: "success" };
   return { state: "pending" };
 }
 
