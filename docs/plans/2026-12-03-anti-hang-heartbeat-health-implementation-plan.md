@@ -801,3 +801,4 @@ test("health 缺失时不渲染心跳行且不炸", () => {
 
 - **主人裁定（2026-12-03，全按执行 Agent 推荐）**：**D1=(a)** 豁免 3 条钉墓碑断言（store.test:219 + handlers.test:711/:744，其余断言保留，commit message 记账）；**D2=(a)** B10 含 resume——Task 7 Step 6 执行；**D3=(a)** AGENTS/GLOSSARY/计划三件先提交 main，再开 feature 分支执行本计划。
 - 本计划经独立评审 Agent 两轮核证修订：第一轮 Q1–Q23（6 阻断 + 7 重要 + 10 建议）+ 第二轮 N1–N14（N3/N4/N5/N6 阻断、N7/N8 重要），全部落账于 `.dsh-research/dshl-plan-review-scratch/ledger.md`；第四版已通过 R7 终审（全链 366/366 真跑绿、N5×N7 真进程端到端验证），Q1–Q23 与 N1–N15 全部关闭。
+- **P4 清场注意（评审 N3 事实修正，勿按旧判执行）**：engine 夹具是 **12 处 `() => false` + 1 处 `() => true`（test/handlers.test.mjs:1039）**；:1035「有存活执行时不改阶段」是活的行为测试——**只迁移、不得删**（本计划 Task 8 已按此执行）。
