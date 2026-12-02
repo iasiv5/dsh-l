@@ -24,17 +24,27 @@ const isTurnError = (event) => event?.type === "turn/error" || event?.data?.type
  * @param {object} message world.userMessage(text) 的产物
  * @returns {Promise<string|null>} 末条 assistant 文本（turn/error 则 reject）
  */
-export function driveAgentTurn(world, sessionId, handle, message) {
+export function driveAgentTurn(world, sessionId, handle, message, { timeoutMs = 20 * 60_000 } = {}) {
   return new Promise((resolve, reject) => {
     let last = null;
-    const off = world.onSessionEvent((sid, event) => {
+    let done = false;
+    let off = null;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      off?.();
+      reject(Object.assign(new Error("agent-timeout"), { code: "agent-timeout" }));
+    }, timeoutMs);
+    timer.unref?.();   // 挂起的 turn 不阻进程退出（评审 Q3：runner.test 的 hang 用例会留下 20 分钟 timer）
+    const finish = (fn, arg) => { if (done) return; done = true; clearTimeout(timer); off?.(); fn(arg); };
+    off = world.onSessionEvent((sid, event) => {
       if (sid !== sessionId) return;
       const text = lastAssistantText(event);
       if (text) last = text;
-      if (isTurnEnd(event)) { off?.(); resolve(last); }
-      if (isTurnError(event)) { off?.(); reject(new Error("agent-turn-error")); }
+      if (isTurnEnd(event)) finish(resolve, last);
+      if (isTurnError(event)) finish(reject, new Error("agent-turn-error"));
     });
-    Promise.resolve(handle.agent.send(message, "next-turn", true)).catch((e) => { off?.(); reject(e); });
+    Promise.resolve(handle.agent.send(message, "next-turn", true)).catch((e) => finish(reject, e));
   });
 }
 
