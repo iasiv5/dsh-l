@@ -36,7 +36,7 @@ function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败
   const world = {
     createAgent: async (sessionId, { cwd, allow, model } = {}) => {
       calls.creates.push({ sessionId, cwd, allow, model });
-      return { send: async (msg) => { log.push(["sent", String(msg?.content?.[0]?.text ?? "").slice(0, 80)]); if (!hang) setImmediate(() => world._h?.(sessionId, { type: "turn/end", message: { role: "assistant", content: [{ type: "text", text: "改好了 " + sessionId + "\nfix: t" }] } })); } };
+      return { agent: { send: async (msg, mode, flag) => { log.push(["sent", String(msg?.content?.[0]?.text ?? "").slice(0, 80)]); if (!hang) setImmediate(() => world._h?.(sessionId, { type: "turn/end", message: { role: "assistant", content: [{ type: "text", text: "改好了 " + sessionId + "\nfix: t" }] } })); } } };
     },
     onSessionEvent: (h) => { world._h = h; },
     userMessage: (text) => ({ role: "user", content: [{ type: "text", text }] }),

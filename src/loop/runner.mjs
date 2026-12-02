@@ -29,7 +29,8 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     const handle = await world.createAgent(sessionId, { cwd: dir, allow: AGENT_TOOLS, model: null });
     world.attach?.(sessionId);   // R2-Ⅳ：attach 用会话号（工作区挂接），不是 run.id
     const prompt = buildPrompt(c, body, round, ciLog);
-    const last = await driveAgent(world, sessionId, handle, world.userMessage(prompt));
+    const msg = world.userMessage(prompt);
+    const last = await driveAgent(world, sessionId, handle, msg);
     return String(last ?? "").trim();
   }
 
@@ -62,7 +63,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
         if (isTurnEnd(event)) { off?.(); resolve(last); }
         if (isTurnError(event)) { off?.(); reject(new Error("agent-turn-error")); }
       });
-      Promise.resolve(handle.send(message)).catch((e) => { off?.(); reject(e); });
+      Promise.resolve(handle.agent.send(message, "next-turn", true)).catch((e) => { off?.(); reject(e); });
     });
   }
   const lastAssistantText = (event) => {
