@@ -25,7 +25,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
   // agent 一轮：会话号 dsh-l:it:<runId>:r<round>；工具在 host 侧 setup 收紧（四件文件工具 + guard 兜底），
   // cwd 由 host 侧 workingDirectory.set 锁定。发 prompt、等回合终态、取末条 assistant 文本（executor.mjs 的等待手法）。
   async function agentTurn(run, c, dir, body, round, ciLog) {
-    const sessionId = "dsh-l:it:" + run.id + ":r" + round;
+    const sessionId = "dsh-l:it:" + run.id + ":r" + round + ":" + Date.now().toString(36);   // 防撞（重试同轮不会撞旧 session）
     const handle = await world.createAgent(sessionId, { cwd: dir, allow: AGENT_TOOLS, model: null });
     world.attach?.(sessionId);   // R2-Ⅳ：attach 用会话号（工作区挂接），不是 run.id
     const prompt = buildPrompt(c, body, round, ciLog);
