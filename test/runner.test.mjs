@@ -152,8 +152,9 @@ test("runner 三轮全红：failed + it-failed；CI 查询 error → failed ci-e
 });
 
 test("runner stop/resume：hang 轮 stop → stopped；resume 失败 run 复用分支不再 openPr；非 failed 409；终态参数 held/closed", async () => {
-  // hang：agent 永不回 → drive 停在 agentTurn；stop 后 run=stopped（stop 不依赖 drive）
-  const h = mk({ hang: true });
+  // hang：agent 永不回 → drive 停在 agentTurn；stop 后 run=stopped（stop 不依赖 drive）。
+  // turnTimeoutMs:60（计划外建议②）：hang 轮现在会真超时——顺带钉住 Q3 回归：超时到达后 stopped 终态不被 catch 翻写。
+  const h = mk({ hang: true, turnTimeoutMs: 60 });
   const { run: hangRun } = await h.runner.start("o/r#issue#1");
   await new Promise((r) => setImmediate(r));
   assert.equal(h.store.getRun(hangRun.id).status, "building", "hang 轮停在 agentTurn（building）");
@@ -163,6 +164,9 @@ test("runner stop/resume：hang 轮 stop → stopped；resume 失败 run 复用�
   // 不要了终态 closed（可撤销）
   await h.runner.stop(hangRun.id, { reason: "drop", final: "closed" });
   assert.equal(h.store.cands["o/r#issue#1"].stage, "closed", "不要了终态 closed");
+  // Q3 回归：turn 超时（60ms）到达后，stopped 终态不被 catch 翻成 failed、不 emit it-failed（stopped 复查点）
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(h.store.getRun(hangRun.id).status, "stopped", "stop 后 turn 超时到达：终态不被翻写");
   // resume：断点续跑复用分支不再 openPr；round 从 MAX_ROUNDS 起（R1-15：再红即 failed）
   const f = mk({ checkSeq: 99 });   // 永远红
   const first = await f.runner.start("o/r#issue#1");
