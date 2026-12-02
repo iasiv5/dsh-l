@@ -98,7 +98,33 @@ export async function getPr({ repo, number, token, fetch: f = globalThis.fetch }
   const res = await f(API_BASE + path, { headers: headers(token) });
   if (!res.ok) throw new Error("github api " + res.status + " for " + path);
   const r = await res.json();
-  return { number: r.number, state: r.state, mergedAt: r.merged_at ?? null, htmlUrl: r.html_url ?? null, headRef: r.head?.ref ?? null };
+  return { number: r.number, state: r.state, mergedAt: r.merged_at ?? null, htmlUrl: r.html_url ?? null, headRef: r.head?.ref ?? null, headSha: r.head?.sha ?? null };
+}
+
+// CI 汇总（§23 D85/D81）：一个 head sha 上的全部 check runs 折成三态 + none。
+// 全 success=success；任一 failure=failure；有在跑/没结论=pending；一条都没有=none（没接 CI 的仓）。
+export async function getCheckRuns({ repo, sha, token, fetch: f = globalThis.fetch }) {
+  const res = await f(API_BASE + "/repos/" + repo + "/commits/" + sha + "/check-runs", { headers: headers(token) });
+  if (!res.ok) throw new Error("github api " + res.status + " for check-runs");
+  const runs = (await res.json()).check_runs ?? [];
+  if (runs.length === 0) return { state: "none" };
+  if (runs.some((c) => c.conclusion === "failure")) return { state: "failure" };
+  if (runs.every((c) => c.conclusion === "success")) return { state: "success" };
+  return { state: "pending" };
+}
+
+// 软核对数据源（§23 D83）：仓库的 workflow 名单——一个都没有 → 该仓「改完没人验」。
+export async function getWorkflows({ repo, token, fetch: f = globalThis.fetch }) {
+  const res = await f(API_BASE + "/repos/" + repo + "/actions/workflows", { headers: headers(token) });
+  if (!res.ok) throw new Error("github api " + res.status + " for workflows");
+  return (await res.json()).workflows ?? [];
+}
+
+// issue 正文全文（G-1 / D73）：摄取只落 bodyExcerpt 截断版，它做启动时取全文喂 prompt；不落库。
+export async function getIssueBody({ repo, number, token, fetch: f = globalThis.fetch }) {
+  const res = await f(API_BASE + "/repos/" + repo + "/issues/" + number, { headers: headers(token) });
+  if (!res.ok) throw new Error("github api " + res.status + " for issue body");
+  return (await res.json()).body ?? "";
 }
 
 // 仓库发现（Task 4）：affiliation 对齐 loopforge 口径；read:org 分句经查证对本端点不适用（repo scope 即可用）。

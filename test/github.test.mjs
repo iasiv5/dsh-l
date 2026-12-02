@@ -374,11 +374,30 @@ test("ghInstall：latest release → 下载 → tar 解包 → 移动 destFile�
 });
 
 test("getPr：映射 number/state/mergedAt/htmlUrl/headRef；非 2xx 抛带路径的错误", async () => {
-  const { f, calls } = fetchPages({ ok: true, status: 200, json: async () => ({ number: 81, state: "MERGED", merged_at: "2026-11-24T00:00:00Z", html_url: "https://github.com/o/r/pull/81", head: { ref: "b" } }) });
+  const { f, calls } = fetchPages({ ok: true, status: 200, json: async () => ({ number: 81, state: "MERGED", merged_at: "2026-11-24T00:00:00Z", html_url: "https://github.com/o/r/pull/81", head: { ref: "b", sha: "c0ffee" } }) });
   const pr = await github.getPr({ repo: "o/r", number: 81, token: "tk", fetch: f });
-  assert.deepEqual(pr, { number: 81, state: "MERGED", mergedAt: "2026-11-24T00:00:00Z", htmlUrl: "https://github.com/o/r/pull/81", headRef: "b" });
+  assert.deepEqual(pr, { number: 81, state: "MERGED", mergedAt: "2026-11-24T00:00:00Z", htmlUrl: "https://github.com/o/r/pull/81", headRef: "b", headSha: "c0ffee" });
   assert.match(calls[0].url, /\/repos\/o\/r\/pulls\/81$/);
   assert.equal(calls[0].init.headers.authorization, "Bearer tk", "带凭据（与 getRepo 同款）");
   const bad = fetchPages({ ok: false, status: 404, json: async () => ({}) });
   await assert.rejects(github.getPr({ repo: "o/x", number: 1, token: null, fetch: bad.f }), /github api 404 for \/repos\/o\/x\/pulls\/1/);
+});
+
+test("getCheckRuns 三态 + getWorkflows + getIssueBody + getPr headSha（G 真环 Task 1）", async () => {
+  const none = github.getCheckRuns({ repo: "o/r", sha: "s1", token: "tk", fetch: async () => ({ ok: true, json: async () => ({ check_runs: [] }) }) });
+  assert.equal((await none).state, "none", "没有 check run → none");
+  const ok = github.getCheckRuns({ repo: "o/r", sha: "s2", token: "tk", fetch: async () => ({ ok: true, json: async () => ({ check_runs: [{ conclusion: "success" }, { conclusion: "success" }] }) }) });
+  assert.equal((await ok).state, "success", "全 success");
+  const bad = github.getCheckRuns({ repo: "o/r", sha: "s3", token: "tk", fetch: async () => ({ ok: true, json: async () => ({ check_runs: [{ conclusion: "success" }, { conclusion: "failure" }] }) }) });
+  assert.equal((await bad).state, "failure", "任一 failure");
+  const pend = github.getCheckRuns({ repo: "o/r", sha: "s4", token: "tk", fetch: async () => ({ ok: true, json: async () => ({ check_runs: [{ conclusion: null }] }) }) });
+  assert.equal((await pend).state, "pending", "在跑/没结论");
+  const { f, calls } = fetchPages({ ok: true, status: 200, json: async () => ({ workflows: [{ id: 1, state: "active" }] }) });
+  const wf = await github.getWorkflows({ repo: "o/r", token: "tk", fetch: f });
+  assert.equal(wf.length, 1);
+  assert.match(calls[0].url, /\/repos\/o\/r\/actions\/workflows$/);
+  const { f: f2 } = fetchPages({ ok: true, status: 200, json: async () => ({ body: "正文全文" }) });
+  assert.equal(await github.getIssueBody({ repo: "o/r", number: 9, token: "tk", fetch: f2 }), "正文全文");
+  const pr = await github.getPr({ repo: "o/r", number: 9, token: "tk", fetch: async () => ({ ok: true, json: async () => ({ number: 9, state: "open", merged_at: null, html_url: "u", head: { ref: "dsh-l/issue-9", sha: "abc123" } }) }) });
+  assert.equal(pr.headSha, "abc123", "getPr 带 headSha（CI 徽标与迭代的数据源）");
 });
