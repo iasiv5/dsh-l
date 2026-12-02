@@ -39,19 +39,6 @@ test("setTriage：llm 与 human 都把 inbox 升 triaged，by 如实记录", () 
   assert.equal(s.getCandidate(key).triage.validity, "low");
 });
 
-test("setGate 记录放行与来源并可挂任务包；history 有界 50", () => {
-  const s = open();
-  s.upsertCandidates([raw(3)]);
-  const key = candidateKey("iasiv5/dsh-skins", "issue", 3);
-  const pkg = { kind: "dsh-l.task-package", version: 1 };
-  s.setGate(key, "G1", "pass", "", pkg, "workbench-ui");
-  assert.equal(s.getCandidate(key).gates.G1.decision, "pass");
-  assert.equal(s.getCandidate(key).gates.G1.via, "workbench-ui");
-  assert.equal(s.getCandidate(key).taskPackage, pkg);
-  for (let i = 0; i < 60; i++) s.setStage(key, "held", String(i));
-  assert.equal(s.getCandidate(key).history.length, 50);
-});
-
 test("持久化：重开读回", () => {
   const filePath = join(mkdtempSync(join(tmpdir(), "dsh-l-")), "store.json");
   createStore({ filePath }).setWatch(["o/r"]);
@@ -136,7 +123,7 @@ test("store v3 迁移（gh-as-source）：v2 档含 credential.token → 整体�
   const s2 = createStore({ filePath: p2 });
   assert.deepEqual(s2.getCredential(), { source: null, scopes: null, verifiedAt: null, healthy: true, ghWrittenAt: null });
   const persisted = JSON.parse(readFileSync(p2, "utf8"));
-  assert.equal(persisted.version, 4);
+  assert.equal(persisted.version, 5);
   assert.equal(persisted.credential.token, undefined);   // 落盘无 token 字段
   assert.equal(createStore({ filePath: p2 }).getCredential().verifiedAt, null);   // 重开不复活
   // v1 档：直跳 v3 仍获 v2 时代的回填（runs + candidates 三字段）
@@ -147,7 +134,7 @@ test("store v3 迁移（gh-as-source）：v2 档含 credential.token → 整体�
   assert.ok(s1.getCandidate("k").currentRunId === null && s1.getCandidate("k").release === null && s1.getCandidate("k").delivery === null);
 });
 
-test("store v4 迁移（一道闸，D67）：shipped 且 delivery.prUrl 缺失 → 回 triaged、G2 置空、release 清空、留痕 delivery.revoked；有 prUrl 的原样保留；重开不再触发", () => {
+test("store v4→v5 迁移（一道闸 D67 + G 真环 D78）：假 shipped 回 triaged、G2/release 清空、留痕 delivery.revoked；gating→triaged、verifying→building、held 原样、gates 删、旧 runs 清空、agentTruthAcked 落键", () => {
   const dir = mkdtempSync(join(tmpdir(), "dsh-l-"));
   const p = join(dir, "v3.json");
   const base = (n, over = {}) => ({ repo: "o/r", type: "issue", number: n, title: "t", stage: "shipped", gates: { G1: { decision: "pass" }, G2: { decision: "pass", via: "workbench-ui" } }, history: [], delivery: null, release: null, ...over });
@@ -155,13 +142,13 @@ test("store v4 迁移（一道闸，D67）：shipped 且 delivery.prUrl 缺失 �
   const s = createStore({ filePath: p });
   const a = s.getCandidate("a");
   assert.equal(a.stage, "triaged", "无 PR 的 shipped 回「等你定」");
-  assert.equal(a.gates.G2, null, "G2 记录撤回");
+  assert.equal(a.gates, undefined, "gates 块随 v5 删除（G2 撤回包含在内）");
   assert.equal(a.release, null, "挂在假交付上的发版标记一并清掉");
   assert.ok(a.history.some((h) => h.event === "delivery.revoked"), "留痕 delivery.revoked");
   assert.equal(s.getCandidate("b").stage, "shipped", "有 PR 的原样保留");
   assert.equal(s.getCandidate("c").stage, "triaged", "非 shipped 不碰");
   const persisted = JSON.parse(readFileSync(p, "utf8"));
-  assert.equal(persisted.version, 4);
+  assert.equal(persisted.version, 5);
   assert.equal(createStore({ filePath: p }).getCandidate("a").history.filter((h) => h.event === "delivery.revoked").length, 1, "重开不再追加");
 });
 
@@ -215,14 +202,14 @@ test("v1 旧档迁移：version 2 + runs 空 + 候选补新字段", () => {
   writeFileSync(file, JSON.stringify(v1));
   const s = createStore({ filePath: file });
   const doc = JSON.parse(readFileSync(file, "utf8"));
-  assert.equal(doc.version, 4);   // v4（一道闸）：v1 直跳 v4，回填同等
+  assert.equal(doc.version, 5);   // v5（G 真环）：v1 直跳 v5，回填同等
   assert.deepEqual(doc.runs, {});
   const c = s.getCandidate("a/b#issue#1");
   assert.equal(c.currentRunId, null);
   assert.equal(c.release, null);
   assert.equal(c.delivery, null);
   const s2 = createStore({ filePath: file });   // 二次打开：迁移幂等（评审 R1 采纳）
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 4);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 5);
   assert.equal(s2.getCandidate("a/b#issue#1").currentRunId, null);
 });
 test("新候选与新档自带 v2 字段", () => {
@@ -230,44 +217,6 @@ test("新候选与新档自带 v2 字段", () => {
   s.upsertCandidates([raw(9)]);
   const c = s.getCandidate(candidateKey("iasiv5/dsh-skins", "issue", 9));
   assert.equal(c.currentRunId, null); assert.equal(c.release, null); assert.equal(c.delivery, null);
-});
-
-test("runs CRUD：createRun 指针与留痕、saveRun 刷新、history FIFO", () => {
-  const s = open(); s.upsertCandidates([raw(3)]);
-  const key = candidateKey("iasiv5/dsh-skins", "issue", 3);
-  const id = makeRunId();
-  assert.match(id, /^run-\d+-[0-9a-f]{4}$/);
-  s.createRun({ id, candidateKey: key, templateId: "loop-v1", templateRevision: "r1",
-    snapshot: { nodes: [], edges: [] }, nodeStates: {}, status: "running",
-    cancelReason: null, createdAt: "2026-11-16T00:00:00Z", updatedAt: "2026-11-16T00:00:00Z", history: [] });
-  assert.equal(s.getCandidate(key).currentRunId, id);
-  const run = s.getRun(id);
-  s.saveRun({ ...run, status: "succeeded" });
-  assert.equal(s.getRun(id).status, "succeeded");
-  for (let i = 0; i < 102; i++) s.appendRunHistory(id, "e" + i, "");
-  assert.equal(s.getRun(id).history.length, 100);
-  assert.equal(s.getRun(id).history[99].event, "e101");
-  assert.equal(s.getRun("nope"), null);
-  assert.throws(() => s.createRun({ id, candidateKey: key }), /exists/);
-});
-
-test("appendRunSession：sessionLog 追加 { nodeId, sessionId, at } 并持久化", () => {
-  const filePath = join(mkdtempSync(join(tmpdir(), "dsh-l-")), "store.json");
-  const s = createStore({ filePath, now: () => new Date("2026-11-23T00:00:00Z") });
-  s.upsertCandidates([raw(3)]);
-  const key = candidateKey("iasiv5/dsh-skins", "issue", 3);
-  const id = makeRunId();
-  s.createRun({ id, candidateKey: key, templateId: "loop-v1", templateRevision: "r1",
-    snapshot: { nodes: [], edges: [] }, nodeStates: {}, status: "running",
-    cancelReason: null, createdAt: "2026-11-16T00:00:00Z", updatedAt: "2026-11-16T00:00:00Z", history: [] });
-  s.appendRunSession(id, "build", "dsh-l:run:x:build:2");
-  s.appendRunSession(id, "mr-open", "dsh-l:run:x:mr-open:2");
-  assert.deepEqual(s.getRun(id).sessionLog, [
-    { nodeId: "build", sessionId: "dsh-l:run:x:build:2", at: "2026-11-23T00:00:00.000Z" },
-    { nodeId: "mr-open", sessionId: "dsh-l:run:x:mr-open:2", at: "2026-11-23T00:00:00.000Z" },
-  ]);
-  assert.equal(createStore({ filePath }).getRun(id).sessionLog.length, 2);   // 落盘可读回
-  assert.throws(() => s.appendRunSession("run-nope", "build", "s"), /run not found/);
 });
 
 test("F4：version 2 手改档缺 runs 块，打开即回填不炸", () => {
@@ -286,23 +235,6 @@ test("settings v2：engineConcurrency/workspaceRetentionDays 默认与旧档回�
   writeFileSync(file, JSON.stringify({ version: 1, watch: { repos: [], updatedAt: "T" }, candidates: {}, snapshots: {}, settings: {} }));
   assert.equal(createStore({ filePath: file }).getSettings().engineConcurrency, 2);
   assert.equal(createStore({ filePath: file }).getSettings().workspaceRetentionDays, 7);
-});
-
-test("roles：upsert/list/get/delete 回填与幂等", () => {
-  const s = open();
-  assert.deepEqual(s.listRoles(), []);
-  s.upsertRole({ id: "my-builder", name: "我的构建", prompt: "p", executionPolicy: "auto" });
-  assert.equal(s.getRole("my-builder").name, "我的构建");
-  s.upsertRole({ id: "my-builder", name: "我的构建2", prompt: "p2", executionPolicy: "ask" });
-  assert.equal(s.getRole("my-builder").prompt, "p2");
-  assert.equal(s.listRoles().length, 1);
-  s.deleteRole("my-builder");
-  assert.equal(s.getRole("my-builder"), null);
-});
-test("旧档回填：roles 空对象不炸", () => {
-  const file = join(mkdtempSync(join(tmpdir(), "dsh-l-role-")), "store.json");
-  writeFileSync(file, JSON.stringify({ version: 2, watch: { repos: [], updatedAt: "T" }, candidates: {}, snapshots: {}, settings: {}, auth: {} }));
-  assert.deepEqual(createStore({ filePath: file }).listRoles(), []);
 });
 
 // ---- 开工会话（Work Session）Task 1：settings 三键 + workSessions 索引块 ----
@@ -458,4 +390,48 @@ test("settings.noticeLang：新档缺省 null，旧档回填 null，可写回", 
   const file = join(mkdtempSync(join(tmpdir(), "dsh-l-nl-")), "store.json");
   writeFileSync(file, JSON.stringify({ version: 1, watch: { repos: [], updatedAt: "T" }, candidates: {}, snapshots: {}, settings: {} }));
   assert.equal(createStore({ filePath: file }).getSettings().noticeLang, null, "旧档回填 null");
+});
+
+test("store v5 新增（G 真环 D78）：gating→triaged、verifying→building、held 原样、gates 块删除、旧 runs 清空留痕、agentTruthAcked 落键；runs 直线形状 startAttempt/patchRun/appendRunHistory/getRun", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-l-"));
+  const p = join(dir, "v4.json");
+  writeFileSync(p, JSON.stringify({
+    version: 4,
+    watch: { repos: [], updatedAt: "T" },
+    candidates: {
+      a: { repo: "o/r", type: "issue", number: 1, title: "t", stage: "gating", gates: { G1: { decision: "pass" } }, history: [], delivery: null },
+      b: { repo: "o/r", type: "issue", number: 2, title: "t", stage: "verifying", gates: {}, history: [], delivery: null },
+      c: { repo: "o/r", type: "issue", number: 3, title: "t", stage: "held", gates: {}, history: [], delivery: null },
+    },
+    snapshots: {}, settings: {}, auth: {}, credential: {}, roles: { loopbuilder: { id: "loop-builder", prompt: "x" } },
+    runs: { "run-old": { id: "run-old", candidateKey: "a", status: "failed", nodeStates: { build: { status: "failed" } } } },
+  }));
+  const s = createStore({ filePath: p });
+  assert.equal(s.getCandidate("a").stage, "triaged", "gating → triaged");
+  assert.equal(s.getCandidate("b").stage, "building", "verifying → building");
+  assert.equal(s.getCandidate("c").stage, "held", "held 原样");
+  assert.equal(s.getCandidate("a").gates, undefined, "gates 块删除");
+  assert.equal(s.getCandidate("a").currentRunId, null, "currentRunId 清空");
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(p, "utf8")).runs), {}, "旧 runs 清空");
+  assert.equal(s.getSettings().agentTruthAcked, false, "agentTruthAcked 落键");
+  const persisted = JSON.parse(readFileSync(p, "utf8"));
+  assert.equal(persisted.version, 5);
+  const s2 = createStore({ filePath: p });
+  assert.equal(s2.getCandidate("a").history.filter((h) => h.event === "runs.retired").length, 1, "重开不再追加退役留痕");
+  // 直线形状存取
+  s2.upsertCandidates([raw(1)]);
+  s2.setStage(candidateKey("iasiv5/dsh-skins", "issue", 1), "triaged", "");
+  const run = s2.startAttempt({ key: candidateKey("iasiv5/dsh-skins", "issue", 1), repo: "iasiv5/dsh-skins", branch: "dsh-l/issue-1" });
+  assert.equal(run.status, "building");
+  assert.equal(run.pr, null);
+  assert.equal(run.rounds, 0);
+  assert.equal(s2.getCandidate(run.key).currentRunId, run.id);
+  s2.patchRun(run.id, { pr: { number: 9, url: "https://github.com/o/r/pull/9", state: "open" }, ci: { state: "pending" } });
+  s2.appendRunHistory(run.id, "pr.opened", "draft");
+  s2.patchRun(run.id, { status: "review", ci: { state: "success" } });
+  const got = s2.getRun(run.id);
+  assert.equal(got.status, "review");
+  assert.equal(got.pr.number, 9);
+  assert.ok(got.history.some((h) => h.event === "pr.opened"));
+  assert.equal(s2.getCandidate(run.key).stage, "triaged", "store 不代写 stage——stage 由 runner 显式 setStage");
 });

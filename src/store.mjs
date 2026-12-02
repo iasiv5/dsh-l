@@ -34,9 +34,8 @@ const normalizeCredential = (base, patch = {}) => {
 };
 
 const emptyDoc = (now) => ({
-  version: 4,
+  version: 5,
   runs: {},           // 执行层（design-v2 §2）：runId → run（锁模板快照 + 节点状态机）
-  roles: {},          // 角色注册表（design-v2 §14.1，M4）：roleId → {name, description, prompt, executionPolicy, model?}；内置角色在 workflows/roles.mjs，不进 store
   watch: { repos: [...DEFAULT_WATCH_REPOS], updatedAt: now().toISOString() },
   candidates: {},
   snapshots: { lastIngestAt: null, perRepo: {} },
@@ -90,8 +89,24 @@ export function createStore({ filePath, now = () => new Date() }) {
     }
     persist();   // 一次性、幂等；此后不再触发。
   }
+  // v5（G 真环，2026-12-02，design-v2 §23 D78/D79）：直线化。stage 收枚举（gating→triaged、verifying→building，
+  // 新增 review 由 runner 运行时写，迁移不产生）；gates 块删除（G1/G2/G3 已退役，轨迹在候选 history）；
+  // 旧节点式 runs 清空（事件轨迹已在候选 history）；held 原样（先放着语义没变）。
+  if (doc.version < 5) {
+    doc.version = 5;
+    const stageV5 = { gating: "triaged", verifying: "building" };
+    let retired = 0;
+    for (const c of Object.values(doc.candidates)) {
+      if (stageV5[c.stage]) c.stage = stageV5[c.stage];
+      delete c.gates;
+      c.currentRunId = null;
+    }
+    retired = Object.keys(doc.runs ?? {}).length;
+    doc.runs = {};
+    if (retired > 0) (doc.history ??= []).push({ at: now().toISOString(), event: "runs.retired", detail: retired + " 条旧执行记录退役（直线化，轨迹在候选 history）" });
+    persist();
+  }
   doc.runs ??= {};   // 评审 F4：version 2 手改档缺 runs 块的无条件回填
-  doc.roles ??= {};   // 评审 P6/R5：version 2 手改档缺 roles 块的无条件回填
   doc.settings ??= { intervalMinutes: 0, triageModel: null, engineConcurrency: 2, workspaceRetentionDays: 7 };
   doc.settings.engineConcurrency ??= 2;             // design-v2 §12.9：M2 引擎并发上限
   doc.settings.workspaceRetentionDays ??= 7;        // design-v2 §5：工作区保留期
@@ -101,6 +116,7 @@ export function createStore({ filePath, now = () => new Date() }) {
   doc.settings.workSessionApprovalPolicy ??= null;  // 开工会话初始审批策略，null=宿主部署默认（零 setPolicy）
   doc.settings.autonomy ??= null;                   // 放手到哪一步（design-v2 §21 D20）：null=还没选；这一批只有 "me" / "ask"
   doc.settings.noticeLang ??= null;                 // 通知语言（design-v2 §21 C-6）：null=跟随 zh；client 在界面语言变化与首挂时写入
+  doc.settings.agentTruthAcked ??= false;           // 实话屏（§23 D80）：首次点「它做」的知情确认
 
   doc.workSessions ??= {};                          // 开工会话索引：candidateKey → 行数组（活跃行 = 自末位向前最近一条无 endedAt 的行）
   const need = (key) => {
@@ -209,18 +225,26 @@ export function createStore({ filePath, now = () => new Date() }) {
       touch(c, event, detail);
       persist();
     },
-    // 执行层 runs（design-v2 §2）：createRun 置候选 currentRunId 并留痕；saveRun 以注入 now 刷新 updatedAt。
-    createRun(run) {
-      if (doc.runs[run.id]) throw Object.assign(new Error("run exists: " + run.id), { status: 409 });
-      const c = need(run.candidateKey);
-      doc.runs[run.id] = run;
-      c.currentRunId = run.id;
-      touch(c, "run.created", run.id);
+    // runs（直线形状，§23 D78）：{id, key, repo, branch, pr, ci, status, rounds, startedAt, history}。
+    // stage 不在这里代写——runner 显式 setStage（review/shipped 等迁移语义归执行器）。
+    startAttempt({ key, repo, branch }) {
+      const c = need(key);
+      const id = makeRunId(now);
+      doc.runs[id] = { id, key, repo, branch, pr: null, ci: null, status: "building", rounds: 0, startedAt: now().toISOString(), history: [] };
+      c.currentRunId = id;
+      touch(c, "run.created", id);
       persist();
+      return doc.runs[id];
+    },
+    patchRun(id, patch) {
+      const r = doc.runs[id];
+      if (!r) throw Object.assign(new Error("run not found: " + id), { status: 404 });
+      Object.assign(r, patch);
+      persist();
+      return r;
     },
     getRun: (id) => doc.runs[id] ?? null,
     listRuns: () => Object.values(doc.runs),
-    saveRun(run) { run.updatedAt = now().toISOString(); doc.runs[run.id] = run; persist(); },
     // G3 发版确认落痕（design-v2 §13.5 / M2 T3）：候选 release 块 + history，不代跑发版。
     setRelease(key, note = "") {
       const c = need(key);
@@ -228,31 +252,11 @@ export function createStore({ filePath, now = () => new Date() }) {
       touch(c, "release.confirmed", note);
       persist();
     },
-    // 角色注册表（design-v2 §14.1 / M4 T1）：用户自定义角色 CRUD；内置角色在 workflows/roles.mjs，不进 store。
-    upsertRole(role) {
-      if (!role || typeof role.id !== "string" || !role.id.trim()) throw Object.assign(new Error("role id required"), { status: 400 });
-      doc.roles[role.id] = { ...role, id: role.id };
-      persist();
-    },
-    getRole: (id) => doc.roles[id] ?? null,
-    listRoles: () => Object.values(doc.roles),
-    deleteRole(id) {
-      if (!doc.roles[id]) return;
-      delete doc.roles[id];
-      persist();
-    },
     appendRunHistory(id, event, detail = "") {
       const run = doc.runs[id];
       if (!run) throw Object.assign(new Error("run not found: " + id), { status: 404 });
       run.history.push({ at: now().toISOString(), event, detail });   // 评审 R11：用注入 now
       if (run.history.length > RUN_HISTORY_LIMIT) run.history.splice(0, run.history.length - RUN_HISTORY_LIMIT);
-      persist();
-    },
-    // run 会话登记（design-v2 §20 第 23 条行内部分）：节点会话按发生序追加，摘要倒序成「最近在前」。
-    appendRunSession(id, nodeId, sessionId) {
-      const run = doc.runs[id];
-      if (!run) throw Object.assign(new Error("run not found: " + id), { status: 404 });
-      (run.sessionLog ??= []).push({ nodeId, sessionId, at: now().toISOString() });
       persist();
     },
     // 交付记在来源候选（design-v2 §20 第 30 条）：引擎为 issue 新开的 PR 不另成候选；合并写并留痕。
@@ -265,14 +269,6 @@ export function createStore({ filePath, now = () => new Date() }) {
     // 仓库事实（任务包 repo 块数据源）。
     setRepoFacts(repo, facts) { doc.repos[repo] = { ...facts, fetchedAt: now().toISOString() }; persist(); },
     getRepoFacts: (repo) => doc.repos[repo] ?? null,
-    // C Task 6（P-24）：收掉失败的执行——执行记录原样留档，候选执行指针清空、阶段回已分诊、历史记 run.dismissed。
-    dismissRun(key, runId) {
-      const c = doc.candidates[key]; if (!c) throw Object.assign(new Error("candidate not found: " + key), { status: 404 });
-      const run = doc.runs[runId]; if (!run || run.candidateKey !== key) throw Object.assign(new Error("run not found"), { status: 404 });
-      c.currentRunId = null;
-      c.stage = "triaged";
-      touch(c, "run.dismissed", runId);
-    },
 
     // 「先放着」的候选有了新回复 → 回已分诊（design-v2 §21 D14）：先放着时阶段备注记着当时的评论数（watch:<n>，不改存储结构），
     // 摄取后评论数变多就挪回去，备注记 replied:<n>，行上据此写「有新回复了」。「不做」（closed）不走这里，不回来。
