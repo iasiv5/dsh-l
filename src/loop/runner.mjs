@@ -174,7 +174,9 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
         try {
           await sh("git", ["commit", "-m", msg || ("fix: " + c.title)], dir);
         } catch (e) {
-          if (!/nothing to commit/i.test(String(e?.stderr ?? e?.message ?? ""))) throw e;
+          // git 把 nothing to commit 写到 stdout（不是 stderr）——三处都查（主人实证 2026-12-02：工作区复用时 agent 见已修好不再改动，属正常空轮）
+          const out = String(e?.stdout ?? "") + "\n" + String(e?.stderr ?? "") + "\n" + String(e?.message ?? "");
+          if (!/nothing to commit/i.test(out)) throw e;
           log(run.id, "round.empty", "agent 没有产生改动");
         }
         if (stopped.has(run.id)) return;   // R1-11：push 前复查（三处承诺的第三处）
