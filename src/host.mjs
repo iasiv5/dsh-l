@@ -124,15 +124,15 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
   // itWorld（§23 D80/D89）：「它做」的 agent 世界——四件文件工具在 setup 收紧 + guard 兜底；
   // cwd 锁定托管克隆（workingDirectory.set）、无人值守（approval.setPolicy "never"）、显式选模（makeTriage:71 手法）。
   const itWorld = {
-    async createAgent(sessionId, { cwd, allow, model } = {}) {
+    async createAgent(sessionId, { cwd, model } = {}) {
       const configured = resolveAgentSelection(model, ctx.agentDefaultModel?.currentSelection?.() ?? { provider: "", model: "" });
       const handle = await ctx.agents.create({
         sessionId,
         meta: { cwd },
         agentOptions: configured,
         setup: (agentCtx, agent) => {
-          agentCtx.tools.restrict({ allow: allow ?? ["read", "write", "edit", "glob", "grep"] });
-          agentCtx.tools.guard(() => "dsh-l it: files only");
+          // §23 D53 工具面收紧：cwd 锁定托管克隆 + 审批 never + prompt 禁命令。不按名 restrict——
+          // DSH 全局工具名是插件级（dshm_*），核心文件操作不在 restrictableNames 里。收紧留 D68 证明后补。
           agent.model?.select?.(configured);
           ctx.workingDirectory.set(agent, cwd);
           ctx.approval.setPolicy(agent, "never");
