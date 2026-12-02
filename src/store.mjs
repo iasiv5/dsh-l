@@ -34,7 +34,7 @@ const normalizeCredential = (base, patch = {}) => {
 };
 
 const emptyDoc = (now) => ({
-  version: 3,
+  version: 4,
   runs: {},           // 执行层（design-v2 §2）：runId → run（锁模板快照 + 节点状态机）
   roles: {},          // 角色注册表（design-v2 §14.1，M4）：roleId → {name, description, prompt, executionPolicy, model?}；内置角色在 workflows/roles.mjs，不进 store
   watch: { repos: [...DEFAULT_WATCH_REPOS], updatedAt: now().toISOString() },
@@ -66,7 +66,7 @@ export function createStore({ filePath, now = () => new Date() }) {
   // v3（gh-as-source，2026-11-20）：credential 去 token 材料——token 在场即整体复位 EMPTY（材料不可信即弃；
   // 保留 ghWrittenAt 会令删除框预勾「同时 gh auth logout」，而 gh 库中该令牌可能已不存在/已换账号，误登出风险）。
   // v2 时代的 runs 与 candidates 回填原样保留（v1 旧档直跳 v3 仍获同等回填，评审 Q2e）。
-  if (doc.version !== 3) {
+  if (doc.version < 3) {
     doc.version = 3;
     doc.runs ??= {};
     for (const c of Object.values(doc.candidates)) {
@@ -74,6 +74,21 @@ export function createStore({ filePath, now = () => new Date() }) {
     }
     if (doc.credential?.token != null) doc.credential = { ...EMPTY_CREDENTIAL };
     persist();   // 打开旧档会重写 store.json（原子写不变）；此后不再触发。
+  }
+  // v4（一道闸，2026-12-01，ADR-0004 / design-v2 §22 D67）：没 PR 不算交付。stage 为 shipped 但 delivery.prUrl 缺失的候选
+  // 回滚为 triaged（回「等你定」），G2 记录撤回、挂在假交付上的 release 清空并留痕；有 prUrl 的原样保留
+  // （合并 / 关闭由摄取时对账，handlers 摄取路径不变）。引擎写 shipped 的路径（engine.mjs stageOf）不动，留 G-0（D75）。
+  if (doc.version < 4) {
+    doc.version = 4;
+    for (const c of Object.values(doc.candidates)) {
+      if (c.stage !== "shipped" || c.delivery?.prUrl) continue;
+      c.stage = "triaged";
+      if (c.gates) c.gates.G2 = null;
+      c.release = null;   // 挂在假交付上的「确认已发版」一并清掉
+      c.history ??= [];
+      c.history.push({ at: now().toISOString(), event: "delivery.revoked", detail: "交付标记撤回：GitHub 上没有 PR" });
+    }
+    persist();   // 一次性、幂等；此后不再触发。
   }
   doc.runs ??= {};   // 评审 F4：version 2 手改档缺 runs 块的无条件回填
   doc.roles ??= {};   // 评审 P6/R5：version 2 手改档缺 roles 块的无条件回填
@@ -112,7 +127,7 @@ export function createStore({ filePath, now = () => new Date() }) {
     clearAuth() { doc.auth = { account: null, login: null, verifiedAt: null }; persist(); },
     // credential 凭据块（Task 1）：patch 部分合并 + 字段规整（normalizeCredential）；clear 全字段复位。
     getCredential: () => doc.credential,
-    setCredential(patch) { doc.credential = normalizeCredential(doc.credential, patch); persist(); },
+    setCredential(patch, { persist: write = true } = {}) { doc.credential = normalizeCredential(doc.credential, patch); if (write) persist(); },
     clearCredential() { doc.credential = { ...EMPTY_CREDENTIAL }; persist(); },
     listCandidates: () => Object.values(doc.candidates),
     getCandidate: (key) => doc.candidates[key] ?? null,

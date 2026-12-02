@@ -1,71 +1,49 @@
 import { api } from "../api.mjs";
 import { makeT } from "../i18n.mjs";
-import { pickTriageBatch, gateState, settingsPatch, workSessionSettingsPatch, runBlock, startable, errorText } from "../logic.mjs";
+import { pickTriageBatch, gateState, workSessionSettingsPatch, runBlock, startable, errorText } from "../logic.mjs";
 import { renderRunDetail } from "./runDetail.mjs";
 import { withPending } from "./uiFeedback.mjs";
 import { openRepoPicker } from "./repoPicker.mjs";
-import { renderRolesTab } from "./rolesTab.mjs";
 
-// 设置面板（design-v2 §21 补充 A-5，D24）：入口只有页头「设置」。首屏两行——「放手到哪一步」（三档 segmented，读写 settings.autonomy）
-// 与「通知」（飞书 webhook：保存 / 测试，测试前自动保存——评审 Q5-C）；其余全部收进「高级」折叠：按仓库的目录表（改/删走 POST /dsh-l/settings/workdir）、
-// 保留天数、并发、刷新间隔、分诊模型、开工会话模型、Preset、审批策略、角色（rolesTab 整块经 renderRoles 挂入，本文件不 import 它）。
-// deps.api 是 seam（design-lint R4）：models / putSettings / postSettingsWorkdir / 飞书都从它取。
-export function openSettings(shadow, { t, current = {}, onSaved, pickDirectory = null, workflow = { templates: [] }, view = { reload: async () => {} }, deps = {}, renderRoles = null } = {}) {
+// 设置面板（design-v2 §22 D72）：只放要主人拍板的事。首屏「通知」（飞书 webhook：保存 / 发一条试试，测试前自动保存——评审 Q5-C）；
+// 「更多设置」折叠里只有一组「开工对话」——点「我来做」时开的那个对话用哪个模型 / 预设 / 工具调用怎么审批；底部一个「保存」。
+// 档位选择器（D66）、目录表、并发 / 保留天数 / 刷新间隔 / 分诊模型、角色页全部撤出界面；store 键与路由不动（D75 / D76）。
+// deps.api 是 seam（design-lint R4）：models / putSettings / 飞书都从它取。
+export function openSettings(shadow, { t, current = {}, onSaved, deps = {} } = {}) {
   const a = deps.api ?? api;
   current = current ?? {};
   const overlay = document.createElement("div");
   overlay.className = "settingsoverlay";
-  overlay.style.cssText = "position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;padding-top:10vh;background:color-mix(in srgb,canvas 55%,transparent)";
   const dialog = document.createElement("div");
+  dialog.className = "settings";
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-label", t("settings.title"));
-  dialog.style.cssText = "width:min(420px,92%);max-height:84vh;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:10px;background:canvas;color:canvastext;border:1px solid color-mix(in srgb,currentColor 18%,transparent)";
+  dialog.tabIndex = -1;
   const title = document.createElement("h3");
   title.textContent = t("settings.title");
-  title.style.margin = "0";
-  const label = (text) => { const l = document.createElement("label"); l.textContent = text; return l; };
   const err = document.createElement("div");
   err.className = "settingserr";
-  err.style.cssText = "font-size:12px;display:none;color:color-mix(in srgb,#d1242f 85%,currentColor)";
-  let dirsTouched = false;   // 目录表改/删过：关面板时 onSaved（清单下一次开工要拿到新的目录记忆；面板开着时不能 reload——paint 会把面板抹掉）
-  const close = () => { overlay.remove(); if (dirsTouched) onSaved?.(); };
-
-  // ── 首屏一：放手到哪一步（三档；「还没选」提交 null；说明句跟档位换）──
-  dialog.append(title, label(t("settings2.dialTitle")));
-  const dial = document.createElement("div");
-  dial.className = "dialseg";
-  dial.setAttribute("role", "radiogroup");
-  dial.setAttribute("aria-label", t("settings2.dialTitle"));
-  const dialNote = document.createElement("div");
-  dialNote.className = "dialnote";
-  dialNote.style.cssText = "font-size:12px;opacity:.75";
-  let autonomy = current.autonomy ?? null;   // null | "me" | "ask"
-  const DIAL_NOTE = { me: t("settings2.dialMe"), ask: t("settings2.dialAsk"), none: t("settings2.dialUnset") };
-  const dialRadios = [];
-  const setDial = (v) => {
-    autonomy = v === "none" ? null : v;
-    dialNote.textContent = DIAL_NOTE[v];
-    for (const r of dialRadios) r.checked = r.value === v;
+  const close = () => overlay.remove();
+  const group = (heading) => {
+    const s = document.createElement("section");
+    s.className = "setgroup";
+    if (heading) { const h = document.createElement("h4"); h.textContent = heading; s.append(h); }
+    return s;
   };
-  for (const [v, text] of [["me", t("settings2.dialMeShort")], ["ask", t("settings2.dialAskShort")], ["none", t("settings2.dialUnsetShort")]]) {
-    const one = document.createElement("label");
-    one.className = "dialopt";
-    const input = document.createElement("input");
-    input.type = "radio";
-    input.name = "dsh-l-autonomy";
-    input.value = v;
-    const span = document.createElement("span");
-    span.textContent = text;
-    input.onchange = () => setDial(v);
-    dialRadios.push(input);
-    one.append(input, span);
-    dial.append(one);
-  }
-  setDial(autonomy ?? "none");
-  dialog.append(dial, dialNote);
+  const row = (labelText, control, hint = null, id = null) => {
+    const r = document.createElement("div");
+    r.className = "setrow";
+    const l = document.createElement("label");
+    l.textContent = labelText;
+    if (id) { l.htmlFor = id; control.id = id; }
+    r.append(l, control);
+    if (hint) { const h = document.createElement("p"); h.className = "sethint"; h.textContent = hint; r.append(h); }
+    return r;
+  };
+  dialog.append(title);
 
-  // ── 首屏二：通知（飞书 webhook；测试前自动保存）──
-  dialog.append(label(t("settings2.notifyTitle")));
+  // ── 首屏：通知 ──
+  const notify = group(t("settings2.notifyTitle"));
   const feishuInput = document.createElement("input");
   feishuInput.className = "feishuinput";
   feishuInput.type = "url";
@@ -73,9 +51,9 @@ export function openSettings(shadow, { t, current = {}, onSaved, pickDirectory =
   feishuInput.setAttribute("aria-label", t("feishu.url"));
   const feishuMsg = document.createElement("span");
   feishuMsg.className = "feishumsg";
-  feishuMsg.style.cssText = "font-size:12px;opacity:.75";
   const feishuSave = async () => { await a.putFeishuWebhook(feishuInput.value.trim()); feishuMsg.textContent = t("feishu.saveOk"); };
-  const feishuRow = row();
+  const feishuRow = document.createElement("div");
+  feishuRow.className = "feishurow";
   feishuRow.append(
     btn(t("feishu.save"), async () => { feishuMsg.textContent = ""; try { await feishuSave(); } catch (e) { feishuMsg.textContent = e.message; } }),
     btn(t("feishu.test"), async () => {
@@ -85,58 +63,21 @@ export function openSettings(shadow, { t, current = {}, onSaved, pickDirectory =
     }),
     feishuMsg,
   );
-  dialog.append(feishuInput, feishuRow);
+  notify.append(feishuInput, feishuRow);
+  dialog.append(notify);
 
-  // ── 高级折叠 ──
-  const adv = document.createElement("details");
-  adv.className = "advanced";
-  const advSum = document.createElement("summary");
-  advSum.textContent = t("settings2.advanced");
-  adv.append(advSum);
-  // 按仓库的目录表（design-v2 §21 补充 A-5）：改 = 选好目录后走 /dsh-l/settings/workdir；删 = cwd:null。
-  const dirsBox = document.createElement("div");
-  dirsBox.className = "dirtable";
-  const drawDirs = () => {
-    dirsBox.innerHTML = "";
-    const entries = Object.entries(current.workDirs ?? {}).sort(([x], [y]) => (x < y ? -1 : 1));
-    if (entries.length === 0) { const none = document.createElement("div"); none.className = "dirnone"; none.textContent = t("settings2.dirNone"); dirsBox.append(none); return; }
-    for (const [repo, cwd] of entries) {
-      const one = document.createElement("div");
-      one.className = "dirrow";
-      one.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap";
-      const code = document.createElement("code"); code.textContent = repo;
-      const where = document.createElement("span"); where.textContent = cwd; where.style.cssText = "flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px;opacity:.8";
-      const change = btn(t("settings2.dirChange"), async () => {
-        const picked = await pickDirectory?.();   // 取消返回 undefined：什么都不做
-        if (picked === undefined || picked === null) return;
-        await a.postSettingsWorkdir({ repo, cwd: picked });
-        (current.workDirs ??= {})[repo] = picked; dirsTouched = true; drawDirs();
-      });
-      const del = btn(t("settings2.dirDelete"), async () => {
-        await a.postSettingsWorkdir({ repo, cwd: null });
-        if (current.workDirs) delete current.workDirs[repo];
-        dirsTouched = true; drawDirs();
-      });
-      one.append(code, where, change, del);
-      dirsBox.append(one);
-    }
-  };
-  drawDirs();
-  // 现有字段（M8/Task 6）：并发、刷新间隔、保留天数、两枚模型、Preset、审批策略。
-  const concInput = document.createElement("input");
-  concInput.type = "number";
-  concInput.min = "1"; concInput.max = "4"; concInput.step = "1";
-  concInput.value = String(current.engineConcurrency ?? 2);
-  const intervalInput = document.createElement("input");
-  intervalInput.type = "number";
-  intervalInput.min = "0"; intervalInput.max = "1440"; intervalInput.step = "1";
-  intervalInput.value = String(current.intervalMinutes ?? 0);
-  const retentionInput = document.createElement("input");
-  retentionInput.className = "retention";
-  retentionInput.type = "number";
-  retentionInput.min = "1"; retentionInput.max = "90"; retentionInput.step = "1";
-  retentionInput.value = String(current.workspaceRetentionDays ?? 7);
-  // 模型选择器工厂化——分诊模型与开工会话模型同一 fill 形态（含目录外回落 option）。
+  // ── 更多设置 › 开工对话 ──
+  const more = document.createElement("details");
+  more.className = "more";
+  const moreSum = document.createElement("summary");
+  moreSum.textContent = t("settings2.more");
+  more.append(moreSum);
+  const work = group(t("settings2.workTitle"));
+  const workSub = document.createElement("p");
+  workSub.className = "setsub";
+  workSub.textContent = t("settings2.workSub");
+  work.append(workSub);
+  // 模型下拉：跟随默认（括号里写默认是谁）+ 目录分组 + 目录外回落项；宿主目录里的空分组不渲染。
   const valueOf = (sel) => (sel ? sel.provider + "\n" + sel.model : "");
   const makeModelSelect = (ariaLabel, initial) => {
     const s = document.createElement("select");
@@ -149,6 +90,7 @@ export function openSettings(shadow, { t, current = {}, onSaved, pickDirectory =
       s.append(follow);
       let listed = false;
       for (const p of providers) {
+        if (!p.models?.length) continue;
         const og = document.createElement("optgroup");
         og.label = p.name || p.provider;
         for (const m of p.models) {
@@ -171,10 +113,10 @@ export function openSettings(shadow, { t, current = {}, onSaved, pickDirectory =
     fill([], null);
     return { select: s, fill };
   };
-  const triageSelObj = makeModelSelect(t("settings.triageModel"), current.triageModel ?? null);
-  const workSelObj = makeModelSelect(t("settings.workModel"), current.workSessionModel ?? null);
+  // 三个下拉的无障碍名带组名（静态字面量键——动态拼接会撞 i18n 前缀白名单守护）
+  const modelObj = makeModelSelect(t("settings2.workTitle") + " · " + t("settings2.labelModel"), current.workSessionModel ?? null);
   const presetSel = document.createElement("select");
-  presetSel.setAttribute("aria-label", t("settings.workPreset"));
+  presetSel.setAttribute("aria-label", t("settings2.workTitle") + " · " + t("settings2.labelPreset"));
   const fillPresets = (presets, currentPreset) => {
     presetSel.innerHTML = "";
     const follow = document.createElement("option");
@@ -196,48 +138,25 @@ export function openSettings(shadow, { t, current = {}, onSaved, pickDirectory =
     ["ask", t("settings.policyAsk")],
     ["never", t("settings.policyNever")],
   ], current.workSessionApprovalPolicy ?? "");
-  const hostDefaultRow = document.createElement("div");
-  hostDefaultRow.style.cssText = "font-size:12px;opacity:.75";
-  hostDefaultRow.textContent = t("settings.hostDefault") + t("settings.hostDefaultLoading");
-  a.models().then((r) => {
-    triageSelObj.fill(r.providers, r.hostDefault);
-    workSelObj.fill(r.providers, r.hostDefault);
-    fillPresets(r.presets ?? [], current.workSessionPreset ?? null);
-    hostDefaultRow.textContent = t("settings.hostDefault") + (r.hostDefault ? r.hostDefault.provider + " / " + r.hostDefault.model : t("settings.hostDefaultNone"));
-  }).catch(() => {});
-  // 角色（design-v2 §21 D1：角色原样搬进「设置 › 高级」）：整块经 renderRoles 挂入；挂不上就地一句，不影响其它设置。
-  const rolesBox = document.createElement("div");
-  rolesBox.className = "rolestab";
-  const rolesUnavailable = () => { const w = document.createElement("div"); w.className = "rolesunavailable"; w.textContent = t("settings2.rolesUnavailable"); rolesBox.append(w); };
-  if (renderRoles) { try { renderRoles(rolesBox); } catch { rolesUnavailable(); } } else rolesUnavailable();
-  adv.append(
-    label(t("settings2.dirTitle")), dirsBox,
-    label(t("settings.intervalMinutes")), intervalInput,
-    label(t("settings.concurrency")), concInput,
-    label(t("settings2.retention")), retentionInput,
-    label(t("settings.triageModel")), triageSelObj.select,
-    label(t("settings.workModel")), workSelObj.select,
-    hostDefaultRow,
-    label(t("settings.workPreset")), presetSel,
-    label(t("settings.workPolicy")), policySel,
-    label(t("settings2.rolesTitle")), rolesBox,
+  policySel.setAttribute("aria-label", t("settings2.workTitle") + " · " + t("settings2.labelPolicy"));
+  work.append(
+    row(t("settings2.labelModel"), modelObj.select, null, "dshl-work-model"),
+    row(t("settings2.labelPreset"), presetSel, null, "dshl-work-preset"),
+    row(t("settings2.labelPolicy"), policySel, t("settings2.policyHint"), "dshl-work-policy"),
   );
-  dialog.append(adv, err);
-  // 保存：settingsPatch + 工作会话三键 + 保留天数（1–90）+ autonomy，同一份 putSettings；'never' 二次确认（Q16a）保留。
+  more.append(work);
+  dialog.append(more, err);
+
+  // 保存：开工对话三键，同一份 putSettings；'never' 二次确认（Q16a）保留。
   const save = document.createElement("button");
   save.type = "button";
+  save.className = "save";
   save.textContent = t("settings.save");
   save.onclick = async () => {
     save.disabled = true;
     err.style.display = "none";
     try {
-      const base = settingsPatch(current, { intervalMinutes: Number(intervalInput.value), modelValue: triageSelObj.select.value, engineConcurrency: Number(concInput.value) });
-      const patch = workSessionSettingsPatch(current, { workModelValue: workSelObj.select.value, workPreset: presetSel.value, workPolicy: policySel.value }, base);
-      const days = Number(retentionInput.value);
-      if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error(t("settings2.retentionRange"));
-      if (days !== (current.workspaceRetentionDays ?? 7)) patch.workspaceRetentionDays = days;
-      if (autonomy !== (current.autonomy ?? null)) patch.autonomy = autonomy;
-      // 'never' 二次确认（Q16a）：写明会话内工具调用将自动放行；已处于 never 的保存不再重复打扰。
+      const patch = workSessionSettingsPatch(current, { workModelValue: modelObj.select.value, workPreset: presetSel.value, workPolicy: policySel.value });
       if (patch.workSessionApprovalPolicy === "never" && (current.workSessionApprovalPolicy ?? null) !== "never") {
         if (!window.confirm(t("settings.policyNeverConfirm"))) { save.disabled = false; return; }
       }
@@ -253,7 +172,8 @@ export function openSettings(shadow, { t, current = {}, onSaved, pickDirectory =
   shadow.append(overlay);
   overlay.onclick = (e) => { if (e.target === overlay) close(); };
   overlay.onkeydown = (e) => { if (e.key === "Escape") close(); };
-  feishuInput.focus();
+  a.models().then((r) => { modelObj.fill(r.providers, r.hostDefault); fillPresets(r.presets ?? [], current.workSessionPreset ?? null); }).catch(() => {});
+  dialog.focus();
 }
 
 const btn = (text, onClick, disabled = false) => {
@@ -405,9 +325,8 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
       return human ? head + "：" + human : head + " (" + String(r?.error ?? "unknown") + ")";
     },
     header(header, { t, state, view }) {
-      // A2 设置面板（design-v2 §21 补充 A-5）：角色整块经 renderRoles 挂进「高级」（deps 同一个 seam）；目录选择器、工作流模板、view 照旧传入。
-      const workflow = state?.workflow ?? { templates: [] };
-      const b = btn(t("settings.title"), () => openSettings(view.shadow, { t, current: state?.settings ?? { intervalMinutes: 0 }, onSaved: () => view.reload(), pickDirectory, workflow, view, deps: { api: a }, renderRoles: (box) => renderRolesTab(box, { t, workflow, view, deps: { api: a } }) }));
+      // A2 设置面板（design-v2 §22 D72）：只放要主人拍板的事；deps 同一个 seam。
+      const b = btn(t("settings.title"), () => openSettings(view.shadow, { t, current: state?.settings ?? {}, onSaved: () => view.reload(), deps: { api: a } }));
       b.setAttribute("aria-label", t("settings.title"));
       b.dataset.short = t("settings.title").slice(0, 1);
       header.append(b);
@@ -423,7 +342,7 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
       lastState = state ?? null;
     },
     bar(bar, { t, state, filters, view }) {
-      // A2（design-v2 §21 补充 A-1；评审 P-16/P-53）：手动「分诊待分诊」接到 workbench 的 runRead——
+      // A2（design-v2 §21 补充 A-1；评审 P-16/P-53）：手动「让它读」接到 workbench 的 runRead——
       // 与自动读、刷新共用同一个 busy 闸，结果行（正在读 / 读失败带重试 / 再读 10 条）也是同一套。
       const keys = pickTriageBatch(state?.candidates ?? [], filters);
       bar.append(btn(t("actions.triageBatch") + " (" + keys.length + ")", () => view.triageInbox(), keys.length === 0));

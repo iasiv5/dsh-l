@@ -142,6 +142,7 @@ test("kanbanColumns：6 列同构 + 进行中列禁迁移", () => {
   assert.deepEqual(byId.closed.cards.map((x) => x.stage), ["held"]);
   assert.equal(byId.inbox.cards[0].movable, true);
   assert.equal(byId.building.cards[0].movable, false);
+  assert.equal(byId.shipped.cards[0].movable, false, "shipped 不许手动迁移（D67）");
 });
 test("badgeLabel：计数前缀格式（i18n 模板注入，logic 层零 i18n 依赖）", () => {
   assert.equal(badgeLabel({ count: 2, label: "DSH Loop Forge", template: "待确认 ({n})" }), "待确认 (2) · DSH Loop Forge");

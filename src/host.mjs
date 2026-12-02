@@ -230,7 +230,6 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     "/dsh-l/work/workspace-status": { GET: handlers.getWorkspaceStatus },
     "/dsh-l/work/default-dir": { GET: handlers.getWorkDefaultDir },
     "/dsh-l/work/sessions": { GET: handlers.getWorkSessions },
-    "/dsh-l/work/deliver": { POST: handlers.postWorkDeliver },
     "/dsh-l/work/end": { POST: handlers.postWorkEnd },
     "/dsh-l/run/gate": { POST: handlers.postRunGate },
     "/dsh-l/run/cancel": { POST: handlers.postRunCancel },

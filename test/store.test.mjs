@@ -136,7 +136,7 @@ test("store v3 迁移（gh-as-source）：v2 档含 credential.token → 整体�
   const s2 = createStore({ filePath: p2 });
   assert.deepEqual(s2.getCredential(), { source: null, scopes: null, verifiedAt: null, healthy: true, ghWrittenAt: null });
   const persisted = JSON.parse(readFileSync(p2, "utf8"));
-  assert.equal(persisted.version, 3);
+  assert.equal(persisted.version, 4);
   assert.equal(persisted.credential.token, undefined);   // 落盘无 token 字段
   assert.equal(createStore({ filePath: p2 }).getCredential().verifiedAt, null);   // 重开不复活
   // v1 档：直跳 v3 仍获 v2 时代的回填（runs + candidates 三字段）
@@ -145,6 +145,24 @@ test("store v3 迁移（gh-as-source）：v2 档含 credential.token → 整体�
   const s1 = createStore({ filePath: p1 });
   assert.equal(s1.getCredential().token, undefined);
   assert.ok(s1.getCandidate("k").currentRunId === null && s1.getCandidate("k").release === null && s1.getCandidate("k").delivery === null);
+});
+
+test("store v4 迁移（一道闸，D67）：shipped 且 delivery.prUrl 缺失 → 回 triaged、G2 置空、release 清空、留痕 delivery.revoked；有 prUrl 的原样保留；重开不再触发", () => {
+  const dir = mkdtempSync(join(tmpdir(), "dsh-l-"));
+  const p = join(dir, "v3.json");
+  const base = (n, over = {}) => ({ repo: "o/r", type: "issue", number: n, title: "t", stage: "shipped", gates: { G1: { decision: "pass" }, G2: { decision: "pass", via: "workbench-ui" } }, history: [], delivery: null, release: null, ...over });
+  writeFileSync(p, JSON.stringify({ version: 3, watch: { repos: [], updatedAt: "T" }, candidates: { a: base(1, { release: { confirmedAt: "2026-12-01T00:00:00Z" } }), b: base(2, { delivery: { prNumber: 9, prUrl: "https://github.com/o/r/pull/9", merged: false, mergedAt: null } }), c: base(3, { stage: "triaged" }) }, snapshots: {}, settings: {}, auth: {}, credential: {}, roles: {}, runs: {} }));
+  const s = createStore({ filePath: p });
+  const a = s.getCandidate("a");
+  assert.equal(a.stage, "triaged", "无 PR 的 shipped 回「等你定」");
+  assert.equal(a.gates.G2, null, "G2 记录撤回");
+  assert.equal(a.release, null, "挂在假交付上的发版标记一并清掉");
+  assert.ok(a.history.some((h) => h.event === "delivery.revoked"), "留痕 delivery.revoked");
+  assert.equal(s.getCandidate("b").stage, "shipped", "有 PR 的原样保留");
+  assert.equal(s.getCandidate("c").stage, "triaged", "非 shipped 不碰");
+  const persisted = JSON.parse(readFileSync(p, "utf8"));
+  assert.equal(persisted.version, 4);
+  assert.equal(createStore({ filePath: p }).getCandidate("a").history.filter((h) => h.event === "delivery.revoked").length, 1, "重开不再追加");
 });
 
 test("credential 旧档迁移：无 credential 块的存量档补空结构", () => {
@@ -197,14 +215,14 @@ test("v1 旧档迁移：version 2 + runs 空 + 候选补新字段", () => {
   writeFileSync(file, JSON.stringify(v1));
   const s = createStore({ filePath: file });
   const doc = JSON.parse(readFileSync(file, "utf8"));
-  assert.equal(doc.version, 3);   // v3（gh-as-source）：v1 直跳 v3，回填同等
+  assert.equal(doc.version, 4);   // v4（一道闸）：v1 直跳 v4，回填同等
   assert.deepEqual(doc.runs, {});
   const c = s.getCandidate("a/b#issue#1");
   assert.equal(c.currentRunId, null);
   assert.equal(c.release, null);
   assert.equal(c.delivery, null);
   const s2 = createStore({ filePath: file });   // 二次打开：迁移幂等（评审 R1 采纳）
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 3);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).version, 4);
   assert.equal(s2.getCandidate("a/b#issue#1").currentRunId, null);
 });
 test("新候选与新档自带 v2 字段", () => {

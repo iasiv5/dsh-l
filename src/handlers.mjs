@@ -7,7 +7,7 @@ import { resolveLocalWorkspace } from "./worksession.mjs";
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 const ACCOUNT_RE = /^[A-Za-z0-9-]{1,39}$/;
-const MANUAL_STAGES = new Set(["inbox", "triaged", "gating", "shipped", "closed", "held"]);
+const MANUAL_STAGES = new Set(["inbox", "triaged", "gating", "closed", "held"]);   // D67：shipped 只能由 PR 证明，手动不许写
 const VALIDITY = new Set(["high", "medium", "low"]);
 const URGENCY = new Set(["P0", "P1", "P2", "P3"]);
 const ACTION = new Set(["start", "feedback", "close", "hold"]);
@@ -236,12 +236,15 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       return { ...deviceState };
     },
     // ── 凭据端点（Task 5）：重新校验 / 手动令牌（verify-before-save）/ 删除凭证 ──
-    async postCredentialVerify() {
+    async postCredentialVerify(body) {
+      // silent（闸门 / 紧凑卡挂载时的静默校验）：成功只更新内存、不落盘——加载 GUI 不再写 store.json；
+      // 失败路径（token 失效等）仍走 credentialErrorMap 落盘——那是真实状态变化，不是噪音。
+      const silent = body?.silent === true;
       const tk = await token();
       if (!tk) return fail("credential-missing", 409);
       try {
         const v = await provider.verifyToken(tk, { fetch });
-        store.setCredential({ scopes: v.scopes, verifiedAt: v.verifiedAt, healthy: true });
+        store.setCredential({ scopes: v.scopes, verifiedAt: v.verifiedAt, healthy: true }, { persist: !silent });
         rateLimitedUntil = null;
         return { login: v.login, scopes: v.scopes, fineGrained: v.fineGrained, verifiedAt: v.verifiedAt };
       } catch (err) { return credentialErrorMap(err); }
@@ -689,19 +692,6 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
           candidate: c ? { repo: c.repo, number: c.number, title: c.title, stage: c.stage } : null });
       }
       return { items };
-    },
-    // ---- Task 13：确认交付（人工 G2 等价——开工会话路径的交付留痕；不代跑发版，G3 仍永久人工）。
-    async postWorkDeliver(body) {
-      const gate = requireAuth(); if (gate) return gate;
-      const key = body?.key;
-      const c = store.getCandidate(key);
-      if (!c) return fail("not found", 404);
-      if (!store.getWorkSession(key)) return fail("no-work-session", 404);
-      if (!["building", "verifying"].includes(c.stage)) return fail("deliver-requires-building", 409);
-      store.setGate(key, "G2", "pass", body?.note ?? "", null, "workbench-ui");
-      store.setStage(key, "shipped", "work deliver");
-      store.recordHistory(key, "work-session.delivered", body?.note ?? "");
-      return { ok: true };
     },
     // 结束开工会话（收敛收口 C2）：结束当前活跃行并留痕；仅当「没有活跃行了」且「没有存活执行」且候选在 building 时回已分诊——
     // 有存活执行时不碰阶段，用户动作不得成为引擎 syncStage 之外的第二写者（评审 Q10，design-v2 §20 第 7 条）。

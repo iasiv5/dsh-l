@@ -210,7 +210,7 @@ export function renderLoginGate(shadow, { t, status, onConnected }) {
     (g0.credentialOk && Number.isFinite(verifiedAtMs) && Date.now() - verifiedAtMs > VERIFY_TTL_MS) ||
     (g0.ghLogin && !g0.credentialOk && !deviceActive);
   if (needVerify && !deviceActive) {
-    api.verifyCredential().then(refresh).catch(() => {});
+    api.verifyCredential(true).then(refresh).catch(() => {});   // 静默校验不落盘
   }
 
   schedule(true);   // initial：挂载首轮——authorized 视为进程内残留，不触发 onConnected

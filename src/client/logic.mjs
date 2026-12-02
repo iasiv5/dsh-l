@@ -161,7 +161,7 @@ export function needsReview({ candidates, runs = [] } = {}) {
 // 看板列（design-v2 §13.6）：6 列与清单分组同构（bucketOf）；卡片 movable 仅白名单
 // stage（building/verifying 禁手工迁移，v1 postStage 校验沿用）；run 状态由调用方经 runBlock 在行内承载。
 export function kanbanColumns({ candidates } = {}) {
-  const movableStages = new Set(["inbox", "triaged", "gating", "shipped", "held", "closed"]);
+  const movableStages = new Set(["inbox", "triaged", "gating", "held", "closed"]);   // D67：shipped 只能由 PR 证明，不许手动迁移
   const columns = [["inbox", false], ["triaged", false], ["gating", false], ["building", false], ["shipped", false], ["closed", false]]
     .map(([id, dim]) => ({ id, dim, cards: [], movable: false }));
   const byId = Object.fromEntries(columns.map((col) => [col.id, col]));

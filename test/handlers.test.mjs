@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createStore } from "../src/store.mjs";
@@ -410,6 +410,20 @@ test("postCredentialVerify：成功落库 / missing / token-invalid 置 unhealth
   const nr = await net.postCredentialVerify();
   assert.equal(nr.status, 409);
   assert.match(nr.error, /^credential-verify-failed: /);
+});
+
+test("postCredentialVerify silent：成功只更新内存、不写 store.json；显式校验照旧落盘", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "dsh-l-h-")), "s.json");
+  createStore({ filePath: file }).setAuth({ account: "o", login: "o" });   // 先让它落一次盘，文件才有「改动前」
+  const store = createStore({ filePath: file });
+  const before = readFileSync(file, "utf8");
+  const h = makeHandlers({ store, provider: PROVIDER5({ token: "tk" }), triage: noTriage });
+  const ok = await h.postCredentialVerify({ silent: true });
+  assert.equal(ok.login, "o");
+  assert.equal(store.getCredential().verifiedAt, "2026-11-19T00:00:00.000Z", "内存里已更新");
+  assert.equal(readFileSync(file, "utf8"), before, "silent：文件一字未动");
+  await h.postCredentialVerify();
+  assert.notEqual(readFileSync(file, "utf8"), before, "显式校验照旧落盘");
 });
 
 test("PUT credential（gh-as-source）：gh 未装 409 / verify-before-handoff 失败不落库 / 格式守卫 / 移交失败 502 / 成功落元数据无 token", async () => {
@@ -1129,26 +1143,6 @@ test("getWorkSessions：work 行（含另开历史）∪ run 行（sessionId 选
   assert.equal(run2.candidate.title, "t");
 });
 
-// ---- 开工会话（Work Session）Task 13：确认交付（人工 G2 等价留痕） ----
-
-test("postWorkDeliver：无活跃会话 404 / 阶段不符 409 / 成功 G2 留痕 + shipped + history", async () => {
-  const store = openStore(); login(store); seed(store, 1); seed(store, 2); seed(store, 3);
-  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
-  assert.equal((await h.postWorkDeliver({ key: "o/r#issue#3" })).error, "no-work-session");
-  store.appendWorkSession("o/r#issue#1", { sessionId: "dsh-l:work-a", cwd: "/w", approvalPolicy: null, createdAt: "t", updatedAt: "t" });
-  assert.equal((await h.postWorkDeliver({ key: "o/r#issue#1" })).error, "deliver-requires-building");   // inbox
-  await store.setStage("o/r#issue#1", "gating", "");
-  assert.equal((await h.postWorkDeliver({ key: "o/r#issue#1" })).error, "deliver-requires-building");   // gating
-  await store.setStage("o/r#issue#1", "building", "G1 pass");
-  const ok = await h.postWorkDeliver({ key: "o/r#issue#1", note: "手工确认" });
-  assert.equal(ok.ok, true);
-  assert.equal(store.getCandidate("o/r#issue#1").gates.G2.decision, "pass");
-  assert.equal(store.getCandidate("o/r#issue#1").gates.G2.via, "workbench-ui");
-  assert.equal(store.getCandidate("o/r#issue#1").stage, "shipped");
-  assert.ok(store.getCandidate("o/r#issue#1").history.some((x) => x.event === "work-session.delivered"));
-  // shipped 后再交付 → 409
-  assert.equal((await h.postWorkDeliver({ key: "o/r#issue#1" })).error, "deliver-requires-building");
-});
 
 test("postTriage confidence 透传 + 缺失率日志（P2 Task 8）", async () => {
   const store = openStore(); seed(store); seed(store, 2);
@@ -1466,4 +1460,12 @@ test("putSettings noticeLang：null / zh-CN / en 接受，其它拒绝", async (
   assert.equal((await wsSettings(h, { noticeLang: "fr" })).error, "invalid settings");
   assert.equal((await wsSettings(h, { noticeLang: "" })).error, "invalid settings");
   assert.equal(store.getSettings().noticeLang, null, "被拒的写不落盘");
+});
+
+test("postStage 拒绝 shipped（D67：交付只能由 PR 证明，手动阶段不许写 shipped）", async () => {
+  const store = openStore(); login(store); seed(store, 1);
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
+  const r = await h.postStage({ key: "o/r#issue#1", stage: "shipped", note: "" });
+  assert.equal(r.error, "invalid stage");
+  assert.equal(store.getCandidate("o/r#issue#1").stage, "inbox", "阶段没动");
 });

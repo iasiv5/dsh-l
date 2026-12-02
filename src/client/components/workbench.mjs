@@ -184,6 +184,33 @@ const CSS = [
   ".degradedBanner.is-limited{border-color:color-mix(in srgb,#d29922 40%,transparent);background:color-mix(in srgb,#d29922 10%,canvas)}",
   ".bannerAct{border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:7px;background:transparent;color:inherit;font-size:12.5px;padding:4px 10px;cursor:pointer}",
   ".bannerAct:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
+  // ── 设置面板（design-v2 §22 D72）：一屏一组折叠；标签列 + 控件列；箭头用边框画，不用字符 ──
+  ".settingsoverlay{position:absolute;inset:0;z-index:70;display:flex;align-items:flex-start;justify-content:center;padding:10vh 12px 12px;overflow:auto;background:color-mix(in srgb,canvas 55%,transparent)}",
+  ".settings,.settings *{box-sizing:border-box}",
+  ".settings{width:min(440px,100%);max-height:84vh;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:20px 20px 16px;border-radius:14px;background:canvas;color:canvastext;border:1px solid color-mix(in srgb,currentColor 12%,transparent);box-shadow:0 32px 64px -24px rgb(0 0 0/.4),0 4px 16px rgb(0 0 0/.14)}",
+  ".settings:focus-visible{outline:none}",
+  ".settings h3{margin:0;font-size:16px}",
+  ".setgroup{display:flex;flex-direction:column;gap:10px}",
+  ".setgroup>h4,.settings summary{font-size:12px;font-weight:600;letter-spacing:.02em;margin:0;color:color-mix(in srgb,currentColor 72%,transparent)}",
+  ".settings details{border-top:1px solid color-mix(in srgb,currentColor 10%,transparent)}",
+  ".settings summary{cursor:pointer;padding:12px 0;list-style:none;display:flex;align-items:center;gap:8px}",
+  ".settings summary::-webkit-details-marker{display:none}",
+  ".settings summary::before{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 0 1.5px 1.5px;transform:rotate(-45deg);transition:transform var(--dshl-dur-1) var(--dshl-ease);opacity:.7}",
+  ".settings details[open]>summary::before{transform:rotate(45deg)}",
+  "@media (prefers-reduced-motion:reduce){.settings summary::before{transition:none}}",
+  ".setrow{display:grid;grid-template-columns:88px minmax(0,1fr);column-gap:12px;row-gap:4px;align-items:center}",
+  ".setrow>label{font-size:13px}",
+  ".settings select,.settings input[type=url]{width:100%;min-height:36px;padding:4px 10px;border-radius:8px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:color-mix(in srgb,currentColor 3%,canvas);color:inherit}",
+  ".settings select:focus-visible,.settings input:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
+  ".setsub,.sethint{font-size:12px;line-height:1.5;color:color-mix(in srgb,currentColor 68%,transparent);margin:0}",
+  ".sethint{grid-column:2}",
+  ".feishurow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}",
+  ".feishumsg{font-size:12px;color:color-mix(in srgb,currentColor 68%,transparent)}",
+  ".settingserr{font-size:12px;display:none;color:color-mix(in srgb,#d1242f 85%,currentColor)}",
+  ".settings .save{height:40px;border:none;border-radius:8px;background:canvastext;color:canvas;font-weight:600;cursor:pointer}",
+  ".settings .save:hover:not(:disabled){background:color-mix(in srgb,canvastext 84%,canvas)}",
+  ".settings .save:disabled{opacity:.6}",
+  ".settings .save:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 70%,transparent);outline-offset:2px}",
   // ── 窄屏/手机自适应（≤560px 主断点；≤380px 二级收紧）：冗余 padding 收敛、卡头换行、双方法竖排 ──
   ".credHead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}",
   ".credWho{flex:1 1 160px;min-width:0}",
@@ -487,12 +514,18 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
       const vMs = credS6.verifiedAt ? Date.parse(credS6.verifiedAt) : NaN;
       if (authInfo?.gates?.credentialOk && Number.isFinite(vMs) && Date.now() - vMs > VERIFY_TTL_MS && Date.now() - compactVerifiedAt > VERIFY_TTL_MS) {
         compactVerifiedAt = Date.now();
-        api.verifyCredential().then(() => view.reload()).catch(() => {});
+        api.verifyCredential(true).then(() => view.reload()).catch(() => {});   // 静默校验不落盘
       }
     }
+    // D71：凭据健康时什么都不挂——页头「已连接」就是状态；不健康 / 限流 / 设备流进行中才出紧凑卡。
+    const credNow = authInfo?.credential ?? {};
+    const limitedNow = credNow.rateLimitedUntil && new Date(credNow.rateLimitedUntil) > new Date();
+    const deviceBusy = ["pending", "authorizing"].includes(authInfo?.device?.phase);
     credMount = el("div");
-    intake.append(credMount);
-    renderConnectionCard(credMount, { t, status: authInfo, mode: "compact", on: compactOn });
+    if (authInfo?.gates?.credentialOk !== true || limitedNow || deviceBusy) {
+      intake.append(credMount);
+      renderConnectionCard(credMount, { t, status: authInfo, mode: "compact", on: compactOn });
+    }
     const intakeChips = el("div", "chips");
     const watchRepos = state?.watch?.repos ?? [];
     const perRepo = state?.snapshots?.perRepo ?? {};
@@ -508,7 +541,7 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
     intake.append(intakeChips);
     // 板块二：分诊与拍板 —— 工作流条 + 过滤条 + 阶段分组列表。
     const triage = el("section", "triage");
-    triage.append(el("h3", null, t("sections.triage")));
+    // 清单不需要节标题（D1 只有一个视图；§22 旧话「分诊与拍板」随之撤）
     triage.append(bar);
     // P1-7 批量栏（B4 收尾语义）：全成 → 清勾选 + reload；部分失败 → 不 reload、汇总 notice、失败键保留勾选
     if (selectedKeys.size > 0) {
