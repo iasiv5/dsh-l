@@ -7,3 +7,4 @@
 3. 评审时读 `CODING_STANDARDS.md`（Shadow DOM 事件重定向 / 注入句柄命名两条判例规则）
 
 仓约：零运行时依赖（devDeps 仅 esbuild）；UI 改动先 `npm run build` 再全量 `npm test`；提交前显式退出码双 0；`lib/client.js` + `lib/host.js` 随源码同 commit 入库。pre-commit 钩子跑全量测试（hooksPath 已配 `.githooks`，换机 clone 后重跑 `git config core.hooksPath .githooks`）。
+- 计划纪律（2026-12-03 对抗评审共识）：实施计划单一主题、每任务带红绿验证（范本 `docs/plans/2026-12-02-runner-recovery-implementation-plan.md`），行数不设硬上限，一律经 writing-plans 产出；治理冻结——第一张草稿 PR 被合并前不新增治理文档与 ADR。
