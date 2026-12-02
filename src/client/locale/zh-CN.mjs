@@ -177,7 +177,7 @@ export const zhCN = {
   feishu: { url: "飞书 Webhook URL", save: "保存地址", saveOk: "Webhook 已保存", test: "发一条试试", testOk: "测试消息已发送", testFail: "测试发送失败" },
   badge: { pending: "待确认 ({n})" },
   delivery: { pending: "待合并", merged: "已合并", closed: "已关闭" },
-  notices: { doneWait: "它做完了，等你过目：{title}", stopped: "它停了：{reason}" },
+  notices: { reviewReady: "草稿 PR #{pr} 开好了，等你看一眼：{title}", itFailed: "它没做成（{reason}）：{title}" },
 
   read: { doing: "正在读 {n} 条…", failed: "它没读成，稍后再试", retry: "重试", more: "再读 10 条" },
   it: { do: "它做", started: "它开始做了，等草稿 PR", noci: "这个仓没有 CI，改完没人验，草稿直接等你", truth: { title: "放手给它之前，先说实话", l1: "它只在一份托管克隆里改文件，不在你电脑上运行任何东西。", l2: "改完它会自己开一张草稿 PR——别人看得到，署名是你。", l3: "CI 替它验证；合并永远由你决定。", ok: "知道了" } },

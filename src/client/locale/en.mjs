@@ -177,7 +177,7 @@ export const en = {
   feishu: { url: "Feishu webhook URL", save: "Save address", saveOk: "Webhook saved", test: "Send a test", testOk: "Test message sent", testFail: "Test send failed" },
   badge: { pending: "Pending ({n})" },
   delivery: { pending: "Awaiting merge", merged: "Merged", closed: "Closed" },
-  notices: { doneWait: "It finished and waits for you: {title}", stopped: "It stopped: {reason}" },
+  notices: { reviewReady: "Draft PR #{pr} is ready for your eyes: {title}", itFailed: "It didn't make it ({reason}): {title}" },
 
   read: { doing: "Reading {n}…", failed: "It couldn't read them — try again later", retry: "Retry", more: "Read 10 more" },
   it: { do: "It does it", started: "It has started — waiting for the draft PR", noci: "This repo has no CI — nothing will verify it; the draft waits for you", truth: { title: "Honest words before you let go", l1: "It only edits files inside a managed clone; it runs nothing on your machine.", l2: "When done it opens a draft PR — public, authored as you.", l3: "CI verifies it; merging is always your call.", ok: "Got it" } },

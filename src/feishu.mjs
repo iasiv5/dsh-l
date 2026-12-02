@@ -6,13 +6,20 @@ import { zhCN } from "./client/locale/zh-CN.mjs";
 import { en } from "./client/locale/en.mjs";
 const TABLES = { "zh-CN": zhCN, en };
 
+// 通知只响两种（§23 D42 修订）：review-ready「草稿 PR 开好了等你看」/ it-failed「它没做成」。
+// 文案进词典（notices.reviewReady / notices.itFailed），语言取 settings.noticeLang。
 export function formatNotice(evt, lang = "zh-CN") {
   const dict = TABLES[lang] ?? TABLES["zh-CN"];
   const fill = (tpl, vars) => Object.entries(vars ?? {}).reduce((s, [k, v]) => s.split("{" + k + "}").join(v), tpl);
-  if (evt?.type === "gate") return fill(dict.notices.doneWait, { title: String(evt.title ?? evt.key ?? "") });
+  if (evt?.type === "review-ready") return fill(dict.notices.reviewReady, { title: String(evt.title ?? evt.key ?? ""), pr: evt.prNumber ?? "?" });
+  if (evt?.type === "it-failed") {
+    const code = String(evt?.reason ?? "");
+    const reason = dict.errors.codes[code] ?? dict.errors.generic;
+    return fill(dict.notices.itFailed, { title: String(evt.title ?? evt.key ?? ""), reason });
+  }
   const code = String(evt?.error ?? "");
   const reason = dict.errors.codes[code] ?? dict.errors.generic;
-  return fill(dict.notices.stopped, { reason });
+  return fill(dict.notices.itFailed, { title: String(evt?.title ?? evt?.key ?? ""), reason });
 }
 
 export function makeFeishu({ fetch: f = globalThis.fetch, getWebhook } = {}) {
