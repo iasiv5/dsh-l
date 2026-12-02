@@ -672,6 +672,7 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
           // 「等你定」的展开区要用的（A1 第二批）：档位与目录记忆、执行目录前缀、监看仓清单（判重名）、开工与换目录两个钩子。
           settings: state?.settings ?? {}, paths: state?.paths ?? {}, repos: state?.watch?.repos ?? [],
           startWork: extend?.startWork, pickDir: extend?.pickDir,
+          showTruthScreen: extend?.showTruthScreen,   // §23 D80：实话屏（「它做」首次一次性知情确认）
           nowMs: Date.now(),
         }),
         decorate: (rowEl, item) => decorateNextRow(rowEl, item, { t, view, api: a, nowMs: Date.now(), announce }),

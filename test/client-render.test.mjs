@@ -2609,7 +2609,7 @@ test("焦点与朗读区（design-v2 §21 补充 A-7）：朗读区常驻（aria
 test("朗读区逐动作（design-v2 §21 补充 A-7；D44）：每个动作读出各自的句子，播报在重绘之后；reload:false 的先放着 / 不做 / 记下也播报；三处「取消执行」都读同一句；发版标记自己也播报", async () => {
   const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
   const said = []; const order = [];
-  const mkApi = (over = {}) => ({ runGate: async () => {}, runCancel: async () => {}, runRetry: async () => {}, workEnd: async () => {}, stage: async () => {}, override: async () => {}, runStart: async () => ({ runId: "r" }), putSettings: async () => {}, releaseConfirm: async () => {}, ...over });
+  const mkApi = (over = {}) => ({ runCancel: async () => {}, runRetry: async () => {}, runStart: async () => ({ runId: "r" }), stage: async () => {}, override: async () => {}, workEnd: async () => {}, verifyCredential: async () => {}, ...over });
   const mkView = () => ({ reload: async () => { order.push("reload"); } });
   const mkAnnounce = () => (m) => { order.push("announce:" + m); said.push(m); };
   const ctx = (api, extra = {}) => ({ t, lang: "zh-CN", api, runs: [], templates: [], nowMs: Date.now(), view: mkView(), announce: mkAnnounce(), settings: { autonomy: "ask" }, paths: {}, repos: [], startWork: async () => ({ ok: true, sessionId: "s", reused: false }), ...extra });

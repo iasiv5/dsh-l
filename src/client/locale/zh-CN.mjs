@@ -187,8 +187,7 @@ export const zhCN = {
     fail: { retry: "再试一次", retryLater: "晚点再试", mine: "我来做", drop: "不要了", dropped: "已不要了 · 撤销", continue: "继续", scriptOther: "它有一步没跑过：{node}" },
     stopped: { row: "被全停了：另一条活想做不被允许的事" },
 
-    progress: "正在做：{nodes}", stop: "让它停下", openTalk: "打开对话", openedAgo: "上次打开 {t}", wontDo: "不做了", released: "已发版",
-    say: { prefix: "它说", start: "该做", hold: "先放着", close: "不用做", high: "真问题", medium: "拿不准", lowIssue: "像是假的", lowPr: "有问题", urgent: "很急", normal: "一般", canWait: "不急", waiting: "等对方回复", unread: "它还没读", replied: "有新回复了" },
+    progress: "正在做：{nodes}", stop: "让它停下", openTalk: "打开对话", openedAgo: "上次打开 {t}", wontDo: "不做了",    say: { prefix: "它说", start: "该做", hold: "先放着", close: "不用做", high: "真问题", medium: "拿不准", lowIssue: "像是假的", lowPr: "有问题", urgent: "很急", normal: "一般", canWait: "不急", waiting: "等对方回复", unread: "它还没读", replied: "有新回复了" },
     card: { viewOrigin: "在 GitHub 上看原帖", history: "查看历史", holdBtn: "先放着", dropBtn: "不做", held: "已先放着", dropped: "已定为不做", undo: "撤销", why: "为什么？", whyPlaceholder: "可选。留一句，帮它下次判得准", noteWhy: "记下", noted: "记下了", lastReject: "你上次说要改：{note}", howTested: "它自己跑的测试：{result}", testPassed: "通过", testFailed: "没通过", testOutput: "测试输出", changedFiles: "改动清单", gateEffect: "推送后改动会上 GitHub，合并还是你来。" },
     start: { go: "开始", started: "已开工，对话在侧栏打开" },
     dir: { managed: "在一份托管克隆里改", local: "在本地默认检出里改", in: "在你的 {name} 里改 ›", change: "换个目录", unset: "还没选目录", unsetNote: "点一下选一个；不选的话，点「开始」时会请你选", gone: "目录找不到了", goneNote: "重新选一个；不管它的话，点「开始」时会再请你选" },

@@ -27,6 +27,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
   async function agentTurn(run, c, dir, body, round, ciLog) {
     const sessionId = "dsh-l:it:" + run.id + ":r" + round;
     const handle = await world.createAgent(sessionId, { cwd: dir, allow: AGENT_TOOLS, model: null });
+    world.attach?.(sessionId);   // R2-Ⅳ：attach 用会话号（工作区挂接），不是 run.id
     const prompt = buildPrompt(c, body, round, ciLog);
     const last = await driveAgent(world, sessionId, handle, world.userMessage(prompt));
     return String(last ?? "").trim();
@@ -132,8 +133,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     const branch = "dsh-l/issue-" + c.number;
     const run = store.startAttempt({ key, repo: c.repo, branch });
     store.setStage(key, "building", "它做");
-    world.attach?.(run.id);
-    drive(run, c).catch(() => {});   // drive 内已落败留痕；这里兜底防未捕获
+    drive(run, c).catch(() => {});   // fire-and-forget：HTTP 不等 drive 全程（R2-Ⅰ 同源）
     return { run };
   }
 
@@ -211,7 +211,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     }
   }
 
-  async function resume(runId) {   // D84 断点续跑：复用分支与 PR
+  function resume(runId) {   // D84 断点续跑：复用分支与 PR；fire-and-forget（R2-Ⅰ：HTTP 不等 drive 全程）
     const run = getRunById(runId);
     if (!run) throw Object.assign(new Error("run not found"), { status: 404 });
     if (run.status !== "failed") throw Object.assign(new Error("only failed runs resume"), { status: 409 });
@@ -219,7 +219,8 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     if (listBuilding() >= concurrencyOf()) throw Object.assign(new Error("concurrency cap"), { status: 429, code: "concurrency" });
     store.patchRun(runId, { status: "building" });
     store.setStage(run.key, "building", "再试一次");
-    return drive(run, store.getCandidate(run.key), true);
+    drive(run, store.getCandidate(run.key), true).catch(() => {});
+    return { run };
   }
 
   async function stop(runId, { reason = "user", final = "held" } = {}) {   // D82 + R1-2 终态参数：held=停下 / closed=不要了（可撤销）

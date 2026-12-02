@@ -115,7 +115,6 @@ function renderSessionDetail(detail, item, ctx) {
 
 DETAIL_RENDERERS.session = renderSessionDetail;
 
-// ── 做完了行上的发版标记 ──
 // 「确认已发版」不再是一张卡：已交付且还没确认发版的行，行尾一枚可点的标记，点了走 /dsh-l/release/confirm（路由不变）；
 // 已确认的换成一枚不可点的「已发版」。行是折叠的、没有展开区可放错误行，所以失败把人话写回标记本身。
 

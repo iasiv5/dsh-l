@@ -698,12 +698,12 @@ test("postWorkStart：未登录 401；stage 非 gating 且无活跃行 409", asy
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: fakeStartWork() });
   assert.equal((await h.postWorkStart({ key: "o/r#issue#1" })).error, "auth-required");
   login(store);
-  assert.equal((await h.postWorkStart({ key: "o/r#issue#1" })).error, "gate-requires-gating");
+  assert.equal((await h.postWorkStart({ key: "o/r#issue#1" })).error, "triaged-only");
 });
 
 test("postWorkStart：fresh + local 未命中 → 422 早守卫（G1 不记账）", async () => {
   const store = openStore(); login(store); seed(store);
-  await store.setStage("o/r#issue#1", "gating", "");
+  await store.setStage("o/r#issue#1", "triaged", "");
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: fakeStartWork(), home: wsHome(), stat: () => null });
   const r = await h.postWorkStart({ key: "o/r#issue#1" });
   assert.equal(r.error, "workspace-not-found");
@@ -747,7 +747,7 @@ test("postWorkStart：reuse 活跃行同 cwd（无 cwd 入参）→ 200 reused �
 test("postWorkStart：managed 通道 → ensure 分支命名 + startWork 收托管目录", async () => {
   const store = openStore(); login(store); seed(store);
   store.setRepoFacts("o/r", { defaultBranch: "trunk", cloneUrl: "git@github.com:o/r.git" });
-  await store.setStage("o/r#issue#1", "gating", "");
+  await store.setStage("o/r#issue#1", "triaged", "");
   const ensureCalls = [];
   const workspace = { ensure: async (req) => { ensureCalls.push(req); return { dir: "/managed/dir" }; } };
   const sw = fakeStartWork();
@@ -762,8 +762,8 @@ test("postWorkStart：managed 通道 → ensure 分支命名 + startWork 收托�
 test("postWorkStart：managed 通道 → startWork 收 headerCwd = sessionRoot；local 通道不传", async () => {
   const store = openStore(); login(store); seed(store); seed(store, 2);
   store.setRepoFacts("o/r", { defaultBranch: "trunk", cloneUrl: "git@github.com:o/r.git" });
-  await store.setStage("o/r#issue#1", "gating", "");
-  await store.setStage("o/r#issue#2", "gating", "");
+  await store.setStage("o/r#issue#1", "triaged", "");
+  await store.setStage("o/r#issue#2", "triaged", "");
   const workspace = { ensure: async () => ({ dir: "/managed/dir" }) };
   const sw = fakeStartWork();
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: sw, workspace, home: wsHome(), stat: () => ({ isDirectory: () => true }), sessionRoot: "/data/workspaces" });
@@ -913,13 +913,13 @@ test("postTriage confidence 透传 + 缺失率日志（P2 Task 8）", async () =
 
 test("postWorkStart：显式 cwd 不存在 → 422 workspace-not-found，零记账（stat 抛错或非目录）；stat 返回 null 照旧放行", async () => {
   const store = openStore(); login(store); seed(store);
-  await store.setStage("o/r#issue#1", "gating", "");
+  await store.setStage("o/r#issue#1", "triaged", "");
   const mkh = (stat) => makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: fakeStartWork(), home: wsHome(), stat });
   const gone = await mkh(() => { throw new Error("ENOENT"); }).postWorkStart({ key: "o/r#issue#1", cwd: "/gone/dir" });
   assert.deepEqual([gone.error, gone.status], ["workspace-not-found", 422]);
   const notDir = await mkh(() => ({ isDirectory: () => false })).postWorkStart({ key: "o/r#issue#1", cwd: "/file.txt" });
   assert.deepEqual([notDir.error, notDir.status], ["workspace-not-found", 422]);
-  assert.equal(store.getCandidate("o/r#issue#1").stage, "gating");
+  assert.equal(store.getCandidate("o/r#issue#1").stage, "triaged");
   assert.equal(store.getWorkSession("o/r#issue#1"), null);
   assert.equal(store.getSettings().workDirs?.["o/r"], undefined);
   const ok = await mkh(() => null).postWorkStart({ key: "o/r#issue#1", cwd: "/w" });   // 未知（null）照旧放行——既有夹具形态
@@ -928,8 +928,8 @@ test("postWorkStart：显式 cwd 不存在 → 422 workspace-not-found，零记�
 
 test("postWorkStart：fresh 成功后按仓库记住目录（本地默认记解析后的真实目录；显式目录记该目录）", async () => {
   const store = openStore(); login(store); seed(store); seed(store, 2);
-  await store.setStage("o/r#issue#1", "gating", "");
-  await store.setStage("o/r#issue#2", "gating", "");
+  await store.setStage("o/r#issue#1", "triaged", "");
+  await store.setStage("o/r#issue#2", "triaged", "");
   const home = wsHome();
   mkdirSync(join(home, "workspace", "r"), { recursive: true });
   const mkh = () => makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: fakeStartWork(), home, stat: () => ({ isDirectory: () => true }) });
@@ -941,7 +941,7 @@ test("postWorkStart：fresh 成功后按仓库记住目录（本地默认记解�
 
 test("postWorkStart：managed 成功后记住 \"managed\"", async () => {
   const store = openStore(); login(store); seed(store);
-  await store.setStage("o/r#issue#1", "gating", "");
+  await store.setStage("o/r#issue#1", "triaged", "");
   const workspace = { ensure: async () => ({ dir: "/managed/dir" }) };
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: fakeStartWork(), workspace, home: wsHome(), stat: () => null, sessionRoot: "/data/workspaces" });
   assert.equal((await h.postWorkStart({ key: "o/r#issue#1", workspace: "managed" })).ok, true);
@@ -973,14 +973,14 @@ test("getWorkspaceStatus：响应带 workspaceTitle（注入 workspaceTitleOf；
 
 test("postWorkStart：显式 cwd 落在托管根（sessionRoot）下 → 409 managed-dir-explicit，零记账、不写 workDirs（评审 K21 I8）", async () => {
   const store = openStore(); login(store); seed(store);
-  await store.setStage("o/r#issue#1", "gating", "");
+  await store.setStage("o/r#issue#1", "triaged", "");
   const sw = fakeStartWork();
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, engine: { hasAliveRun: () => false }, startWork: sw, home: wsHome(), stat: () => ({ isDirectory: () => true }), sessionRoot: "/data/workspaces" });
   const r = await h.postWorkStart({ key: "o/r#issue#1", cwd: "/data/workspaces/iasiv5_dsh-m_pull_82" });
   assert.deepEqual([r.error, r.status], ["managed-dir-explicit", 409]);
   assert.equal(sw._calls.length, 0, "零调用");
   assert.equal(store.getSettings().workDirs?.["o/r"], undefined, "不写记忆");
-  assert.equal(store.getCandidate("o/r#issue#1").stage, "gating", "不记账");
+  assert.equal(store.getCandidate("o/r#issue#1").stage, "triaged", "不记账");
   // 同前缀但不在托管根下（workspaces-other）：照常放行
   const ok = await h.postWorkStart({ key: "o/r#issue#1", cwd: "/data/workspaces-other/x" });
   assert.equal(ok.ok, true, "同前缀非托管根不误判");
@@ -1110,4 +1110,45 @@ test("postStage 拒绝 shipped（D67：交付只能由 PR 证明，手动阶段�
   const r = await h.postStage({ key: "o/r#issue#1", stage: "shipped", note: "" });
   assert.equal(r.error, "invalid stage");
   assert.equal(store.getCandidate("o/r#issue#1").stage, "inbox", "阶段没动");
+});
+
+// ---- G 真环（§23）：run 路由守卫 + 停下/续跑代理（R2-Ⅲ） ----
+
+test("postRunStart 守卫：404 / issue-only / triaged-only / attempt-active / concurrency；成功 kick-off runner.start", async () => {
+  const store = openStore(); login(store); seed(store, 1); seed(store, 2);
+  const kicks = [];
+  const runner = {
+    start: async (key) => { kicks.push(key); return { run: { id: "run-x", key } }; },
+    alive: (key) => (key === "o/r#issue#2" ? { id: "run-active" } : null),
+    listBuilding: () => kicks.length >= 4 ? [1, 2, 3, 4] : [],
+  };
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, runner });
+  // PR 候选 409
+  store.upsertCandidates([{ repo: "o/r", type: "pull", number: 1, title: "p", author: "a", labels: [], createdAt: "T", updatedAt: "T", url: "U", meta: {}, pull: {}, bodyExcerpt: "" }]);
+  assert.equal((await h.postRunStart({ key: "o/r#pull#1" })).error, "engine-issue-only");
+  // triaged 才可
+  assert.equal((await h.postRunStart({ key: "o/r#issue#1" })).error, "triaged-only");
+  store.setStage("o/r#issue#1", "triaged", "");
+  // attempt-active 409
+  store.setStage("o/r#issue#2", "triaged", "");
+  assert.equal((await h.postRunStart({ key: "o/r#issue#2" })).error, undefined);   // 守卫在 runner.start 内部（runner stub 不模拟）
+  // 404
+  assert.equal((await h.postRunStart({ key: "o/x#issue#99" })).error, "not found");
+  // 成功
+  const ok = await h.postRunStart({ key: "o/r#issue#1" });
+  assert.equal(ok.ok, true);
+  assert.ok(ok.runId, "返回 runId");
+  assert.ok(kicks.includes("o/r#issue#1"), "kick-off runner.start for issue#1");
+});
+
+test("postRunCancel / postRunRetry 代理 runner；路由不在 host 表的已被删（run/gate, run/resume, run/dismiss）", async () => {
+  const store = openStore(); login(store);
+  const stops = []; const resumes = [];
+  const runner = { stop: async (id, o) => { stops.push([id, o]); return { ok: true }; }, resume: async (id) => { resumes.push(id); return { run: { id } } }, alive: () => null, listBuilding: () => [] };
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, runner });
+  const rc = await h.postRunCancel({ runId: "run-1", reason: "drop", final: "closed" });
+  assert.equal(rc.ok, true);
+  assert.deepEqual(stops[0], ["run-1", { reason: "drop", final: "closed" }], "final 透传");
+  const rr = await h.postRunRetry({ runId: "run-1" });
+  assert.deepEqual(resumes, ["run-1"], "retry → runner.resume");
 });

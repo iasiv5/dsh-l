@@ -299,7 +299,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
             merged.push(...issues, ...pullsKept);
             perRepo[repo] = { issues: issues.length, pulls: pulls.length, fetchedAt: now().toISOString(), error: null };
             // 仓库事实（任务包 repo 块）：失败不影响摄取本体，保留旧事实。
-            try { store.setRepoFacts(repo, await provider.getRepo({ repo, token: tk, fetch })); } catch {}
+            try { const oldFacts = store.getRepoFacts(repo) ?? {}; const repoInfo = await provider.getRepo({ repo, token: tk, fetch }); store.setRepoFacts(repo, { ...oldFacts, ...repoInfo }); } catch {}   // R4-Ⅰ：摊旧值，不丢 workflows 缓存
             // 上游回收只对摄取成功的仓执行（失败仓的 open 集合未知，回收会误伤）。
             const liveKeys = [...issues, ...pulls].map((c) => candidateKey(c.repo, c.type, c.number));
             const s = store.sweepUpstream(repo, liveKeys);
@@ -413,7 +413,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
     // ---- 开工会话（GLOSSARY「开工会话」）：G1 双出口之二「我来开」。守卫序（架构快照 1-7）：
     // auth → 404 → 活跃行复用快路径（零记账零 startWork）→ cwd 冲突 409 → another 需 G1 pass →
     // 引擎互斥（fresh 恒查；another 仅 managed——托管目录与引擎 run 共享 dirOf(key) 同树，R3-1）→
-    // fresh stage 守卫 → 工作区解析（422/502 早守卫先于记账）→ fresh 记账（setGate+setStage）→
+    // fresh stage 守卫 → 工作区解析（422/502 早守卫先于记账）→ fresh 记账（setStage）→
     // startWork 创建事务（create→send→索引；send 失败回滚，评审 R1-3）。
     async postWorkStart(body) {
       if (!startWork) return fail("work-not-wired", 503);
@@ -432,7 +432,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
         return { ok: true, sessionId: active.sessionId, reused: true, taskPackage: null };
       }
       if (active && !another && cwdIn && cwdIn !== active.cwd) return fail("work-cwd-conflict", 409);
-      if (!another && !["gating", "triaged"].includes(c.stage)) return fail("gate-requires-gating", 409);   // 收敛 M2 Task 11：已分诊可直接开工
+      if (!another && !["triaged", "held"].includes(c.stage)) return fail("triaged-only", 409);   // D78：held 重开走开始（先撤销回 triaged）；gating 已退役
       const itBusy = runner?.alive ? runner.alive(key) : false;
       if (itBusy && (!another || managed)) return fail("run-already-active", 409);   // R3-1：托管目录与它做 run 共享 dirOf 同树
       // 收敛 M2 Task 13：显式目录存在性早守卫（零记账）——stat 抛错＝不存在；返回对象但非目录＝拒绝；返回 null＝未知，照旧放行。
@@ -535,7 +535,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
 
 
     // ---- Task 11：会话板块聚合（work 行含另开历史 ∪ run 行）。run 行 sessionId = currentNodeIds 序
-    // 首个 nodeStates[].sessionId 非空（Task 10 落库）；全空/缺 currentNodeIds → null（旧行降级）。
+    // 首个 run.ci/pr 投影 非空（Task 10 落库）；全空/缺 currentNodeIds → null（旧行降级）。
     async getWorkSessions() {
       const items = [];
       for (const { key, rows } of store.listWorkSessions()) {

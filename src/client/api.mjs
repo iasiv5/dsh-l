@@ -32,7 +32,6 @@ export const api = {
   runCancel: (runId, reason = "user", final = "held") => send("dsh-l/run/cancel", { runId, reason, final }),
   runRetry: (runId) => send("dsh-l/run/retry", { runId }),
 
-  releaseConfirm: (key, note = "") => send("dsh-l/release/confirm", { key, note }),
   workStart: (key, cwd = null, another = false, lang = "zh-CN", workspace = null) => send("dsh-l/work/start", { key, cwd, another, lang, workspace: workspace ?? undefined }),
   workspaceStatus: (cwd) => get("dsh-l/work/workspace-status?cwd=" + encodeURIComponent(cwd)),
   workDefaultDir: (repo) => get("dsh-l/work/default-dir?repo=" + encodeURIComponent(repo)),

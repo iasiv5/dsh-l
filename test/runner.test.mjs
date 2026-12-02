@@ -159,6 +159,6 @@ test("runner stop/resume：hang 轮 stop → stopped；resume 失败 run 复用�
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   assert.equal(f.calls.exec.filter((c) => c.includes("pr create")).length, before, "断点续跑不再 openPr");
-  await assert.rejects(f.runner.resume("run-nope"), /run not found/);
-  await assert.rejects(h.runner.resume(hangRun.id), /only failed runs resume/, "stopped 不可续跑");
+  assert.throws(() => f.runner.resume("run-nope"), /run not found/);   // resume 改同步 throw（fire-and-forget）
+  assert.throws(() => h.runner.resume(hangRun.id), /only failed runs resume/, "stopped 不可续跑");
 });
