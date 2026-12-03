@@ -273,8 +273,9 @@ export function pickWorkspace(shadow, { t, candidate, ui = {}, status = async ()
     const pickDir = async () => {
       let cwd = null;
       try { cwd = await ui.pickDirectory?.() ?? null; } catch { cwd = null; }
-      if (!cwd) {   // 没产出目录：环境不支持（宿主无能力或静默失败）→ 本轮隐藏 + 人话，不再原地无反应重绘
+      if (!cwd) {   // 没产出目录：环境不支持（宿主无能力或静默失败）→ 本轮隐藏 + 人话 + 记忆（之后刷新/重开不再出现）
         browseDisabled = true;
+        try { localStorage.setItem("dshl-pickdir-dead", "1"); } catch {}
         note.textContent = t("work.pickUnavailable");
         note.style.display = "block";
         showMain();

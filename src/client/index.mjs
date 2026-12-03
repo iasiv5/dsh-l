@@ -57,7 +57,9 @@ export function apply(ctx) {
       const view = mountWorkbench(shadow, { getLang: lang.get, build: BUILD, extend: installActions({
         getLang: lang.get,
         openWorkSession,
-        pickDirectory: ctx.uiWorkspace?.pickDirectory ? (opts) => ctx.uiWorkspace.pickDirectory(opts) : null,   // 侧栏宿主无目录浏览能力（cordis uiWorkspace 仅 openSession）→ null，选择器隐藏该按钮（主人反馈 2026-12-03：点了没反应）
+        // 目录浏览能力探测带记忆（主人反馈 2026-12-03：死按钮点了才消失）：宿主声明有 pickDirectory 但侧栏实测无产出时，
+        // 记入 localStorage——之后刷新/重开都不再渲染该按钮；能力变化的解锁 = 清除该键或宿主真正实现。
+        pickDirectory: ctx.uiWorkspace?.pickDirectory && localStorage.getItem("dshl-pickdir-dead") !== "1" ? (opts) => ctx.uiWorkspace.pickDirectory(opts) : null,
         sessionsFeed: () => {
           try {
             const snap = ctx.sessions.list.getSnapshot();
