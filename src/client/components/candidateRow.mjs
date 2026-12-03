@@ -74,7 +74,6 @@ export function renderRow(container, candidate, t, { expanded = false, onToggle,
     const titleId = "dsh-l-rowtitle-" + String(candidate.key).replace(/[^A-Za-z0-9_-]/g, "_");
     title.id = titleId;
     detail.setAttribute("aria-labelledby", titleId);
-    if (candidate.triage?.reason) detail.append(el("p", "reason", candidate.triage.reason));
     actions?.(detail, candidate);
     container.append(detail);
   }

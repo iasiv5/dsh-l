@@ -2809,3 +2809,25 @@ test("nextRows 失败卡 P-40（直线形状）：script-failed 码翻人话；c
 });
 
 // ---- C 计划 Task 7：gate 卡三问 + 后果句 + 回显 + P-25 取节点 + P-43 长清单 + P-28 按钮（design-v2 §21 C-3/C-4/D27）----
+test("等你定展开区理由恰出现 1 次（P3 试跑实录：candidateRow:77 遗留双渲染回归）", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const { installActions } = await import("../src/client/components/actions.mjs");
+  const apiStub = {
+    state: async () => ({ auth: { account: "a", login: "a", credential: { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null } }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, paths: { workspacesDir: "/w" }, candidates: [
+      { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "T1", url: "https://github.com/o/r/issues/1", stage: "triaged", triage: { validity: "high", urgency: "P1", action: "start", reason: "XYZPROBEUNIQUE" }, currentRunId: null, history: [], meta: {} },
+    ], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "a", credential: { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null } }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+    workspaceStatus: async () => ({ exists: true, isRepo: true, dirty: false, branch: null, workspaceTitle: null }),
+  };
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub }, extend: installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api: apiStub } }) });
+  await new Promise((r) => setTimeout(r, 5));
+  click(find(shadow, (n) => n.dataset.navKey === "row-title:o/r#issue#1")[0]);   // 展开
+  await new Promise((r) => setTimeout(r, 5));
+  const reasonNodes = find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("reason"));
+  assert.equal(reasonNodes.length, 1, "理由恰渲染一次（实录：candidateRow:77 遗留双渲染）");
+  const detail = find(shadow, (n) => typeof n.className === "string" && n.className === "detail")[0];
+  assert.ok(detail && detail.textContent.includes("在 GitHub 上看原帖"), "现行路径（带原帖链接）在场");
+});
