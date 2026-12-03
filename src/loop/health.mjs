@@ -2,9 +2,11 @@
 // 口径冻结于 GLOSSARY「### 度量」（2026-12-03）。归码复用 codes.mjs（评审 Q11：不另建表）。
 import { classifyHistoryDetail } from "./codes.mjs";
 
-// 人工事件 = stage 事件的 note 段（"stage | note" 的 | 右侧）恰为以下三者之一；
+// 人工事件 = stage 事件的 note 段（"stage | note" 的 | 右侧）恰为以下四者之一；
 // 锚定整段以排除 recover() 写的系统 note「点再试一次接着来」（评审 Q18）。
-const MANUAL_NOTE = /^(再试一次|你让它停了|不要了（草稿已关）)\s*$/;
+// 第四项 = stop() 对 queued run 的出队备注（runner.mjs stop 的 queued 分支）——出队是作用于该执行的停止（GLOSSARY「无人值守完成」2026-12-03 括注）。
+// 注意：本正则与 runner.mjs 的界面文案逐字耦合（改文案须同步此处，或改结构化人工事件标记——后者属「执行状态读法」候选）。
+const MANUAL_NOTE = /^(再试一次|你让它停了|不要了（草稿已关）|已出队（并发空出来了再点）)\s*$/;
 const isManual = (c) => (c?.history ?? []).some((x) => {
   if (x?.event !== "stage") return false;
   const note = String(x?.detail ?? "").split("|").slice(1).join("|").trim();

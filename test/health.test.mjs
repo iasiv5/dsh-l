@@ -43,3 +43,9 @@ test("非 failed 的 run 不进分桶", () => {
   const h = computeLoopHealth([], [{ key: "x", status: "review", error: "cmd-timeout", history: [] }]);
   assert.deepEqual(h.buckets, {});
 });
+
+test("出队是人工事件：排队中的执行被停下出队后，之后再走到 review 也不算无人值守（GLOSSARY：停止含出队）", () => {
+  const dequeued = cand({ key: "e", delivery: { prNumber: 5 }, history: [{ event: "stage", detail: "triaged | 已出队（并发空出来了再点）" }, { event: "stage", detail: "review | 草稿 PR #5 开好，CI 绿" }] });
+  const h = computeLoopHealth([dequeued], [{ key: "e", status: "review", error: null, history: [] }]);
+  assert.equal(h.unattended, 0, "出队 = 作用于该执行的停止");
+});

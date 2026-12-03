@@ -26,7 +26,10 @@ const ghEnv = (ghBin) => ({
 //   非活跃且 mtime 超期的目录 rmSync 递归。io/execFile 全注入，测试不真实 clone。
 //   保留期口径（M2 产出评审 backlog 备注）：以目录 mtime（≈clone 时刻）起算，保守于 design §5
 //   「终态后保留 N 天」——工作区不回炉重建（mtime 只增不减），mtime 口径不会提前删除活跃工作区。
-export function makeWorkspace({ dataDir, ghBin = null, execFile, fs: io = {} } = {}) {
+export function makeWorkspace({ dataDir, ghBin = null, execFile, fs: io = {}, cmdTimeoutMs = 10 * 60_000 } = {}) {
+  // 每条外部命令都带超时上界（与 runner 的 sh() 同默认值）：clone/checkout/status 曾全裸——gh repo clone 挂死即 run 永久 building 占槽，
+  // 是 P0 防挂死验收漏掉的第三个挂死源。超时杀进程的 killed+signal 形态由 codes.classifyRunFailure 归 cmd-timeout。
+  const run = (cmd, args) => execFile(cmd, args, { env: ghEnv(ghBin), timeout: cmdTimeoutMs, killSignal: "SIGKILL" });
   const ls = io.readdirSync ?? readdirSync;
   const st = io.statSync ?? statSync;
   const rm = io.rmSync ?? rmSync;
@@ -44,16 +47,16 @@ export function makeWorkspace({ dataDir, ghBin = null, execFile, fs: io = {} } =
       if (dirExists) {
         // M6 评审 R12-i：复用路径也落分支——新 rid 起枝（溯源不断裂），同分支纯 checkout 幂等。
         if (branch) {
-          try { await execFile("git", ["-C", dir, "checkout", branch], { env: ghEnv(ghBin) }); onLog("workspace.branch-reuse", branch); }
-          catch { await execFile("git", ["-C", dir, "checkout", "-b", branch], { env: ghEnv(ghBin) }); onLog("workspace.branch-create", branch); }
+          try { await run("git", ["-C", dir, "checkout", branch]); onLog("workspace.branch-reuse", branch); }
+          catch { await run("git", ["-C", dir, "checkout", "-b", branch]); onLog("workspace.branch-create", branch); }
         }
         onLog("workspace.reuse", dir);
         return { dir, cloned: false };
       }
       mk(workspacesDir, { recursive: true });
-      await execFile(ghCmd, ["repo", "clone", repo, dir], { env: ghEnv(ghBin) });
+      await run(ghCmd, ["repo", "clone", repo, dir]);
       // M6 评审 R7：「工作区永不落默认分支」由构造保证——clone 后即起本轮工作分支。
-      if (branch) { await execFile("git", ["-C", dir, "checkout", "-b", branch], { env: ghEnv(ghBin) }); onLog("workspace.branch-create", branch); }
+      if (branch) { await run("git", ["-C", dir, "checkout", "-b", branch]); onLog("workspace.branch-create", branch); }
       onLog("workspace.cloned", dir);
       return { dir, cloned: true };
     },
@@ -62,9 +65,9 @@ export function makeWorkspace({ dataDir, ghBin = null, execFile, fs: io = {} } =
       const skipped = [];   // M6 评审 R6-A/D5：脏检查跳过目录（防丢工作——未提交/未推送/命令失败 fail-closed）
       const isDirty = async (dir) => {
         try {
-          const porcelain = await execFile("git", ["-C", dir, "status", "--porcelain"], { env: ghEnv(ghBin) });
+          const porcelain = await run("git", ["-C", dir, "status", "--porcelain"]);
           if (String(porcelain.stdout ?? "").trim()) return true;
-          const ahead = await execFile("git", ["-C", dir, "rev-list", "--count", "HEAD", "--not", "--remotes"], { env: ghEnv(ghBin) });
+          const ahead = await run("git", ["-C", dir, "rev-list", "--count", "HEAD", "--not", "--remotes"]);
           return String(ahead.stdout ?? "").trim() !== "0";
         } catch { return true; }   // fail-closed：git 不可用即视为脏，保守跳过
       };

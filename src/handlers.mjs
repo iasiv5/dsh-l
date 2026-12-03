@@ -3,7 +3,7 @@ import { scopesOk } from "./github.mjs";   // scope 规则单一来源（纯函�
 // runs 摘要（G 直线形状，§23 D89）：R3-5——按新形状投影，不再读节点式字段。
 function summarizeRun(r) {
   if (!r) return null;
-  return { id: r.id, key: r.key, status: r.status, rounds: r.rounds ?? 0, pr: r.pr ?? null, ci: r.ci ?? null, startedAt: r.startedAt ?? null, history: (r.history ?? []).slice(-8) };
+  return { id: r.id, key: r.key, status: r.status, error: r.error ?? null, rounds: r.rounds ?? 0, pr: r.pr ?? null, ci: r.ci ?? null, startedAt: r.startedAt ?? null, history: (r.history ?? []).slice(-8) };   // error：失败卡的人话/额度分支/「更多」都读它（白名单曾漏列——P0 归码到不了界面）
 }
 import { resolveLocalWorkspace } from "./worksession.mjs";
 import { computeLoopHealth } from "./loop/health.mjs";

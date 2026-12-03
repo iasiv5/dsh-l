@@ -1075,6 +1075,17 @@ test("getState 携带 health：交付数/无人值守/分桶（P0 Task 11）", a
   assert.ok(out.health.buckets && typeof out.health.buckets === "object");
 });
 
+test("getState 的 runs 投影携带 error（失败卡的人话行 / 额度分支 / 上下文超限守卫 / 「更多」全靠它；白名单曾漏列，P0 归码到不了界面）", async () => {
+  const store = openStore(); login(store); seed(store);
+  const run = store.startAttempt({ key: "o/r#issue#1", repo: "o/r", branch: "dsh-l/issue-1" });
+  store.patchRun(run.id, { status: "failed", error: "model-quota" });
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
+  const out = await h.getState();
+  const got = out.runs.find((r) => r.id === run.id);
+  assert.ok(got, "run 在投影里");
+  assert.equal(got.error, "model-quota", "error 随投影下发（null 时亦显式为 null）");
+});
+
 test("putSettings autonomy：null / me / ask 接受、其它拒绝；state 里带出来（design-v2 §21 D20、D22：这一批只有这三个值）", async () => {
   const store = openStore(); login(store);
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });

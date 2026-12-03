@@ -290,7 +290,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
       .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
     const prevFail = prior ? [prior.error ?? "runner-error", (prior.history ?? []).filter((x) => x.event === "runner-error").at(-1)?.detail ?? ""].filter(Boolean).join(": ").slice(0, 300) : null;
     store.patchRun(runId, { status: full ? "queued" : "building" });
-    store.setStage(run.key, "building", full ? "再试一次（排队中）" : "再试一次");
+    store.setStage(run.key, "building", "再试一次");   // 备注不带括注：health 的「人工事件」判据整段匹配本文案；排队态由 run.status=queued 呈现（排队中一句）
     const resumedDrive = () => drive(run, store.getCandidate(run.key), true, "agent", null, false, prevFail).catch(() => {}).finally(promote);
     if (full) promote(); else resumedDrive();
     return { run };

@@ -385,6 +385,8 @@ test("resume 撞并发满 → 入队 queued → 槽释放晋升续跑（议题�
   f.store.patchRun(fr.id, { status: "failed", error: "ci-exhausted", rounds: 2, ci: { state: "failure", log: "ci-log-boom" }, history: [{ event: "runner-error", detail: "boom-回喂标记" }] });
   f.runner.resume(fr.id);   // 撞并发满
   assert.equal(f.store.getRun(fr.id).status, "queued", "resume 撞满入队（裁决②，不再 429）");
+  const note = String(f.store.cands["o/r#issue#3"].history.at(-1).detail).split("|").slice(1).join("|").trim();
+  assert.equal(note, "再试一次", "入队续跑的阶段备注恰为「再试一次」——health 的人工事件判据整段匹配，带括注会让排队续跑漏计人工、无人值守完成多算（2026-12-03 议题二引入）");
   const sents = () => f.log.filter((x) => x[0] === "sent").map((x) => x[1]);
   const sentBefore = sents().length;
   await f.runner.stop(s1.run.id, {});

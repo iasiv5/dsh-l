@@ -20,6 +20,20 @@ test("ensure：不存在则 gh repo clone（env 注入 ghBin PATH 与 GIT_TERMIN
   assert.deepEqual(calls[0][1], ["repo", "clone", "o/r", out.dir]);
   assert.ok(calls[0][2].env.PATH.startsWith(join(dir, "bin") + ":"));
   assert.equal(calls[0][2].env.GIT_TERMINAL_PROMPT, "0");
+  assert.equal(calls[0][2].timeout, 10 * 60_000, "clone 带超时上界（P0 验收漏掉的第三个挂死源：workspace 的 execFile 曾全裸）");
+  assert.equal(calls[0][2].killSignal, "SIGKILL", "超时强杀——killed+signal 形态由 classifyRunFailure 归 cmd-timeout");
+});
+test("ensure/sweep：cmdTimeoutMs 可注入，且每处 execFile（clone / 建分支 / 复用 checkout / sweep 的 git×2）同款 timeout + SIGKILL", async () => {
+  const calls = [];
+  const rec = async (cmd, args, opts) => { calls.push([cmd, ...args, opts]); return { stdout: args.includes("rev-list") ? "0" : "" }; };
+  const w = makeWorkspace({ dataDir: mkdtempSync(join(tmpdir(), "dsh-l-ws-t-")), execFile: rec, cmdTimeoutMs: 1234, fs: { existsSync: () => false, mkdirSync: () => {} } });
+  await w.ensure({ key: "o/r#i#1", repo: "o/r", branch: "dsh-l/x" });   // clone + 建分支
+  const w2 = makeWorkspace({ dataDir: mkdtempSync(join(tmpdir(), "dsh-l-ws-t2-")), execFile: rec, cmdTimeoutMs: 1234, fs: { existsSync: () => true } });
+  await w2.ensure({ key: "o/r#i#1", repo: "o/r", branch: "dsh-l/x" });   // 复用路径 checkout
+  const w3 = makeWorkspace({ dataDir: mkdtempSync(join(tmpdir(), "dsh-l-ws-t3-")), execFile: rec, cmdTimeoutMs: 1234, fs: { existsSync: () => false, mkdirSync: () => {}, readdirSync: () => ["old"], statSync: () => ({ mtimeMs: Date.now() - 20 * 86400000 }), rmSync: () => {} } });
+  await w3.sweep({ activeKeys: [], retentionDays: 7 });   // sweep 的 status --porcelain + rev-list
+  assert.ok(calls.length >= 5, "五条命令都被记录");
+  assert.ok(calls.every((c) => c.at(-1).timeout === 1234 && c.at(-1).killSignal === "SIGKILL"), "每处 execFile 都带 timeout + SIGKILL");
 });
 test("ensure：已存在则复用不 clone；clone 失败抛错", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dsh-l-ws2-"));
