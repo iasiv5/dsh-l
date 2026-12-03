@@ -188,7 +188,7 @@ export const en = {
   candidate: { draft: "draft" },
   sessions: { badgeGone: "Upstream closed", badgeMissing: "Not in session list", open: "Open", another: "Start another", anotherFailed: "Start another failed" },
   review: { openPr: "Open the PR on GitHub", hintGitHub: "When you have looked, mark it ready or close it on GitHub — merging is always your call." },
-  feishu: { url: "Feishu webhook URL", save: "Save address", saveOk: "Webhook saved", test: "Send a test", testOk: "Test message sent", testFail: "Test send failed" },
+  feishu: { url: "Feishu webhook URL", save: "Save address", saveOk: "Webhook saved", test: "Send a test", testOk: "Test message sent", testFail: "Test send failed", hint: "Paste the webhook URL of a Feishu group bot (group settings → bots → add a custom bot, then copy)", needUrl: "Paste the webhook URL first", badPrefix: "The URL must start with https://open.feishu.cn/open-apis/bot/v2/hook/" },
   badge: { pending: "Pending ({n})" },
   delivery: { pending: "Awaiting merge", merged: "Merged", closed: "Closed" },
   notices: { reviewReady: "Draft PR #{pr} is ready for your eyes: {title}", itFailed: "It didn't make it ({reason}): {title}" },
@@ -253,6 +253,6 @@ export const en = {
     changeDir: "Start in another directory…",
   },
   settings: { title: "Settings", save: "Save", followDefault: "Follow default", notInCatalog: "(not in catalog)", policyAsk: "Ask me first", policyNever: "Auto-approve", policyNeverConfirm: "With \"Auto-approve\", tool calls in newly created work sessions run without per-call confirmation. Save anyway?" },
-  settings2: { notifyTitle: "Notifications", more: "More settings", workTitle: "Work session", workSub: "The conversation that opens when you pick “I’ll do it”", labelModel: "Model", labelPreset: "Preset", labelPolicy: "Tool calls", policyHint: "Whether it asks you before editing files or running commands", autoTitle: "It does it · automation", concurrent: "Concurrent automation limit (1–4)", concurrentHint: "Queued tasks start automatically when a slot frees" },
+  settings2: { notifyTitle: "Feishu webhook", more: "More settings", workTitle: "Work session", workSub: "The conversation that opens when you pick “I’ll do it”", labelModel: "Model", labelPreset: "Preset", labelPolicy: "Tool calls", policyHint: "Whether it asks you before editing files or running commands", autoTitle: "It does it · automation", concurrent: "Concurrent automation limit (1–5)", concurrentHint: "Queued tasks start automatically when a slot frees" },
   announce: { done: "Started", pass: "Approved", reject: "Rejected", cancel: "Run cancelled", retry: "Retried", hold: "Shelved", drop: "Marked as won't do", undo: "Undone", noted: "Saved", override: "Judgment updated", release: "Release confirmed", resumed: "Resumed" },
 }

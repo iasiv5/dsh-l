@@ -85,7 +85,8 @@ test("putSettings：并发 1..4 与保留期 1..90 边界", async () => {
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
   assert.equal((await h.putSettings({ engineConcurrency: 3 })).engineConcurrency, 3);
   assert.equal((await h.putSettings({ workspaceRetentionDays: 14 })).workspaceRetentionDays, 14);
-  assert.equal((await h.putSettings({ engineConcurrency: 5 })).error, "invalid settings");
+  assert.equal((await h.putSettings({ engineConcurrency: 5 })).engineConcurrency, 5, "上限 1–5（主人拍板 2026-12-03）");
+  assert.equal((await h.putSettings({ engineConcurrency: 6 })).error, "invalid settings");
   assert.equal((await h.putSettings({ workspaceRetentionDays: 0 })).error, "invalid settings");
 });
 
@@ -662,13 +663,13 @@ test("feishu 路由：webhook 写入 credentials、测试发送走注入通知�
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, credentials,
     feishu: { notifier, setWebhook: async (url) => { await credentials.set("DSH_L_FEISHU_WEBHOOK_URL", url); } } });
   const PREFIX = "https://open.feishu.cn/open-apis/bot/v2/hook/";
-  assert.equal((await h.putFeishuWebhook({ url: "http://evil" })).error, "invalid webhook");
-  assert.equal((await h.putFeishuWebhook({ url: PREFIX })).error, "invalid webhook");   // M5 T3：空 token
-  assert.equal((await h.putFeishuWebhook({ url: PREFIX + "   " })).error, "invalid webhook");   // M5 T3：空白 token（评审 R-10）
+  assert.match((await h.putFeishuWebhook({ url: "http://evil" })).error, /webhook 地址无效/);
+  assert.match((await h.putFeishuWebhook({ url: PREFIX })).error, /webhook 地址无效/);   // M5 T3：空 token
+  assert.match((await h.putFeishuWebhook({ url: PREFIX + "   " })).error, /webhook 地址无效/);   // M5 T3：空白 token（评审 R-10）
   // M7 T2/§16-3（评审建议11 粒度）：合法 token trim 入库 + 纯空白仍拒回归
   assert.equal((await h.putFeishuWebhook({ url: PREFIX + "tok  " })).ok, true);
   assert.equal(saved.at(-1)[1], PREFIX + "tok");   // trim 后入库
-  assert.equal((await h.putFeishuWebhook({ url: PREFIX + "   " })).error, "invalid webhook");
+  assert.match((await h.putFeishuWebhook({ url: PREFIX + "   " })).error, /webhook 地址无效/);
   assert.equal((await h.putFeishuWebhook({ url: PREFIX + "abc" })).ok, true);
   assert.equal(saved.at(-1)[1], PREFIX + "abc");
   assert.equal(saved.length, 2);   // 拒单不落库

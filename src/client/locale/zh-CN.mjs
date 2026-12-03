@@ -188,7 +188,7 @@ export const zhCN = {
   candidate: { draft: "草稿" },
   sessions: { badgeGone: "上游已关闭", badgeMissing: "不在会话列表", open: "打开", another: "另开会话", anotherFailed: "另开会话失败" },
   review: { openPr: "在 GitHub 上打开 PR", hintGitHub: "看完在 GitHub 上转正式或关闭——合并永远由你决定。" },
-  feishu: { url: "飞书 Webhook URL", save: "保存地址", saveOk: "Webhook 已保存", test: "发一条试试", testOk: "测试消息已发送", testFail: "测试发送失败" },
+  feishu: { url: "飞书 Webhook URL", save: "保存地址", saveOk: "Webhook 已保存", test: "发一条试试", testOk: "测试消息已发送", testFail: "测试发送失败", hint: "粘贴飞书群机器人的 Webhook 地址（飞书群 → 设置 → 群机器人 → 添加自定义机器人 后复制）", needUrl: "请先粘贴 Webhook 地址再操作", badPrefix: "地址须以 https://open.feishu.cn/open-apis/bot/v2/hook/ 开头" },
   badge: { pending: "待确认 ({n})" },
   delivery: { pending: "待合并", merged: "已合并", closed: "已关闭" },
   notices: { reviewReady: "草稿 PR #{pr} 开好了，等你看一眼：{title}", itFailed: "它没做成（{reason}）：{title}" },
@@ -253,6 +253,6 @@ export const zhCN = {
     changeDir: "换个目录开工…",
   },
   settings: { title: "设置", save: "保存", followDefault: "跟随默认", notInCatalog: "（不在目录中）", policyAsk: "每次先问我", policyNever: "自动放行", policyNeverConfirm: "设为「自动放行」后，新开工会话内的工具调用将不再逐条询问、自动执行。确认保存？" },
-  settings2: { notifyTitle: "通知", more: "更多设置", workTitle: "开工对话", workSub: "点「我来做」时开的那个对话", labelModel: "模型", labelPreset: "预设", labelPolicy: "工具调用", policyHint: "它改文件、跑命令前要不要先问你", autoTitle: "它做 · 自动执行", concurrent: "同时自动执行上限（1–4）", concurrentHint: "排队中的任务在槽位空出后自动开工" },
+  settings2: { notifyTitle: "飞书 Webhook 通知", more: "更多设置", workTitle: "开工对话", workSub: "点「我来做」时开的那个对话", labelModel: "模型", labelPreset: "预设", labelPolicy: "工具调用", policyHint: "它改文件、跑命令前要不要先问你", autoTitle: "它做 · 自动执行", concurrent: "同时自动执行上限（1–5）", concurrentHint: "排队中的任务在槽位空出后自动开工" },
   announce: { done: "已开工", pass: "已放行", reject: "已驳回", cancel: "已取消执行", retry: "已重试", hold: "已先放着", drop: "已定为不做", undo: "已撤销", noted: "记下了", override: "已改判断", release: "已确认发版", resumed: "已继续" },
 }

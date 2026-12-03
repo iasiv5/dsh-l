@@ -536,7 +536,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       if (!feishu) return fail("feishu-not-wired", 503);
       const url = String(body?.url ?? "");
       const PREFIX = "https://open.feishu.cn/open-apis/bot/v2/hook/";
-      if (!url.startsWith(PREFIX) || !url.slice(PREFIX.length).trim()) return fail("invalid webhook");   // M5 T3：空/空白 token 一并挡（评审 R-10）
+      if (!url.startsWith(PREFIX) || !url.slice(PREFIX.length).trim()) return fail("webhook 地址无效：须以 " + PREFIX + " 开头且 token 非空");   // M5 T3：空/空白 token 一并挡（评审 R-10）；人话文案（主人反馈 2026-12-03）
       await feishu.setWebhook(PREFIX + url.slice(PREFIX.length).trim());   // M7 T2/§16-3：合法 token trim 入库
       return { ok: true };
     },
@@ -613,7 +613,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       }
       if (body && "engineConcurrency" in body) {   // design-v2 §12.9：M2 引擎并发上限
         const n = body.engineConcurrency;
-        if (!Number.isInteger(n) || n < 1 || n > 4) return fail("invalid settings");
+        if (!Number.isInteger(n) || n < 1 || n > 5) return fail("invalid settings");   // 议题二#5 主人拍板：上限 1–5
         patch.engineConcurrency = n;
       }
       if (body && "workspaceRetentionDays" in body) {

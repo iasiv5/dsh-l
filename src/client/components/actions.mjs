@@ -44,6 +44,10 @@ export function openSettings(shadow, { t, current = {}, onSaved, deps = {} } = {
 
   // ── 首屏：通知 ──
   const notify = group(t("settings2.notifyTitle"));
+  const notifyHint = document.createElement("p");
+  notifyHint.className = "setsub";
+  notifyHint.textContent = t("feishu.hint");
+  notify.append(notifyHint);
   const feishuInput = document.createElement("input");
   feishuInput.className = "feishuinput";
   feishuInput.type = "url";
@@ -51,15 +55,30 @@ export function openSettings(shadow, { t, current = {}, onSaved, deps = {} } = {
   feishuInput.setAttribute("aria-label", t("feishu.url"));
   const feishuMsg = document.createElement("span");
   feishuMsg.className = "feishumsg";
-  const feishuSave = async () => { await a.putFeishuWebhook(feishuInput.value.trim()); feishuMsg.textContent = t("feishu.saveOk"); };
+  const feishuCheck = () => {   // 主人反馈 2026-12-03：空/格式错的输入先给人话，不再裸抛服务端 "invalid webhook"
+    const v = feishuInput.value.trim();
+    const PREFIX = "https://open.feishu.cn/open-apis/bot/v2/hook/";
+    if (!v) return t("feishu.needUrl");
+    if (!v.startsWith(PREFIX) || !v.slice(PREFIX.length).trim()) return t("feishu.badPrefix");
+    return null;
+  };
+  const feishuSave = async () => { await a.putFeishuWebhook(feishuInput.value.trim()); feishuMsg.textContent = t("feishu.saveOk"); feishuMsg.classList.remove("iserr"); };
+  const feishuFail = (m) => { feishuMsg.textContent = m; feishuMsg.classList.add("iserr"); };
   const feishuRow = document.createElement("div");
   feishuRow.className = "feishurow";
+  const feishuSaveBtn = btn(t("feishu.save"), async () => {
+    feishuMsg.textContent = ""; feishuMsg.classList.remove("iserr");
+    const bad = feishuCheck(); if (bad) { feishuFail(bad); return; }
+    try { await feishuSave(); } catch (e) { feishuFail(e.message); }
+  });
+  feishuSaveBtn.className = "feishuprimary";   // 层级：保存为主、测试为次（评审 craft：操作主次可扫）
   feishuRow.append(
-    btn(t("feishu.save"), async () => { feishuMsg.textContent = ""; try { await feishuSave(); } catch (e) { feishuMsg.textContent = e.message; } }),
+    feishuSaveBtn,
     btn(t("feishu.test"), async () => {
-      feishuMsg.textContent = "";
-      try { await feishuSave(); } catch (e) { feishuMsg.textContent = e.message; return; }
-      try { const r = await a.feishuTest(); feishuMsg.textContent = r.sent ? t("feishu.testOk") : t("feishu.testFail"); } catch (e) { feishuMsg.textContent = e.message; }
+      feishuMsg.textContent = ""; feishuMsg.classList.remove("iserr");
+      const bad = feishuCheck(); if (bad) { feishuFail(bad); return; }
+      try { await feishuSave(); } catch (e) { feishuFail(e.message); return; }
+      try { const r = await a.feishuTest(); feishuMsg.textContent = r.sent ? t("feishu.testOk") : t("feishu.testFail"); } catch (e) { feishuFail(e.message); }
     }),
     feishuMsg,
   );
@@ -151,7 +170,7 @@ export function openSettings(shadow, { t, current = {}, onSaved, deps = {} } = {
   const concInput = document.createElement("input");
   concInput.type = "number";
   concInput.min = "1";
-  concInput.max = "4";
+  concInput.max = "5";   // 议题二#5 主人拍板：1–5
   concInput.value = String(current.engineConcurrency ?? 2);
   auto.append(row(t("settings2.concurrent"), concInput, t("settings2.concurrentHint"), "dshl-work-concurrent"));
   more.append(auto);

@@ -2433,11 +2433,17 @@ test("设置面板（design-v2 §22 D72）：首屏只有通知（保存 / 发�
   // 首屏：通知
   const feishuInput = byCls("feishuinput")[0];
   assert.ok(feishuInput, "通知：webhook 输入在场");
-  feishuInput.value = " https://hook.example/x ";
+  feishuInput.value = " https://open.feishu.cn/open-apis/bot/v2/hook/tk-123 ";
   btnByText(mount, t2("feishu.test")).onclick();
   await wait();
-  assert.deepEqual(calls.find((x) => x[0] === "feishu.put"), ["feishu.put", "https://hook.example/x"], "测试前先保存（去首尾空白）");
+  assert.deepEqual(calls.find((x) => x[0] === "feishu.put"), ["feishu.put", "https://open.feishu.cn/open-apis/bot/v2/hook/tk-123"], "测试前先保存（去首尾空白）");
   assert.ok(calls.some((x) => x[0] === "feishu.test"), "再发一条试试");
+  // 空输入预校验：人话报错、不打 API（主人反馈 2026-12-03，评审 Q-EX 同款文案面审计）
+  feishuInput.value = "  ";
+  btnByText(mount, t2("feishu.test")).onclick();
+  await wait();
+  assert.equal(byCls("feishumsg")[0].textContent, t2("feishu.needUrl"), "空输入给人话提示，不裸抛 invalid webhook");
+  assert.equal(calls.filter((x) => x[0] === "feishu.put").length, 1, "空输入没有触发保存请求");
   // 更多设置：只有开工对话三行
   const more = byCls("more")[0];
   assert.ok(more && String(more.tagName).toUpperCase() === "DETAILS", "「更多设置」折叠在场");
