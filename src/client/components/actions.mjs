@@ -264,12 +264,10 @@ export function pickWorkspace(shadow, { t, candidate, ui = {}, status = async ()
     const showMain = () => {
       note.style.display = "none";
       appears.style.display = "none";
-      setButtons(
-        btn(t("work.pickLocal"), () => finish(null)),
-        btn(t("work.pickBrowse"), () => { pickDir(); }),
-        btn(t("work.pickManaged"), () => finish("managed")),
-        btn(t("work.pickCancel"), () => finish(undefined)),
-      );
+      const bs = [btn(t("work.pickLocal"), () => finish(null))];
+      if (ui.pickDirectory) bs.push(btn(t("work.pickBrowse"), () => { pickDir(); }));   // 宿主无目录浏览能力时隐藏（主人反馈：点了没反应的死按钮）
+      bs.push(btn(t("work.pickManaged"), () => finish("managed")), btn(t("work.pickCancel"), () => finish(undefined)));
+      setButtons(...bs);
     };
     const pickDir = async () => {
       let cwd = null;

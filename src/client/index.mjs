@@ -57,7 +57,7 @@ export function apply(ctx) {
       const view = mountWorkbench(shadow, { getLang: lang.get, build: BUILD, extend: installActions({
         getLang: lang.get,
         openWorkSession,
-        pickDirectory: (opts) => ctx.uiWorkspace.pickDirectory(opts),
+        pickDirectory: ctx.uiWorkspace?.pickDirectory ? (opts) => ctx.uiWorkspace.pickDirectory(opts) : null,   // 侧栏宿主无目录浏览能力（cordis uiWorkspace 仅 openSession）→ null，选择器隐藏该按钮（主人反馈 2026-12-03：点了没反应）
         sessionsFeed: () => {
           try {
             const snap = ctx.sessions.list.getSnapshot();
