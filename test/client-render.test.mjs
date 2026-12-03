@@ -2102,6 +2102,20 @@ test("nextRows 我来做（议题一规格：手动开始弹选择目录的窗�
   assert.equal(started.length, 1, "取消选择 → 不开工");
 });
 
+test("它做排队开工：runStart 返 queued → outcome/announce 用 queuedStart 不冒充已开工（议题二，评审 R2-B）", async () => {
+  const { renderDecideDetail } = await import("../src/client/components/nextRows.mjs");
+  const announced = [];
+  const mkCtx = (over = {}) => ({ t, api: { putSettings: async () => ({}), runStart: async () => ({ ok: true, runId: "r", queued: true }), workspaceStatus: async () => ({ exists: true, isRepo: true, dirty: false, branch: null, workspaceTitle: null }) }, lang: "zh-CN", runs: [], nowMs: 0, view: { reload: async () => {} }, openWorkSession: () => true, paths: { workspacesDir: "/w" }, repos: ["o/r"], settings: { autonomy: "ask", agentTruthAcked: true }, announce: (x) => announced.push(x), startWork: async () => ({ ok: true, sessionId: "s" }), pickDir: async () => "/picked", ...over });
+  const d = new FakeElement("div");
+  renderDecideDetail(d, { kind: "decide", candidate: { key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t", url: "u", stage: "triaged", triage: null, history: [] }, run: null }, mkCtx());
+  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
+  click(button(d, "开工"));
+  click(button(d, "它做 · 自动到草稿 PR（HOTL）"));
+  await new Promise((r) => setTimeout(r, 5));
+  assert.ok(byClass(d, "nxoutcome")[0].textContent.includes("已排队"), "排队开工 outcome=已排队");
+  assert.equal(announced[announced.length - 1], t("it.queuedStart"), "announce 播 queuedStart（不冒充「已开工」）");
+});
+
 test("nextRows 我来做（重名/找不到目录的旧展示随议题一退役）：一律弹选择目录窗口，不再有目录行挂载态展示", async () => {
   const { renderDecideDetail } = await import("../src/client/components/nextRows.mjs");
   const d = new FakeElement("div");
@@ -2389,7 +2403,7 @@ test("首句说明与空状态（design-v2 §21 补充 A-2/A-3）：从没读过
   assert.equal(empties(s4).length, 0, "清除筛选后空态消失");
 });
 
-test("设置面板（design-v2 §22 D72）：首屏只有通知（保存 / 发一条试试，测试前先保存）；「更多设置」折叠里只有「开工对话」三行（模型 / 预设 / 工具调用）；没有档位、目录表、数字输入、角色页；保存只写开工对话三键；焦点落在对话框", async () => {
+test("设置面板（design-v2 §22 D72）：首屏只有通知（保存 / 发一条试试，测试前先保存）；「更多设置」折叠=开工对话三行 + 它做自动执行并发上限（议题二#5 四行）；没有档位、目录表、角色页；保存写三键+并发；焦点落在对话框", async () => {
   const { openSettings } = await import("../src/client/components/actions.mjs");
   const calls = [];
   const api = {

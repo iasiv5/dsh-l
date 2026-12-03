@@ -375,3 +375,22 @@ test("queued 出队：stop 排队 run → 回 triaged 不开工（议题二 B5�
   assert.equal(f.store.getRun(s3.run.id).status, "stopped", "queued stop → stopped");
   assert.equal(f.store.cands["o/r#issue#3"].stage, "triaged", "出队回等你定");
 });
+
+test("resume 撞并发满 → 入队 queued → 槽释放晋升续跑（议题二裁决② + N-B resumed 语义）（评审 R2-C）", async () => {
+  const f = mk({ hang: true });
+  f.store.cands["o/r#issue#3"] = { key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t3", stage: "triaged", triage: { validity: "high", urgency: "P1", action: "start", reason: "r" }, currentRunId: null, history: [], delivery: null };
+  const s1 = await f.runner.start("o/r#issue#1");
+  await f.runner.start("o/r#issue#2");   // 两 hang 占满 2 槽
+  const fr = f.store.startAttempt({ key: "o/r#issue#3", repo: "o/r", branch: "dsh-l/issue-3" });
+  f.store.patchRun(fr.id, { status: "failed", error: "ci-exhausted", rounds: 2, ci: { state: "failure", log: "ci-log-boom" }, history: [{ event: "runner-error", detail: "boom-回喂标记" }] });
+  f.runner.resume(fr.id);   // 撞并发满
+  assert.equal(f.store.getRun(fr.id).status, "queued", "resume 撞满入队（裁决②，不再 429）");
+  const sents = () => f.log.filter((x) => x[0] === "sent").map((x) => x[1]);
+  const sentBefore = sents().length;
+  await f.runner.stop(s1.run.id, {});
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(f.store.getRun(fr.id).status, "building", "槽释放后 promote 晋升续跑");
+  assert.ok(sents().length > sentBefore, "晋升后派发了续跑轮");
+  const allSent = sents().join("\n");
+  assert.ok(allSent.includes("boom-回喂标记") || allSent.includes("ci-log-boom"), "N-B resumed=true：失败回喂进续跑首轮 prompt（R1-15/R3）");
+});

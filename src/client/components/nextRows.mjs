@@ -281,7 +281,7 @@ function renderStartControl(host, { c, ctx, onStarted }) {
       if (r.noCi) done.append(el("span", "chip muted", t("it.noci")));
       outcome = done;
       onStarted(done);
-      ctx.announce?.(t("it.started"));
+      ctx.announce?.(r.queued ? t("it.queuedStart") : t("it.started"));   // 议题二：排队播「已排队」（评审 R2-B）
       draw();
     } else {
       chip(host, t("work.startFailed") + " (" + (r?.error ?? "?") + ")", true);
