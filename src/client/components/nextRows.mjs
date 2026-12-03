@@ -243,28 +243,20 @@ function renderStartControl(host, { c, ctx, onStarted, holdBtn, dropBtn }) {
       if (holdBtn) split.append(holdBtn);
       if (dropBtn) split.append(dropBtn);
     } else if (picked === "menu") {
-      // 乔布斯式（主人反馈 2026-12-03）：一次只做一个决定——整行让位给一张「谁来做？」选择卡，
-      // 两个选项各带一句人话说明（HITL/HOTL 降为副行小字），取消即复原，不再五按钮挤一行。
+      // 主人草图（2026-12-03 第 2 轮验收）：两枚同款描边按钮竖排（全称带 Human In/On The Loop），撤销独立按钮右侧居中；
+      // 一次只做一个决定：先放着/不做在菜单态整行让位。
       const menu = el("div", "nxstartmenu");
-      menu.append(el("p", "nxstartq", t("next.start.who")));
-      const mkOpt = (titleKey, subKey, fn) => {
-        const b = el("button", "nxopt");
-        b.append(el("b", null, t(titleKey)), el("span", "nxoptsub", t(subKey)));
-        b.onclick = fn;
-        return b;
-      };
-      menu.append(mkOpt("next.start.humanT", "next.start.humanS", async () => {
+      const col = el("div", "nxstartcol");
+      col.append(btn(t("next.start.humanT"), async () => {
         picked = "human"; draw();
         // 议题一规格：手动开始弹出选择目录的窗口（相关条件在弹窗内——记住的目录/托管/本地/换个目录）；取消不开工
         const chosen = await ctx.pickDir?.(c, { t, view: ctx.view });
         if (chosen === undefined) { picked = null; drawButtons(); return; }
         pick = chosen; draw(); begin();
       }));
-      if (isItDoable) menu.append(mkOpt("next.start.autoT", "next.start.autoS", () => { picked = "auto"; draw(); doIt(); }));   // HOTL：实话屏门控在 doIt 内
-      const cancel = el("button", "nxoptcancel");
-      cancel.textContent = t("next.start.cancel");
-      cancel.onclick = () => { picked = null; drawButtons(); };
-      menu.append(cancel);
+      if (isItDoable) col.append(btn(t("next.start.autoT"), () => { picked = "auto"; draw(); doIt(); }));   // HOTL：实话屏门控在 doIt 内
+      const cancel = btn(t("next.start.cancel"), () => { picked = null; drawButtons(); });
+      menu.append(col, cancel);
       split.append(menu);
     }
     // picked==="human"/"auto"：按钮区清空——结果由 outcome/chip 接管

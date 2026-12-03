@@ -213,16 +213,9 @@ const CSS = [
   ".settings .feishuprimary{height:32px;padding:0 14px;border:none;border-radius:8px;background:canvastext;color:canvas;font-weight:600;cursor:pointer}",
   ".settings .feishuprimary:hover:not(:disabled){background:color-mix(in srgb,canvastext 84%,canvas)}",
   ".feishumsg.iserr{color:color-mix(in srgb,#d1242f 85%,currentColor)}",
-  // ── 开工选择卡（议题一乔布斯式改版）：一次一个决定，选项带副行说明 ──
-  ".nxstartmenu{display:flex;flex-direction:column;gap:4px;padding:2px 4px 0}",   // 扁平：与结果态（已先放着/已定为不做）、设置面板同一套无边框语言，悬停高亮承担可点暗示
-  ".nxstartq{margin:0 4px 4px;font-size:12px;color:color-mix(in srgb,currentColor 66%,transparent)}",
-  ".nxopt{display:flex;align-items:baseline;gap:10px;padding:8px 10px;border:none;border-radius:8px;background:transparent;color:inherit;cursor:pointer;text-align:left}",
-  ".nxopt:hover{background:color-mix(in srgb,currentColor 6%,canvas)}",
-  ".nxopt:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
-  ".nxopt b{font-size:13px}",
-  ".nxoptsub{font-size:12px;color:color-mix(in srgb,currentColor 62%,transparent)}",
-  ".nxoptcancel{align-self:flex-start;padding:6px 10px;border:none;background:none;color:color-mix(in srgb,currentColor 60%,transparent);font-size:12px;cursor:pointer}",
-  ".nxoptcancel:hover{color:inherit;text-decoration:underline}",
+  // ── 开工菜单（主人草图 2026-12-03）：两枚同款描边按钮竖排 + 撤销右侧居中；按钮样式复用行内原生款 ──
+  ".nxstartmenu{display:flex;gap:10px;align-items:center}",
+  ".nxstartcol{display:flex;flex-direction:column;gap:8px;align-items:flex-start}",
   ".settings select:focus-visible,.settings input:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
   ".setsub,.sethint{font-size:12px;line-height:1.5;color:color-mix(in srgb,currentColor 68%,transparent);margin:0}",
   ".sethint{grid-column:2}",
