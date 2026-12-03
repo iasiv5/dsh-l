@@ -339,3 +339,14 @@ test("agent turn 挂死：turnTimeoutMs 后 run 落 failed 且 error=agent-timeo
   assert.equal(st, "failed");
   assert.equal(f.store.getRun(run.id).error, "agent-timeout");
 });
+
+test("resume 首轮 prompt 回喂上一轮失败摘要（P0 Task 7 Step 6，D2(a)）", async () => {
+  const f = mk({ credAlways: true });
+  const first = await f.runner.start("o/r#issue#1");
+  await f.untilTerminal(first.run.id);
+  const before = f.log.filter((x) => x[0] === "sent").length;
+  f.runner.resume(first.run.id);
+  await f.untilTerminal(first.run.id);   // 同一 run 再达终态
+  const prompts = f.log.filter((x) => x[0] === "sent").map((x) => x[1]);
+  assert.match(prompts[before], /上一轮尝试未能完成[^\n]*credentials-service/);   // 续跑首轮
+});

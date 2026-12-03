@@ -272,9 +272,14 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     if (run.status !== "failed") throw Object.assign(new Error("only failed runs resume"), { status: 409 });
     if (alive(run.key)) throw Object.assign(new Error("attempt already active"), { status: 409, code: "attempt-active" });   // R1-18：双击防竞态
     if (listBuilding() >= concurrencyOf()) throw Object.assign(new Error("concurrency cap"), { status: 429, code: "concurrency" });
+    // D2(a)（2026-12-03 裁定）：resume 与 start 同享跨次失败回喂——失败主因注入续跑首轮 prompt（round 门在 resume 轮为真，N8）。
+    // prevFail 必须在 patchRun(building) **之前**算：fakeStore/真 store 的 run 都是活引用，先翻状态「failed」过滤就永远空（探针实录）。
+    const prior = store.listRuns().filter((r) => r.key === run.key && r.status === "failed")
+      .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+    const prevFail = prior ? [prior.error ?? "runner-error", (prior.history ?? []).filter((x) => x.event === "runner-error").at(-1)?.detail ?? ""].filter(Boolean).join(": ").slice(0, 300) : null;
     store.patchRun(runId, { status: "building" });
     store.setStage(run.key, "building", "再试一次");
-    drive(run, store.getCandidate(run.key), true).catch(() => {});
+    drive(run, store.getCandidate(run.key), true, "agent", null, false, prevFail).catch(() => {});
     return { run };
   }
 
