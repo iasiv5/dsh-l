@@ -247,14 +247,21 @@ function renderStartControl(host, { c, ctx, onStarted, holdBtn, dropBtn }) {
       // 一次只做一个决定：先放着/不做在菜单态整行让位。
       const menu = el("div", "nxstartmenu");
       const col = el("div", "nxstartcol");
-      col.append(btn(t("next.start.humanT"), async () => {
+      const mkOpt = (titleKey, subKey, fn) => {   // 三段结构：标题段定宽右对齐 → 上下两个 · 精确对齐（主人草图精修）
+        const b = el("button");
+        b.type = "button";
+        b.append(el("b", "nxoptt", t(titleKey)), el("span", "nxdot", "·"), el("span", null, t(subKey)));
+        b.onclick = withPending(b, fn);
+        return b;
+      };
+      col.append(mkOpt("next.start.humanT", "next.start.humanS", async () => {
         picked = "human"; draw();
         // 议题一规格：手动开始弹出选择目录的窗口（相关条件在弹窗内——记住的目录/托管/本地/换个目录）；取消不开工
         const chosen = await ctx.pickDir?.(c, { t, view: ctx.view });
         if (chosen === undefined) { picked = null; drawButtons(); return; }
         pick = chosen; draw(); begin();
       }));
-      if (isItDoable) col.append(btn(t("next.start.autoT"), () => { picked = "auto"; draw(); doIt(); }));   // HOTL：实话屏门控在 doIt 内
+      if (isItDoable) col.append(mkOpt("next.start.autoT", "next.start.autoS", () => { picked = "auto"; draw(); doIt(); }));   // HOTL：实话屏门控在 doIt 内
       const cancel = btn(t("next.start.cancel"), () => { picked = null; drawButtons(); });
       menu.append(col, cancel);
       split.append(menu);

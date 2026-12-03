@@ -203,7 +203,7 @@ export const zhCN = {
 
     progress: "正在做：{nodes}", stop: "让它停下", openTalk: "打开对话", openedAgo: "上次打开 {t}", wontDo: "不做了",    say: { prefix: "它说", start: "该做", hold: "先放着", close: "不用做", high: "真问题", medium: "拿不准", lowIssue: "像是假的", lowPr: "有问题", urgent: "很急", normal: "一般", canWait: "不急", waiting: "等对方回复", unread: "它还没读", replied: "有新回复了" },
     card: { viewOrigin: "在 GitHub 上看原帖", history: "查看历史", holdBtn: "先放着", dropBtn: "不做", held: "已先放着", dropped: "已定为不做", undo: "撤销", why: "为什么？", whyPlaceholder: "可选。留一句，帮它下次判得准", noteWhy: "记下", noted: "记下了", lastReject: "你上次说要改：{note}", howTested: "它自己跑的测试：{result}", testPassed: "通过", testFailed: "没通过", testOutput: "测试输出", changedFiles: "改动清单", gateEffect: "推送后改动会上 GitHub，合并还是你来。" },
-    start: { go: "开工", humanT: "我来做 · 新开会话 Human In The Loop", autoT: "Agent做 · 全自动发 PR Human On The Loop", cancel: "撤销", started: "已开工（无人值守中，PR 开好后进等你看）" },
+    start: { go: "开工", humanT: "我来做", humanS: "新开会话 Human In The Loop", autoT: "Agent做", autoS: "全自动发 PR Human On The Loop", cancel: "撤销", started: "已开工（无人值守中，PR 开好后进等你看）" },
     dir: { managed: "在一份托管克隆里改", local: "在本地默认检出里改", in: "在你的 {name} 里改 ›", change: "换个目录", unset: "还没选目录", unsetNote: "点一下选一个；不选的话，点「开工」时会请你选", gone: "目录找不到了", goneNote: "重新选一个；不管它的话，点「开工」时会再请你选" },
   },
   batch: { selected: "已选 {n}", override: "批量改它的判断", reasonPlaceholder: "统一理由（by:human 留痕）", done: "完成 {ok}，失败 {fail}", formValidity: "真实性", formUrgency: "紧急度", formAction: "建议动作" },

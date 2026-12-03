@@ -2161,7 +2161,7 @@ test("workbench 等你定（议题一）：开工合并双入口——挂载 [�
   assert.equal(byClass(detail, "nxmore")[0].children[0].textContent, "更多");
   click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "开工")[0]);
   const optTitles = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent).filter((x) => x.startsWith("我来做") || x.startsWith("Agent做"));
-  assert.deepEqual(optTitles, ["我来做 · 新开会话 Human In The Loop", "Agent做 · 全自动发 PR Human On The Loop"], "菜单两枚全称按钮（主人草图款）");
+  assert.deepEqual(optTitles, ["我来做·新开会话 Human In The Loop", "Agent做·全自动发 PR Human On The Loop"], "菜单两枚三段按钮（标题·说明，主人草图款）");
   assert.ok(!find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && (n.textContent === "先放着" || n.textContent === "不做"))[0], "先放着/不做让位");
   click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && String(n.textContent).startsWith("Agent做"))[0]);
   await settle();

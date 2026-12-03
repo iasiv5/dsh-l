@@ -214,8 +214,11 @@ const CSS = [
   ".settings .feishuprimary:hover:not(:disabled){background:color-mix(in srgb,canvastext 84%,canvas)}",
   ".feishumsg.iserr{color:color-mix(in srgb,#d1242f 85%,currentColor)}",
   // ── 开工菜单（主人草图 2026-12-03）：两枚同款描边按钮竖排 + 撤销右侧居中；按钮样式复用行内原生款 ──
-  ".nxstartmenu{display:flex;gap:10px;align-items:center}",
-  ".nxstartcol{display:flex;flex-direction:column;gap:8px;align-items:flex-start}",
+  ".nxstartmenu{display:flex;gap:10px;align-items:stretch}",   // stretch：撤销按钮高度=左列两枚按钮叠高（主人草图精修）
+  ".nxstartcol{display:flex;flex-direction:column;gap:8px}",
+  ".nxstartcol button{display:flex;align-items:center;gap:8px;text-align:left}",
+  ".nxoptt{width:3.6em;text-align:right;flex:none}",   // 标题段定宽右对齐：上下两行的 · 竖向对齐
+  ".nxdot{flex:none;color:color-mix(in srgb,currentColor 55%,transparent)}",
   ".settings select:focus-visible,.settings input:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
   ".setsub,.sethint{font-size:12px;line-height:1.5;color:color-mix(in srgb,currentColor 68%,transparent);margin:0}",
   ".sethint{grid-column:2}",
