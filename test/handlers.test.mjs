@@ -742,6 +742,29 @@ test("postWorkStart：reuse 活跃行同 cwd（无 cwd 入参）→ 200 reused �
   assert.equal(sw._calls.length, 0);
 });
 
+test("postWorkStart：kickoff pkg 带 issue 正文全文（P0 Task 9）", async () => {
+  const store = openStore(); login(store); seed(store);
+  store.setStage("o/r#issue#1", "triaged", "");
+  const sw = fakeStartWork();
+  const provider = { ...PROVIDER(), getIssueBody: async () => "正文全文第一行\n第二行" };
+  const h = makeHandlers({ store, provider, triage: noTriage, startWork: sw, home: wsHome(), stat: () => ({ isDirectory: () => true }) });
+  const r = await h.postWorkStart({ key: "o/r#issue#1" });
+  assert.equal(r.ok, true);
+  assert.equal(sw._calls[0].params.pkg.instructions.issueBody, "正文全文第一行\n第二行");
+});
+
+test("postWorkStart：getIssueBody 失败/超时回落 bodyExcerpt（P0 Task 9/N13）", async () => {
+  const store = openStore(); login(store);
+  store.upsertCandidates([{ repo: "o/r", type: "issue", number: 2, title: "t2", author: "a", labels: [], createdAt: "2026-11-01T00:00:00Z", updatedAt: "T", url: "U", meta: {}, pull: null, bodyExcerpt: "excerpt-b" }]);
+  store.setStage("o/r#issue#2", "triaged", "");
+  const sw = fakeStartWork();
+  const provider = { ...PROVIDER(), getIssueBody: async () => { throw new Error("net"); } };
+  const h = makeHandlers({ store, provider, triage: noTriage, startWork: sw, home: wsHome(), stat: () => ({ isDirectory: () => true }) });
+  const r = await h.postWorkStart({ key: "o/r#issue#2" });
+  assert.equal(r.ok, true);
+  assert.equal(sw._calls[0].params.pkg.instructions.issueBody, "excerpt-b");
+});
+
 test("postWorkStart：managed 通道 → ensure 分支命名 + startWork 收托管目录", async () => {
   const store = openStore(); login(store); seed(store);
   store.setRepoFacts("o/r", { defaultBranch: "trunk", cloneUrl: "git@github.com:o/r.git" });
@@ -1038,6 +1061,17 @@ test("postWorkEnd：有存活执行时不改阶段——用户动作不得成为
   assert.equal((await h.postWorkEnd({ key: "o/r#issue#1" })).ok, true, "会话照常结束");
   assert.equal(store.getWorkSession("o/r#issue#1"), null);
   assert.equal(store.getCandidate("o/r#issue#1").stage, "building", "有存活执行 → 阶段不动，留给引擎");
+});
+
+test("getState 携带 health：交付数/无人值守/分桶（P0 Task 11）", async () => {
+  const store = openStore(); login(store); seed(store);
+  store.setDelivery("o/r#issue#1", { prNumber: 9, prUrl: "u", merged: true, mergedAt: "T" }, "delivery.merged");
+  const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage });
+  const out = await h.getState();
+  assert.equal(out.health.delivered, 1);
+  assert.equal(typeof out.health.unattended, "number");
+  assert.deepEqual(out.health.runs, { total: 0, failed: 0, review: 0 });
+  assert.ok(out.health.buckets && typeof out.health.buckets === "object");
 });
 
 test("putSettings autonomy：null / me / ask 接受、其它拒绝；state 里带出来（design-v2 §21 D20、D22：这一批只有这三个值）", async () => {

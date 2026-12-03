@@ -6,6 +6,7 @@ function summarizeRun(r) {
   return { id: r.id, key: r.key, status: r.status, rounds: r.rounds ?? 0, pr: r.pr ?? null, ci: r.ci ?? null, startedAt: r.startedAt ?? null, history: (r.history ?? []).slice(-8) };
 }
 import { resolveLocalWorkspace } from "./worksession.mjs";
+import { computeLoopHealth } from "./loop/health.mjs";
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 const ACCOUNT_RE = /^[A-Za-z0-9-]{1,39}$/;
@@ -71,6 +72,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       const c = store.getCredential();
       return { watch: store.getWatch(), snapshots: store.getSnapshots(), settings: store.getSettings(), candidates: store.listCandidates().map((cd) => ({ ...cd, work: store.getWorkSession(cd.key) })), ingestLog: store.getIngestLog(),
         auth: { ...store.getAuth(), credential: { configured: Boolean(c.source || c.verifiedAt), healthy: c.healthy !== false, verifiedAt: c.verifiedAt ?? null, rateLimitedUntil } },
+        health: computeLoopHealth(store.listCandidates(), store.listRuns()),
         runs: store.listRuns().map(summarizeRun), workflow: workflowCatalog, paths };   // paths：确认条的执行目录前缀（收敛 M2 Task 13/14）
     },
     async getAuth() {
@@ -452,8 +454,15 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
         }
       }
 
-      // D89：内联最小任务书（kickoff 消息消费 goal/link/branch 字段；不再产 v2 契约工件）
-      const pkg = { version: 3, kind: "dsh-l.kickoff", candidate: { key, repo: c.repo, number: c.number, title: c.title, url: c.url }, instructions: { goal: c.title, constraints: [], definitionOfDone: [] }, repo: { defaultBranch: store.getRepoFacts(c.repo)?.defaultBranch ?? "main", cloneUrl: store.getRepoFacts(c.repo)?.cloneUrl ?? null }, triage: c.triage ?? null };
+      // D89：内联最小任务书（kickoff 消息消费 goal/link/branch 字段；不再产 v2 契约工件）。
+      // P0 Task 9：正文全文进 kickoff（0 交付死因②的第二条路径——原「我来做」只有标题）；10s 上界防 HTTP 挂（N13），失败回落 excerpt。
+      const issueBody = typeof provider.getIssueBody === "function"
+        ? ((await Promise.race([
+             provider.getIssueBody({ repo: c.repo, number: c.number, token: await token(), fetch }),
+             new Promise((r) => { const t = setTimeout(() => r(null), 10_000); t.unref?.(); }),   // unref 防拖慢进程退出（评审 N15）
+           ]).catch(() => null)) ?? c.bodyExcerpt ?? "")
+        : (c.bodyExcerpt ?? "");
+      const pkg = { version: 3, kind: "dsh-l.kickoff", candidate: { key, repo: c.repo, number: c.number, title: c.title, url: c.url }, instructions: { goal: c.title, issueBody, constraints: [], definitionOfDone: [] }, repo: { defaultBranch: store.getRepoFacts(c.repo)?.defaultBranch ?? "main", cloneUrl: store.getRepoFacts(c.repo)?.cloneUrl ?? null }, triage: c.triage ?? null };
       if (!another) store.setStage(key, "building", "我来做");
       try {
         // 托管默认克隆：会话头目录取会话根目录（归「DSH Loop Forge」），工具目录仍是托管目录（design-v2 §20 第 14 条）。
