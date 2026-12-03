@@ -70,7 +70,8 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
   return {
     async getState() {
       const c = store.getCredential();
-      return { watch: store.getWatch(), snapshots: store.getSnapshots(), settings: store.getSettings(), candidates: store.listCandidates().map((cd) => ({ ...cd, work: store.getWorkSession(cd.key) })), ingestLog: store.getIngestLog(),
+      const webhookConfigured = Boolean(await feishu?.getWebhook?.());   // 未装配 feishu（测试桩/503 面）时为 false   // 主人反馈：已配置状态可见（布尔，不带 secret）
+      return { watch: store.getWatch(), webhookConfigured, snapshots: store.getSnapshots(), settings: store.getSettings(), candidates: store.listCandidates().map((cd) => ({ ...cd, work: store.getWorkSession(cd.key) })), ingestLog: store.getIngestLog(),
         auth: { ...store.getAuth(), credential: { configured: Boolean(c.source || c.verifiedAt), healthy: c.healthy !== false, verifiedAt: c.verifiedAt ?? null, rateLimitedUntil } },
         health: computeLoopHealth(store.listCandidates(), store.listRuns()),
         runs: store.listRuns().map(summarizeRun), workflow: workflowCatalog, paths };   // paths：确认条的执行目录前缀（收敛 M2 Task 13/14）

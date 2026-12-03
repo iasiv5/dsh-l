@@ -84,6 +84,7 @@ const PENDING = { ...FRESH, gates: { ghInstalled: true, ghLogin: false, credenti
 const find = (node, pred, out = []) => { for (const c of node.children ?? []) { if (pred(c)) out.push(c); find(c, pred, out); } return out; };
 const byClass = (root, cls) => find(root, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes(cls));
 const click = (n) => n.onclick({ preventDefault() {} });
+const optBtn = (root, label) => find(root, (n) => n.className === "nxopt" && String(n.textContent).startsWith(label))[0];   // 开工选择卡的选项行（议题一乔布斯式）
 
 test("connectionCard full：ready 态渲染不抛，CTA=进入工作台，kv 门禁行辅助齐备", () => {
   const mount = new FakeElement("div");
@@ -2044,8 +2045,9 @@ test("nextRows「开工」（议题一）：开工展开 HITL/HOTL 双选项+取
   assert.equal(byClass(d1, "nxdir").length, 0, "未选前无目录行");
   assert.equal(byClass(d1, "nxsplit2").length, 0, "没有 ▾ 第二格");
   click(button(d1, "开工"));
-  assert.ok(button(d1, "我来做 · 对话开工（HITL）") && button(d1, "它做 · 自动到草稿 PR（HOTL）") && button(d1, "取消"), "开工展开双选项+取消");
-  click(button(d1, "我来做 · 对话开工（HITL）"));   // 弹选择目录窗口（pickDir 桩）
+  assert.ok(optBtn(d1, "我来做") && optBtn(d1, "它做") && byClass(d1, "nxoptcancel")[0], "开工展开选择卡：我来做/它做/取消（副行带 HITL/HOTL 说明）");
+  assert.ok(!button(d1, "先放着") && !button(d1, "不做"), "选择卡期间先放着/不做让位（一次只做一个决定）");
+  click(optBtn(d1, "我来做"));   // 弹选择目录窗口（pickDir 桩）
   await settle();
   assert.deepEqual(started, [["o/r#issue#3", "zh-CN", "/picked"]], "我来做：选择器 picked 随开工带上");
   assert.deepEqual(calls, [], "不写全局档位、不建执行");
@@ -2057,7 +2059,7 @@ test("nextRows「开工」（议题一）：开工展开 HITL/HOTL 双选项+取
   renderDecideDetail(d4, { kind: "decide", candidate: mk({ key: "o/r#pull#5", type: "pull" }), run: null }, mkCtx());
   assert.equal(byClass(d4, "nxsplit2").length, 0, "PR 行也没有第二格");
   click(button(d4, "开工"));
-  click(button(d4, "我来做 · 对话开工（HITL）"));
+  click(optBtn(d4, "我来做"));
   await settle();
   assert.equal(started.at(-1)[0], "o/r#pull#5", "PR 也走我来做");
   assert.equal(calls.length, 0, "PR 不写全局档位");
@@ -2079,7 +2081,7 @@ test("nextRows 我来做（议题一规格：手动开始弹选择目录的窗�
   const mk = (over = {}) => ({ key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t", url: "u", stage: "triaged", triage: null, history: [], ...over });
   const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
   const settle = () => new Promise((r) => setTimeout(r, 5));
-  const humanFlow = async (root) => { click(button(root, "开工")); click(button(root, "我来做 · 对话开工（HITL）")); await settle(); };
+  const humanFlow = async (root) => { click(button(root, "开工")); click(optBtn(root, "我来做")); await settle(); };
   // 我来做：弹选择目录窗口（pickDir 桩记录），picked 随 startWork
   const d1 = new FakeElement("div");
   renderDecideDetail(d1, { kind: "decide", candidate: mk(), run: null }, mkCtx());
@@ -2097,7 +2099,7 @@ test("nextRows 我来做（议题一规格：手动开始弹选择目录的窗�
   const d2 = new FakeElement("div");
   renderDecideDetail(d2, { kind: "decide", candidate: mk({ key: "o/r#issue#9" }), run: null }, cancelCtx);
   click(button(d2, "开工"));
-  click(button(d2, "我来做 · 对话开工（HITL）"));
+  click(optBtn(d2, "我来做"));
   await settle();
   assert.equal(started.length, 1, "取消选择 → 不开工");
 });
@@ -2110,7 +2112,7 @@ test("它做排队开工：runStart 返 queued → outcome/announce 用 queuedSt
   renderDecideDetail(d, { kind: "decide", candidate: { key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t", url: "u", stage: "triaged", triage: null, history: [] }, run: null }, mkCtx());
   const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
   click(button(d, "开工"));
-  click(button(d, "它做 · 自动到草稿 PR（HOTL）"));
+  click(optBtn(d, "它做"));
   await new Promise((r) => setTimeout(r, 5));
   assert.ok(byClass(d, "nxoutcome")[0].textContent.includes("已排队"), "排队开工 outcome=已排队");
   assert.equal(announced[announced.length - 1], t("it.queuedStart"), "announce 播 queuedStart（不冒充「已开工」）");
@@ -2158,9 +2160,10 @@ test("workbench 等你定（议题一）：开工合并双入口——挂载 [�
   assert.equal(byClass(detail, "nxdir").length, 0, "目录行未选前不渲染（选择并入我来做的弹窗）");
   assert.equal(byClass(detail, "nxmore")[0].children[0].textContent, "更多");
   click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "开工")[0]);
-  const optButtons = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent);
-  assert.deepEqual(optButtons.slice(0, 3), ["我来做 · 对话开工（HITL）", "它做 · 自动到草稿 PR（HOTL）", "取消"], "双选项+取消（议题一）");
-  click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "它做 · 自动到草稿 PR（HOTL）")[0]);
+  const optTitles = find(detail, (n) => n.className === "nxopt").map((n) => n.children[0].textContent);
+  assert.deepEqual(optTitles, ["我来做", "它做"], "选择卡两选项（议题一乔布斯式：整行让位）");
+  assert.ok(!find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && (n.textContent === "先放着" || n.textContent === "不做"))[0], "先放着/不做让位");
+  click(find(detail, (n) => n.className === "nxopt" && String(n.textContent).startsWith("它做"))[0]);
   await settle();
   const screen = find(shadow, (n) => n.className === "truthscreen")[0];
   assert.ok(screen, "实话屏在场（HOTL 门控）");
@@ -2193,7 +2196,7 @@ test("它做：实话屏弹在工作台 shadow 内（带 view），知道了之�
   await settle();
   click(find(shadow, (n) => n.dataset.navKey === "row-title:o/r#issue#1")[0]);   // 展开
   click(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "开工")[0]);   // 议题一：展开双选项
-  click(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "它做 · 自动到草稿 PR（HOTL）")[0]);
+  click(find(shadow, (n) => n.className === "nxopt" && String(n.textContent).startsWith("它做"))[0]);
   await settle();
   const screen = find(shadow, (n) => n.className === "truthscreen")[0];
   assert.ok(screen, "实话屏必须弹在工作台 shadow 内（bug：无 view 时挂到 document，用户看不见）");
@@ -2679,7 +2682,7 @@ test("焦点与朗读区（design-v2 §21 补充 A-7）：朗读区常驻（aria
   assert.equal(live()[0].textContent, "", "动作前朗读区为空");
   find(detail(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("next.start.go"))[0].onclick();
   await settle();
-  find(detail(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("it.do"))[0].onclick();
+  find(detail(), (n) => n.className === "nxopt" && String(n.textContent).startsWith("它做"))[0].onclick();
   await settle();
   const truthOk = find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("it.truth.ok"))[0];
   assert.ok(truthOk, "实话屏在场");
@@ -2726,7 +2729,7 @@ test("朗读区逐动作（design-v2 §21 补充 A-7；D44）：每个动作读�
   assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.override")], "保存人工判断");
   const ddec = render(decide);   // 同实例：开工展开菜单后，human 选项才在场（议题一）
   btn(ddec, t("next.start.go")).onclick(); await wait();   // 开工：展开选项，不播报（菜单不是动作）
-  btn(ddec, t("next.start.human")).onclick(); await wait();
+  find(ddec, (n) => n.className === "nxopt" && String(n.textContent).startsWith("我来做"))[0].onclick(); await wait();
   assert.deepEqual(order.splice(0), ["announce:" + t("announce.done")], "开工→我来做：播报、不重绘（与会话打开并行）");
   assert.deepEqual([...new Set(said)].sort(), ["announce.cancel", "announce.drop", "announce.hold", "announce.undo", "announce.noted", "announce.override", "announce.done", "announce.retry"].map(t).sort(), "八个句子都读到过（pass/reject/release/resumed/deliver 随 gate 卡与发版标记退役）");
 });

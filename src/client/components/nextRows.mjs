@@ -184,12 +184,10 @@ export function renderDecideDetail(detail, item, ctx) {
   }, { reload: false, announce: verb === "hold" ? t("announce.hold") : t("announce.drop") });   // 先放着 / 不做各读各的句子
   const decide = el("div", "nxdecide nxacts");
   // 「开始」（D66）：开工之后这一块换成一句结果。
-  const startCtl = renderStartControl(decide, { c, ctx, onStarted: (node) => { detail.insertBefore(node, decide); decide.remove(); } });
-  decide.append(
-    startCtl.split,
-    btn(t("next.card.holdBtn"), () => decideHere("hold")),
-    btn(t("next.card.dropBtn"), () => decideHere("drop")),
-  );
+  const holdBtn = btn(t("next.card.holdBtn"), () => decideHere("hold"));
+  const dropBtn = btn(t("next.card.dropBtn"), () => decideHere("drop"));
+  const startCtl = renderStartControl(decide, { c, ctx, onStarted: (node) => { detail.insertBefore(node, decide); decide.remove(); }, holdBtn, dropBtn });
+  decide.append(startCtl.split);
   detail.append(decide, startCtl.dir);
   // ③ 更多：标题只写「更多」，里面是旧 rowActions 的三样——改它的判断、复制任务包、查看历史（D18）
   const more = el("details", "override-box nxmore");
@@ -227,7 +225,7 @@ export function renderDecideDetail(detail, item, ctx) {
 // ── 「开始」与目录行（design-v2 §22 D66：做完问我与档位选择器撤下，只剩我来做；「它做」随 G 带着 PR 回来）──
 // 点开始 = 我来做，走 installActions 的钩子 ctx.startWork（Task 12）：按仓库记住的目录、首次弹选择器、托管克隆、
 // 重试态 another、workspace-not-found 回落，全在那条路径里；这里不另写。settings.autonomy 键留在 store（D76），界面不再读写。
-function renderStartControl(host, { c, ctx, onStarted }) {
+function renderStartControl(host, { c, ctx, onStarted, holdBtn, dropBtn }) {
   const { t, api, lang } = ctx;
   let outcome = null;
   let pick;                      // 这一次的目录去向：换了目录才有（D17）
@@ -242,16 +240,32 @@ function renderStartControl(host, { c, ctx, onStarted }) {
     split.innerHTML = "";
     if (!picked) {
       split.append(btn(t("next.start.go"), () => { picked = "menu"; draw(); }));
+      if (holdBtn) split.append(holdBtn);
+      if (dropBtn) split.append(dropBtn);
     } else if (picked === "menu") {
-      split.append(btn(t("next.start.human"), async () => {
+      // 乔布斯式（主人反馈 2026-12-03）：一次只做一个决定——整行让位给一张「谁来做？」选择卡，
+      // 两个选项各带一句人话说明（HITL/HOTL 降为副行小字），取消即复原，不再五按钮挤一行。
+      const menu = el("div", "nxstartmenu");
+      menu.append(el("p", "nxstartq", t("next.start.who")));
+      const mkOpt = (titleKey, subKey, fn) => {
+        const b = el("button", "nxopt");
+        b.append(el("b", null, t(titleKey)), el("span", "nxoptsub", t(subKey)));
+        b.onclick = fn;
+        return b;
+      };
+      menu.append(mkOpt("next.start.humanT", "next.start.humanS", async () => {
         picked = "human"; draw();
         // 议题一规格：手动开始弹出选择目录的窗口（相关条件在弹窗内——记住的目录/托管/本地/换个目录）；取消不开工
         const chosen = await ctx.pickDir?.(c, { t, view: ctx.view });
         if (chosen === undefined) { picked = null; drawButtons(); return; }
         pick = chosen; draw(); begin();
       }));
-      if (isItDoable) split.append(btn(t("it.do"), () => { picked = "auto"; draw(); doIt(); }));   // HOTL：实话屏门控在 doIt 内
-      split.append(btn(t("next.start.cancel"), () => { picked = null; drawButtons(); }));
+      if (isItDoable) menu.append(mkOpt("next.start.autoT", "next.start.autoS", () => { picked = "auto"; draw(); doIt(); }));   // HOTL：实话屏门控在 doIt 内
+      const cancel = el("button", "nxoptcancel");
+      cancel.textContent = t("next.start.cancel");
+      cancel.onclick = () => { picked = null; drawButtons(); };
+      menu.append(cancel);
+      split.append(menu);
     }
     // picked==="human"/"auto"：按钮区清空——结果由 outcome/chip 接管
   };

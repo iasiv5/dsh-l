@@ -198,7 +198,7 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     ghBin: join(dir, "bin", "gh"), ghTmp: join(dir, "tmp"), spawn: spawnCb,
     // M1 启动时读一次模板目录（内置 loop-v1 + workflows/*.json）；用户模板改动重启生效——design-v2 §3。
     runner,
-    feishu: { notifier, setWebhook },
+    feishu: { notifier, setWebhook, getWebhook },
     // 开工会话（Work Session）：composeWorkWorld 以 ctx 服务装配；settings 传取值函数（评审 impl#1——
     // store.setSettings 整体替换引用，装配期对象快照会 stale）；startWork 绑定 world 后交 handlers（测试注 fake）。
     // home/stat 承载本地检出默认命中；workspace 供托管克隆。

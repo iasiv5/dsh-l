@@ -46,12 +46,12 @@ export function openSettings(shadow, { t, current = {}, onSaved, deps = {} } = {
   const notify = group(t("settings2.notifyTitle"));
   const notifyHint = document.createElement("p");
   notifyHint.className = "setsub";
-  notifyHint.textContent = t("feishu.hint");
+  notifyHint.textContent = current.webhookConfigured ? t("feishu.configured") : t("feishu.hint");   // 主人反馈：已配置状态可见
   notify.append(notifyHint);
   const feishuInput = document.createElement("input");
   feishuInput.className = "feishuinput";
   feishuInput.type = "url";
-  feishuInput.placeholder = "https://open.feishu.cn/open-apis/bot/v2/hook/…";
+  feishuInput.placeholder = current.webhookConfigured ? t("feishu.placeholderConfigured") : "https://open.feishu.cn/open-apis/bot/v2/hook/…";
   feishuInput.setAttribute("aria-label", t("feishu.url"));
   const feishuMsg = document.createElement("span");
   feishuMsg.className = "feishumsg";
@@ -76,6 +76,10 @@ export function openSettings(shadow, { t, current = {}, onSaved, deps = {} } = {
     feishuSaveBtn,
     btn(t("feishu.test"), async () => {
       feishuMsg.textContent = ""; feishuMsg.classList.remove("iserr");
+      if (!feishuInput.value.trim() && current.webhookConfigured) {   // 已配置且没填新地址：直接测已存的（主人反馈）
+        try { const r = await a.feishuTest(); feishuMsg.textContent = r.sent ? t("feishu.testOk") : t("feishu.testFail"); } catch (e) { feishuFail(e.message); }
+        return;
+      }
       const bad = feishuCheck(); if (bad) { feishuFail(bad); return; }
       try { await feishuSave(); } catch (e) { feishuFail(e.message); return; }
       try { const r = await a.feishuTest(); feishuMsg.textContent = r.sent ? t("feishu.testOk") : t("feishu.testFail"); } catch (e) { feishuFail(e.message); }
@@ -383,7 +387,7 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
     },
     header(header, { t, state, view }) {
       // A2 设置面板（design-v2 §22 D72）：只放要主人拍板的事；deps 同一个 seam。
-      const b = btn(t("settings.title"), () => openSettings(view.shadow, { t, current: state?.settings ?? {}, onSaved: () => view.reload(), deps: { api: a } }));
+      const b = btn(t("settings.title"), () => openSettings(view.shadow, { t, current: { ...(state?.settings ?? {}), webhookConfigured: state?.webhookConfigured ?? false }, onSaved: () => view.reload(), deps: { api: a } }));
       b.setAttribute("aria-label", t("settings.title"));
       b.dataset.short = t("settings.title").slice(0, 1);
       header.append(b);
