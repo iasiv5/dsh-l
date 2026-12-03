@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { runTriage } from "./triage.mjs";
 import { resolveAgentSelection } from "./agent-selection.mjs";
-import { composeWorkWorld, startWorkSession, resolveLocalWorkspace } from "./worksession.mjs";
+import { startWorkSession, resolveLocalWorkspace } from "./worksession.mjs";
+import { makeHostSessions } from "./host-session.mjs";
 import { homedir } from "node:os";
 import { mkdirSync, statSync } from "node:fs";
 import { dataDir } from "./paths.mjs";
@@ -89,27 +90,6 @@ export const makeTriage = (ctx, sessionRoot) => {
   return { runTriage: (params) => runTriage(world, params) };
 };
 
-// M2 执行器 world（makeTriage 同款 + 审批/工作目录直调——inject 已声明，缺失会在激活期抛错而非静默）。
-const makeExecWorld = (ctx, sessionRoot) => ({
-  async createAgent(sessionId, { model } = {}) {
-    const configured = resolveAgentSelection(model, ctx.agentDefaultModel?.currentSelection?.() ?? { provider: "", model: "" });
-    return ctx.agents.create({
-      sessionId,
-      meta: { cwd: sessionRoot },
-      agentOptions: configured,
-      setup: (_agentCtx, agent) => { agent.model?.select?.(configured); },
-    });
-  },
-  onSessionEvent: (handler) => ctx.on("session/event", (session, event) => handler(String(session?.id ?? ""), event)),
-  userMessage: (text) => ({ id: randomUUID(), role: "user", content: [{ type: "text", text }], source: { kind: "user" } }),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  setPolicy: (agent, policy) => ctx.approval.setPolicy(agent, policy),
-  setWorkingDirectory: (agent, cwd) => ctx.workingDirectory.set(agent, cwd),
-  attach: (sessionId) => attachToLoopWorkspace(ctx, sessionId, sessionRoot),   // 收敛 M1 Task 5：先于 send
-  setTitle: (agent, title) => nameSession(ctx, agent, title),   // 收敛 M1 Task 6
-});
-
-
 // 命令闸门（design-v2 §21 D61 / D63）：挂在宿主 tools/pre-execute 上。cordis waterfall——next() 委托放行，返回 deny 则工具体不执行
 // （dsh-tools/lib/pipeline.js 的 prepare）。只认引擎节点会话；被拦即全停。注册形态照官方先例 ctx.on("tools/pre-execute", (exec, next) => …)。
 // 返回拆卸函数（即 ctx.on 的返回值）。
@@ -120,38 +100,21 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
   try { mkdirSync(sessionRoot, { recursive: true, mode: 0o700 }); } catch {}
   const store = createStore({ filePath: join(dir, "store.json") });
   const workspace = makeWorkspace({ dataDir: dir, ghBin: join(dir, "bin", "gh"), execFile });
-  // 开工会话 world（GLOSSARY「开工会话」；Task 4 装配）：调用序红线在 composeWorkWorld 内。
-  // itWorld（§23 D80/D89）：「它做」的 agent 世界——四件文件工具在 setup 收紧 + guard 兜底；
-  // cwd 锁定托管克隆（workingDirectory.set）、无人值守（approval.setPolicy "never"）、显式选模（makeTriage:71 手法）。
-  const itWorld = {
-    async createAgent(sessionId, { cwd, model } = {}) {
-      // §23：model null → settings.workSessionModel（「开工对话」设置），再落宿主默认
-      const effective = model ?? store.getSettings()?.workSessionModel ?? ctx.agentDefaultModel?.currentSelection?.() ?? { provider: "", model: "" };
-      const configured = resolveAgentSelection(effective.provider ? effective : null, ctx.agentDefaultModel?.currentSelection?.() ?? { provider: "", model: "" });
-      const handle = await ctx.agents.create({
-        sessionId,
-        meta: { cwd },
-        agentOptions: configured,
-        setup: (agentCtx, agent) => {
-          // §23 D53 工具面收紧：cwd 锁定托管克隆 + 审批 never + prompt 禁命令。不按名 restrict——
-          // DSH 全局工具名是插件级（dshm_*），核心文件操作不在 restrictableNames 里。收紧留 D68 证明后补。
-          agent.model?.select?.(configured);
-          ctx.workingDirectory.set(agent, cwd);
-          ctx.approval.setPolicy(agent, "never");
-        },
-      });
-      return handle;
-    },
+  // 开工会话 world（GLOSSARY「开工会话」）：调用序红线由宿主会话 module 的 open 落定。
+  // 宿主服务面：三种宿主会话形态共用（inject 已声明，缺席会在激活期抛错而非静默）。
+  const hostServices = {
+    agents: ctx.agents, agentDefaultModel: ctx.agentDefaultModel, workingDirectory: ctx.workingDirectory, approval: ctx.approval,
     onSessionEvent: (handler) => ctx.on("session/event", (session, event) => handler(String(session?.id ?? ""), event)),
-    userMessage: (text) => ({ id: randomUUID(), role: "user", content: [{ type: "text", text }], source: { kind: "user" } }),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    attach: (sessionId) => attachToLoopWorkspace(ctx, sessionId, sessionRoot),
     setTitle: (agent, title) => nameSession(ctx, agent, title),
+    archiveSession: (sessionId) => archiveSession(ctx, sessionId),
   };
+  // 执行会话（§23 D80/D89）：cwd 锁定托管克隆 + 审批 never + 显式选模（module 内落定）；模型取 settings.workSessionModel，再落宿主默认。
+  const runSessions = makeHostSessions({ ...hostServices, attach: (sessionId) => attachToLoopWorkspace(ctx, sessionId, sessionRoot) });
   const runner = makeRunner({
     store,
     workspace,
-    world: itWorld,
+    sessions: runSessions,
+    sessionModelOf: () => store.getSettings()?.workSessionModel ?? null,
     ghBin: join(dir, "bin", "gh"),
     execFile,
     provider: github,
@@ -167,17 +130,8 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
   if (recovered.resumed || recovered.interrupted) {
     (ctx.logger ?? console).info?.("[dsh-l] runner.recover", `resumed=${recovered.resumed} interrupted=${recovered.interrupted}`);   // host.mjs:274 先例
   }
-  const workWorld = composeWorkWorld({
-    agents: ctx.agents,
-    workingDirectory: ctx.workingDirectory,
-    approval: ctx.approval,
-    agentDefaultModel: ctx.agentDefaultModel,
-    settings: () => store.getSettings(),
-    userMessage: (text) => ({ id: randomUUID(), role: "user", content: [{ type: "text", text }], source: { kind: "user" } }),
-    // 会话头目录等于会话根目录（托管开工）→ 归「DSH Loop Forge」；否则挂到该目录已登记的工作区。
-    attachHost: (sessionId, cwd) => (cwd === sessionRoot ? attachToLoopWorkspace(ctx, sessionId, sessionRoot) : joinWorkspace(ctx, sessionId, cwd)),
-    setTitle: (agent, title) => nameSession(ctx, agent, title),   // 收敛 M1 Task 6
-  });
+  // 开工会话：会话头目录等于会话根目录（托管开工）→ 归「DSH Loop Forge」；否则挂到该目录已登记的工作区。
+  const workSessions = makeHostSessions({ ...hostServices, attach: (sessionId, headerCwd) => (headerCwd === sessionRoot ? attachToLoopWorkspace(ctx, sessionId, sessionRoot) : joinWorkspace(ctx, sessionId, headerCwd)) });
   // 飞书通知（design-v2 §13.3/§13.4）：webhook 经 credentials 存取（ref=DSH_L_FEISHU_WEBHOOK_URL）；
   // emit → formatNotice → sendNotice，fire-and-forget（尽力而为，通知失败不影响引擎）。
   const getWebhook = async () => {
@@ -199,10 +153,9 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     // M1 启动时读一次模板目录（内置 loop-v1 + workflows/*.json）；用户模板改动重启生效——design-v2 §3。
     runner,
     feishu: { notifier, setWebhook, getWebhook },
-    // 开工会话（Work Session）：composeWorkWorld 以 ctx 服务装配；settings 传取值函数（评审 impl#1——
-    // store.setSettings 整体替换引用，装配期对象快照会 stale）；startWork 绑定 world 后交 handlers（测试注 fake）。
+    // 开工会话（Work Session）：startWork 经宿主会话 module（work 形态）；settings 每次开工现读（不再有装配期快照）。
     // home/stat 承载本地检出默认命中；workspace 供托管克隆。
-    startWork: (deps, params) => startWorkSession(workWorld, deps, params),
+    startWork: (deps, params) => startWorkSession(workSessions, deps, params),
     home: homedir(),
     stat: (p) => statSync(p),
     workspace,

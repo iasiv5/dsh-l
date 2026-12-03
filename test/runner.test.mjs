@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { makeRunner } from "../src/loop/runner.mjs";
 import { assistantMessage, turnEnd } from "./fixtures/host-events.mjs";
+import { makeHostSessions } from "../src/host-session.mjs";
+import { makeFakeHost } from "./helpers/fake-host.mjs";
 
 // 夹具：内存 store（Task 2 的 runs 形状）、注入 execFile/provider/fetch/world——不真 clone、不真开网。
 // world 桩在 send 后派 turn/end（末条 assistant 文本随事件来）；hang:true 时派不了（模拟 agent 卡住，测 stop 竞态）。
@@ -34,25 +36,22 @@ function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败
   const log = [];
   const calls = { exec: [], creates: [], checkCalls: 0, credRetried: false, cancels: [] };
   const store = fakeStore();
-  const world = {
-    createAgent: async (sessionId, { cwd, allow, model } = {}) => {
-      calls.creates.push({ sessionId, cwd, allow, model });
-      return { agent: { send: async (msg, mode, flag) => {
-        log.push(["sent", String(msg?.content?.[0]?.text ?? "")]);   /* 全文记录：回炉 prompt 的 CI 日志段在 80 字符之外 */ if (hang) return;   // hang：不派事件（模拟 agent 卡住，测 stop/超时竞态）
-        const text = endKind === "completed" ? "改好了 " + sessionId + "\nfix: t" : "改到了一半 " + sessionId;   // 非 completed：半截文本，证明它不会被当成果
-        setImmediate(() => { world._h?.(sessionId, assistantMessage(text)); world._h?.(sessionId, turnEnd(endKind, { code: "QUOTA" })); });
-      }, cancel: (cause) => { calls.cancels.push([sessionId, cause]); } } };
-    },
-    onSessionEvent: (h) => { world._h = h; },
-    userMessage: (text) => ({ role: "user", content: [{ type: "text", text }] }),
-    sleep: async () => { log.push(["sleep"]); },
-    attach: async () => {},
-    setTitle: () => {},
-  };
+  // 假宿主 + 真 adapter（Task 3）：单测经 makeHostSessions 走真宿主会话 module，不再手搓 world 桩。
+  const host = makeFakeHost({ onSend: (sid, text) => {
+    log.push(["sent", text]);   // 全文记录：回炉 prompt 的 CI 日志段在 80 字符之外
+    if (hang) return null;   // hang：不派事件（模拟 agent 卡住，测 stop/超时竞态）
+    const t = endKind === "completed" ? "改好了 " + sid + "\nfix: t" : "改到了一半 " + sid;   // 非 completed：半截文本，证明它不会被当成果
+    return [assistantMessage(t), turnEnd(endKind, { code: "QUOTA" })];
+  } });
+  const baseCreate = host.agents.create;
+  host.agents.create = async (opts) => { calls.creates.push({ sessionId: opts.sessionId, cwd: opts.meta.cwd }); return baseCreate(opts); };
+  calls.cancels = host.cancels;
+  const sessions = makeHostSessions(host);
   const runner = makeRunner({
     store,
     workspace: { ensure: async ({ key, branch }) => { log.push(["clone", key, branch]); return { dir: "/w/" + key.replace(/[^A-Za-z0-9._-]/g, "_"), cloned: true }; }, dirOf: (key) => "/w/" + key.replace(/[^A-Za-z0-9._-]/g, "_") },
-    world,
+    sessions,
+    sleep: async () => { log.push(["sleep"]); },
     ghBin: "/gh/dir/gh",
     execFile: async (cmd, args) => {
       const c = [cmd, ...args].join(" ");
@@ -106,7 +105,7 @@ function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败
       await new Promise((r) => setImmediate(r));
     }
   };
-  return { runner, log, calls, store, untilTerminal };
+  return { runner, log, calls, store, untilTerminal, host };
 }
 
 test("runner 直线：start → 克隆 → agent 一轮 → 固定程序 commit/push/pr → CI 绿 → review + 通知；agent 只拿四件文件工具；setDelivery 进对账集", async () => {
@@ -431,8 +430,8 @@ test("让它停下 = 真取消宿主回合：hang 轮 stop 后 cancel 收 { kind
   await new Promise((r) => setImmediate(r));
   await h.runner.stop(run.id, { reason: "user", final: "held" });
   assert.equal(h.calls.cancels.length, 1, "stop 取消了在飞回合");
-  assert.equal(h.calls.cancels[0][1].kind, "hook");
-  assert.match(h.calls.cancels[0][1].reason, /stopped/);
+  assert.equal(h.calls.cancels[0].cause.kind, "hook");
+  assert.match(h.calls.cancels[0].cause.reason, /stopped/);
 });
 
 test("回合超时 = 先取消再拒绝：failed agent-timeout，cancel 恰一次", async () => {
@@ -440,5 +439,5 @@ test("回合超时 = 先取消再拒绝：failed agent-timeout，cancel 恰一�
   const { run } = await h.runner.start("o/r#issue#1");
   assert.equal(await h.untilTerminal(run.id), "failed");
   assert.equal(h.store.getRun(run.id).error, "agent-timeout");
-  assert.deepEqual(h.calls.cancels.map((x) => x[1].kind), ["hook"]);
+  assert.deepEqual(h.calls.cancels.map((x) => x.cause.kind), ["hook"]);
 });
