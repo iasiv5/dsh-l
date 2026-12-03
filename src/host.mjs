@@ -11,7 +11,7 @@ import { dataDir } from "./paths.mjs";
 import { createStore } from "./store.mjs";
 import { makeWorkspace, sweepActiveKeys } from "./engine/workspace.mjs";
 import { makeRunner } from "./loop/runner.mjs";
-import { makeFeishu, formatNotice } from "./feishu.mjs";
+import { makeFeishu, formatNotice, dedupeSystemNotice } from "./feishu.mjs";
 import * as github from "./github.mjs";
 import { makeHandlers } from "./handlers.mjs";
 import { createTrustGuard, makeHttpHandler } from "./http.mjs";
@@ -92,6 +92,7 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
   };
   // 执行会话（§23 D80/D89）：cwd 锁定托管克隆 + 审批 never + 显式选模（module 内落定）；模型取 settings.workSessionModel，再落宿主默认。
   const runSessions = makeHostSessions({ ...hostServices, attach: (sessionId) => attachToLoopWorkspace(ctx, sessionId, sessionRoot) });
+  const systemNoticeAt = new Map();   // 系统级通知 24h 同因去重（内存态：重启失忆可接受，方案 §4.2）
   const runner = makeRunner({
     store,
     workspace,
@@ -103,7 +104,9 @@ export function buildRuntime(ctx, config, { makeTriage, listCatalog = async () =
     token: () => github.resolveToken({ credentials: ctx.credentials, tokenRef: config?.githubTokenRef ?? null, execFile, ghPath: join(dir, "bin", "gh") }),
     fetch: globalThis.fetch,
     concurrencyOf: () => store.getSettings().engineConcurrency ?? 2,
-    emit: (evt) => { Promise.resolve(notifier.sendNotice(formatNotice(evt, store.getSettings().noticeLang ?? "zh-CN"))).catch(() => {});
+    emit: (evt) => {
+      if (!dedupeSystemNotice(systemNoticeAt, evt)) return;   // 系统级同因 24h 内只发首条
+      Promise.resolve(notifier.sendNotice(formatNotice(evt, store.getSettings().noticeLang ?? "zh-CN"))).catch(() => {});
   },
   });
   // 孤儿恢复（§23 补；评审 R2-1 / impl-R1 修正：原插进 emit 体——每次通知都全量扫 runs 并误标并发中活 run。

@@ -424,3 +424,13 @@ test("getCheckRuns conclusion 矩阵：failure 族挡绿；skipped/neutral 不�
   const fetchNone = async () => ({ ok: true, json: async () => ({ check_runs: [] }) });
   assert.equal((await getCheckRuns({ repo: "o/r", sha: "s", token: "t", fetch: fetchNone })).state, "none");
 });
+
+test("getCheckRuns failure：带失败 job 直达链接 html_url（通知链接行，同响应白拿）", async () => {
+  const { getCheckRuns } = await import("../src/github.mjs");
+  const res = await getCheckRuns({ repo: "o/r", sha: "s", token: "t", fetch: async () => ({ ok: true, json: async () => ({ check_runs: [{ conclusion: "success" }, { conclusion: "failure", html_url: "https://github.com/o/r/actions/runs/9/job/1" }] }) }) });
+  assert.equal(res.state, "failure", "failure 族挡绿不变");
+  assert.equal(res.url, "https://github.com/o/r/actions/runs/9/job/1", "失败 check-run 的 html_url 进结果（通知 ciUrl 源）");
+  const noUrl = await getCheckRuns({ repo: "o/r", sha: "s", token: "t", fetch: async () => ({ ok: true, json: async () => ({ check_runs: [{ conclusion: "failure" }] }) }) });
+  assert.equal(noUrl.state, "failure");
+  assert.equal("url" in noUrl, false, "html_url 缺席时形状与旧一致（兼容既有断言）");
+});

@@ -110,7 +110,10 @@ export async function getCheckRuns({ repo, sha, token, fetch: f = globalThis.fet
   if (runs.length === 0) return { state: "none" };
   const FAIL_BLOCK = new Set(["failure", "timed_out", "action_required", "cancelled"]);
   const OK = new Set(["success", "skipped", "neutral"]);   // skipped/neutral 不挡绿（实证 2026-12-02：purge-jsdelivr skipped 卡死 watchCi）
-  if (runs.some((c) => FAIL_BLOCK.has(c.conclusion))) return { state: "failure" };
+  if (runs.some((c) => FAIL_BLOCK.has(c.conclusion))) {
+    const bad = runs.find((c) => FAIL_BLOCK.has(c.conclusion));   // 失败 job 直达链接（通知链接行）：同响应白拿 html_url，零额外请求
+    return bad?.html_url ? { state: "failure", url: bad.html_url } : { state: "failure" };
+  }
   if (runs.every((c) => OK.has(c.conclusion))) return { state: "success" };
   return { state: "pending", conclusions: runs.map((c) => c.conclusion ?? c.status ?? "?") };
 }

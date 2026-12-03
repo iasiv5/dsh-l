@@ -65,7 +65,7 @@ export function makeRunner({ store, workspace, sessions, sessionModelOf = () => 
   function failTurn(run, c, code) {
     store.patchRun(run.id, { status: "failed", error: code });
     store.setStage(run.key, "building", code === "agent-interrupted" ? "它的回合被打断了，点再试一次接着来" : "它这一轮没收好尾（" + code + "）");
-    emit({ type: "it-failed", key: run.key, reason: code, url: c.url, title: c.title });
+    emit({ type: "it-failed", key: run.key, reason: code, url: c.url, title: c.title, repo: c.repo, number: c.number, branch: run.branch, runId: run.id, ts: Date.now() });
   }
 
   function buildPrompt(c, body, round, ciLog, prevFail = null) {
@@ -152,6 +152,7 @@ export function makeRunner({ store, workspace, sessions, sessionModelOf = () => 
   const lastLine = (text) => (text ?? "").split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
   const summaryOf = (text) => (text ?? "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 3).join("\n");
 
+  const firstLine = (text) => (text ?? "").split("\n").map((l) => l.trim()).filter(Boolean)[0] ?? "";   // 通知 errLine：失败日志首条错误行（通知档改版）
   async function start(key) {
     const c = store.getCandidate(key);
     if (!c) throw Object.assign(new Error("candidate not found"), { status: 404 });
@@ -216,7 +217,7 @@ export function makeRunner({ store, workspace, sessions, sessionModelOf = () => 
             // 首轮空轮：agent 看完判定无需改动（或上一轮修复已在分支里）——如实归因收线，不硬开 PR（实证 2026-12-02：gh pr create 撞已有 PR 报 already exists）
             store.patchRun(run.id, { status: "failed", error: "no-changes" });
             store.setStage(run.key, "building", "它看完说不用改——上一轮的修复可能还在分支上，你来拿主意");
-            emit({ type: "it-failed", key: run.key, reason: "no-changes", title: c.title, url: c.url });
+            emit({ type: "it-failed", key: run.key, reason: "no-changes", title: c.title, url: c.url, repo: c.repo, number: c.number, branch: run.branch, runId: run.id, ts: Date.now() });
             return;
           }
         }
@@ -241,24 +242,24 @@ export function makeRunner({ store, workspace, sessions, sessionModelOf = () => 
         promote();   // 议题二：agent 槽释放，FIFO 晋升下一个 queued
         const ci = await watchCi({ repo: run.repo, sha, runId: run.id });
         if (ci.state === "stopped") return;   // R1-11：已停，stop 自己收尾
-        store.patchRun(run.id, { status: "building", ci: { state: ci.state, log: ci.detail ?? lastFailLog } });
+        store.patchRun(run.id, { status: "building", ci: { state: ci.state, log: ci.detail ?? lastFailLog, ...(ci.url ? { url: ci.url } : {}) } });
         if (ci.state === "error") {   // R1-1：error ≠ none——绝不假绿进 review
           store.setStage(run.key, "building", "CI 查询失败：" + (ci.detail ?? ""));
           store.patchRun(run.id, { status: "failed" });
-          emit({ type: "it-failed", key: run.key, reason: "ci-error", url: c.url, title: c.title });
+          emit({ type: "it-failed", key: run.key, reason: "ci-error", url: c.url, title: c.title, repo: c.repo, number: c.number, branch: run.branch, runId: run.id, ts: Date.now() });
           return;
         }
         if (ci.state === "success") {
           store.patchRun(run.id, { status: "review" });
           store.setStage(run.key, "review", "草稿 PR #" + run.pr.number + " 开好，CI 绿");
-          emit({ type: "review-ready", key: run.key, prNumber: run.pr.number, prUrl: run.pr.url, url: c.url, title: c.title });
+          emit({ type: "review-ready", key: run.key, prNumber: run.pr.number, prUrl: run.pr.url, url: c.url, title: c.title, verify: "ok", repo: c.repo, number: c.number, branch: run.branch, runId: run.id, rounds: round, ts: Date.now() });
           return;
         }
         if (ci.state === "failure") {
           if (round >= MAX_ROUNDS) {
             store.patchRun(run.id, { status: "failed" });   // ci.log 已在上轮 patchRun 落库
             store.setStage(run.key, "building", "CI " + MAX_ROUNDS + " 轮没过");
-            emit({ type: "it-failed", key: run.key, reason: "ci-exhausted", url: c.url, title: c.title });
+            emit({ type: "it-failed", key: run.key, reason: "ci-exhausted", url: c.url, title: c.title, repo: c.repo, number: c.number, branch: run.branch, runId: run.id, errLine: firstLine(lastFailLog), ciUrl: ci.url ?? null, ts: Date.now() });
             return;
           }
           const failLog = await fetchFailLog({ repo: run.repo, sha, dir });
@@ -270,7 +271,7 @@ export function makeRunner({ store, workspace, sessions, sessionModelOf = () => 
         // none / timeout：没人验或等不到——照样进等你看，写明原因（软核对 D83 的运行时兜底）
         store.patchRun(run.id, { status: "review" });
         store.setStage(run.key, "review", "草稿 PR #" + run.pr.number + " 开好（" + (ci.state === "none" ? "该仓没有 CI" : "CI 等待超时") + "）");
-        emit({ type: "review-ready", key: run.key, prNumber: run.pr.number, prUrl: run.pr.url, url: c.url, title: c.title });
+        emit({ type: "review-ready", key: run.key, prNumber: run.pr.number, prUrl: run.pr.url, url: c.url, title: c.title, verify: ci.state === "none" ? "none" : "timeout", repo: c.repo, number: c.number, branch: run.branch, runId: run.id, rounds: round, ts: Date.now() });
         return;
       }
     } catch (e) {
@@ -287,7 +288,7 @@ export function makeRunner({ store, workspace, sessions, sessionModelOf = () => 
       store.patchRun(run.id, { status: "failed", error: errCode });
       store.setStage(run.key, "building", String(e?.message ?? e).slice(0, 160));
       log(run.id, code, detail.slice(0, 400));   // retro D：execFile 的 message 只有命令名，stderr/stdout 才是诊断主体
-      emit({ type: "it-failed", key: run.key, reason: code, url: c.url, title: c.title });
+      emit({ type: "it-failed", key: run.key, reason: code, url: c.url, title: c.title, repo: c.repo, number: c.number, branch: run.branch, runId: run.id, base: store.getRepoFacts?.(c.repo)?.defaultBranch ?? null, ts: Date.now() });
     } finally {
       // live 与 drive 生命周期对齐（评审 R5 措辞更正后的守卫版）：credentials 重试经 return drive("push") 重入时外层 finally 先行
       //（该窗口无在飞回合；ci-wait 期 cancel stale handle 是宿主 no-op——runtime-types.d.ts:180）。终态守卫删除，防 catch 二次抛错路径漏删。

@@ -94,7 +94,7 @@ function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败
     now: () => new Date("2026-12-02T00:00:00Z"),
     concurrencyOf: () => 2,
     cmdTimeoutMs, turnTimeoutMs,
-    emit: (evt) => log.push(["emit", evt.type, evt.key ?? "", evt.reason ?? ""]),
+    emit: (evt) => log.push(["emit", evt.type, evt.key ?? "", evt.reason ?? "", evt]),
   });
   const untilTerminal = async (runId, ms = 2000) => {
     const t0 = Date.now();
@@ -118,6 +118,9 @@ test("runner 直线：start → 克隆 → agent 一轮 → 固定程序 commit/
   assert.equal(store.cands["o/r#issue#1"].stage, "review");
   assert.deepEqual(store.cands["o/r#issue#1"].delivery, { prNumber: 9, prUrl: "https://github.com/o/r/pull/9", merged: false, mergedAt: null }, "setDelivery 进对账集（R1-5）");
   assert.ok(log.some((x) => x[0] === "emit" && x[1] === "review-ready"), "PR 开好 → 通知");
+  const rrEvt = log.find((x) => x[0] === "emit" && x[1] === "review-ready")?.[4] ?? {};
+  assert.equal(rrEvt.verify, "ok", "review-ready 通知带 verify 档（通知档改版）");
+  assert.ok(rrEvt.repo && rrEvt.number != null && rrEvt.branch && rrEvt.runId && rrEvt.ts, "review-ready 通知带任务标识（repo/number/branch/runId/ts）");
   assert.equal(calls.creates.length, 1, "恰一轮 agent");
   assert.ok(calls.creates[0].cwd, "cwd 锁定托管克隆");   // §23：不按名 restrict（DSH 全局工具名不匹配），改用 cwd 锁定 + 审批 never + prompt 禁命令
   assert.equal(calls.creates[0].cwd, "/w/o_r_issue_1", "cwd 锁定托管克隆");
