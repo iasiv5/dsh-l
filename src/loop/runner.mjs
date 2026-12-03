@@ -87,7 +87,6 @@ export function makeRunner({ store, workspace, sessions, sessionModelOf = () => 
 
   // 等一个已创建的 agent 会话跑完本轮，返回末条 assistant 文本。事件约定（executor.mjs 同款）：
   // session/event → { type: "message", message: { role, content } } 与 turn 终态。这里用轮询等价实现：
-  // driveAgent 通过 world.onSessionEvent 订阅并在终态 resolve；world 桩里由测试驱动。
 
   // 推送护栏（D57）：只推工作分支；改动不含 .github/、不含符号链接、不含像钥匙的东西；不强推、不推标签。
   async function assertPushable(dir, branch) {
