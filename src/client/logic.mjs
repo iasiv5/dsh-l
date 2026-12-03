@@ -1,9 +1,16 @@
+// stage 枚举客户端镜像（issue #3 单一真源同步位）：与 src/store.mjs 的 STAGES / MANUAL_STAGES 一字不差——
+// client 不能 import store.mjs（其依赖 node:fs，会破坏 client bundle），故此处保留字面量数组；
+// 改枚举须双侧同步，test/stage-parity.test.mjs 两侧比对钉住一致性。
+export const STAGES = ["inbox", "triaged", "building", "review", "shipped", "closed", "held"];
+export const MANUAL_STAGES = STAGES.filter((s) => s !== "building" && s !== "shipped");
+
+// 清单分组（呈现序，成员 ⊆ STAGES 镜像；第二位 dim=视觉弱化）
 const GROUPS = [
-  ["inbox", false], ["triaged", false], ["gating", false],
+  ["inbox", false], ["triaged", false], ["review", false],
   ["building", true], ["shipped", true], ["closed", true],
 ];
 const bucketOf = (stage) => {
-  if (stage === "inbox" || stage === "triaged" || stage === "gating" || stage === "shipped") return stage;
+  if (stage === "inbox" || stage === "triaged" || stage === "review" || stage === "shipped") return stage;
   if (stage === "building" || stage === "verifying") return "building";
   return "closed";
 };
@@ -45,7 +52,8 @@ export function pickTriageBatch(list, filters = {}) {
 
 // 可开工阶段（design-v2 §20 第 19、28 条）：待拍板或已分诊。取消执行后候选回已分诊，可直接再次开工；
 // 「暂无待拍板候选」的引导文案随之退场（开工按钮出现在每一个可开工行上）。
-export const startable = (c) => c?.stage === "gating" || c?.stage === "triaged";
+// v5（issue #3 清场）：待拍板阶段退役，可开工 = 已分诊（服务端 triaged-only 同口径）；重试态由调用方另行判断。
+export const startable = (c) => c?.stage === "triaged";
 // 执行目录名的客户端镜像（design-v2 §20 第 28 条）：与 src/engine/workspace.mjs 的 sanitizeKey 同构——非 A-Za-z0-9._- 一律换 _。
 export const runDirName = (key) => String(key ?? "").replace(/[^A-Za-z0-9._-]/g, "_");
 
@@ -56,7 +64,7 @@ export function stageCounts(list) {
     ingest: all.length,
     backlog: n((c) => c.stage === "inbox"),
     triage: n((c) => Boolean(c.triage)),
-    feedback: n((c) => c.stage === "gating"),
+    feedback: n((c) => c.stage === "review"),
     build: n((c) => c.stage === "building"),
     verify: n((c) => c.stage === "verifying"),
     ship: n((c) => c.stage === "shipped"),
@@ -148,8 +156,8 @@ export function needsReview({ candidates, runs = [] } = {}) {
 // 看板列（design-v2 §13.6）：6 列与清单分组同构（bucketOf）；卡片 movable 仅白名单
 // stage（building/verifying 禁手工迁移，v1 postStage 校验沿用）；run 状态由调用方经 runBlock 在行内承载。
 export function kanbanColumns({ candidates } = {}) {
-  const movableStages = new Set(["inbox", "triaged", "held", "closed"]);   // D67+D78：shipped 只能由 PR 证明；gating 已退役
-  const columns = [["inbox", false], ["triaged", false], ["gating", false], ["building", false], ["shipped", false], ["closed", false]]
+  const movableStages = new Set(["inbox", "triaged", "held", "closed"]);   // D67+D78：shipped 只能由 PR 证明；building/review 由 runner 写
+  const columns = [["inbox", false], ["triaged", false], ["review", false], ["building", false], ["shipped", false], ["closed", false]]   // 成员与 GROUPS/STAGES 镜像同步（issue #3）
     .map(([id, dim]) => ({ id, dim, cards: [], movable: false }));
   const byId = Object.fromEntries(columns.map((col) => [col.id, col]));
   for (const c of candidates ?? []) {
@@ -161,33 +169,32 @@ export function kanbanColumns({ candidates } = {}) {
 
 // ---- P0 UI/UX 升级纯函数（docs/plans/2026-11-22-p0-uiux-upgrade-implementation-plan.md Task 3）----
 
-// 六态判定（P0-2 契约 §7）：优先级 failed > gating > unread > running > done > idle；seen 为布尔
-// （workbench 持有 seenRuns 集合，调用处换算，logic 层不收集合）。gating 统一承载 G1 待拍板 /
-// waiting run / G3 待发版三来源——与 needsReview 收件箱口径互补。
+// 六态判定（P0-2 契约 §7，v5 改名）：优先级 failed > review > unread > running > done > idle；seen 为布尔
+// （workbench 持有 seenRuns 集合，调用处换算，logic 层不收集合）。review 态统一承载「运行完待拍板 /
+// waiting run / 待发版」来源——与 needsReview 收件箱口径互补。原「待拍板」态值随阶段退役更名 review。
 export function candidateState({ candidate, run = null, seen = false } = {}) {
   if (candidate?.stage === "shipped" || candidate?.delivery?.merged) return "done";   // 已合并优先于 run 终态（首例交付实录回归）
   if (run?.status === "failed") return "failed";
   if (run?.status === "building" || run?.status === "ci-wait") return seen ? "running" : "unread";
-  if (candidate?.stage === "review" || run?.status === "review") return "gating";
+  if (candidate?.stage === "review" || run?.status === "review") return "review";
   if (candidate?.stage === "building") return seen ? "running" : "unread";
   return "idle";
 }
 // 会话行六态（P0-2）：孤儿行（item=null，summary 兜底行）仅认 summary.running，其余 idle。
-// 契约注记（rev-impl S2）：不区分 item.kind——kind="run" 的行停在闸门（stage=gating）同样呈现
+// 契约注记（rev-impl S2）：不区分 item.kind——kind="run" 的行停在闸门（stage=review）同样呈现
 // 「待你处理」，属对计划 §7「work 门」的有意泛化，测试钉死该语义。
 export function sessionState(item, summary = null) {
   if (summary?.running) return "running";
   const stage = item?.candidate?.stage;
   if (stage === "building" || stage === "verifying") return "running";
-  if (stage === "gating") return "gating";
+  if (stage === "review") return "review";
   if (stage === "shipped") return "done";
   return "idle";
 }
 
-// 正向推进链（P0-1）：仅 inbox→triaged→gating 两跳；gating 之后属闸门语义，看板不带。
+// 正向推进链（P0-1，v5 收敛）：手工仅 inbox→triaged 一跳；triaged 之后由 runner/PR 证明推进（issue #3 清场）。
 export function advanceStageOf(stage) {
   if (stage === "inbox") return "triaged";
-  if (stage === "triaged") return "gating";
   return null;
 }
 
@@ -306,7 +313,7 @@ export function makePinId() {
 //   已交付 → 做完了；已关闭 → 先不做的（主人关掉的，即使当前执行失败也不再催）；
 //   当前执行失败 → 等你看（失败后引擎把阶段落到 held，所以要先于 held 判）；
 //   building / verifying 且有活跃开工会话（candidate.work，store.getWorkSession）→ 在做的（你在做）；
-//   挂起 → 先不做的；其余（inbox / triaged / 没有执行的 gating / 取消后的重试态）→ 等你定。
+//   挂起 → 先不做的；其余（inbox / triaged / 没有执行的候选 / 取消后的重试态）→ 等你定。
 export const NEXT_GROUP_ORDER = ["check", "decide", "working", "done", "shelved"];
 
 export function nextGroups({ candidates, runs = [] } = {}) {

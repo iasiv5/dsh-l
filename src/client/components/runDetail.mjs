@@ -8,7 +8,7 @@ const el = (tag, cls, text) => {
   return n;
 };
 
-const DOT_CLASS = { running: "st-running", waiting: "st-gating", succeeded: "st-done", failed: "st-failed", cancelled: "st-idle", pending: "st-idle", ready: "st-idle", skipped: "st-idle" };
+const DOT_CLASS = { running: "st-running", waiting: "st-review", succeeded: "st-done", failed: "st-failed", cancelled: "st-idle", pending: "st-idle", ready: "st-idle", skipped: "st-idle" };
 
 function nodeStatusLabel(status, t) {
   switch (status) {

@@ -81,7 +81,7 @@ export const en = {
   groups: {
     inbox: "Inbox",
     triaged: "Triaged",
-    gating: "Awaiting decision",
+    review: "Awaiting decision",
     building: "In progress",
     shipped: "Shipped",
     closed: "Closed & held",
@@ -120,7 +120,6 @@ export const en = {
     noToken: "No GitHub credential found: configure a token or sign in to gh on this machine.",
     actionFailed: "Action failed",
     codes: {
-      "gate-requires-gating": "This candidate cannot do that right now: triage it first, or wait until it is no longer in progress",
       "engine-issue-only": "Automatic runs serve issues only; for a PR use Start work",
       "run-already-active": "This candidate already has a run in progress — cancel it or wait",
       "workspace-not-found": "That directory does not exist — pick again",
@@ -176,7 +175,7 @@ export const en = {
     generic: "It didn't finish — the reason is in More",
   },
   meta: { lastRefreshAt: "Last refresh" },
-  stateDot: { running: "Running", gating: "Needs you", unread: "Unseen results", done: "Done", failed: "Failed", idle: "Idle" },
+  stateDot: { running: "Running", review: "Needs you", unread: "Unseen results", done: "Done", failed: "Failed", idle: "Idle" },
   candidate: { draft: "draft" },
   sessions: { badgeGone: "Upstream closed", badgeMissing: "Not in session list", open: "Open", another: "Start another", anotherFailed: "Start another failed" },
   review: { openPr: "Open the PR on GitHub", hintGitHub: "When you have looked, mark it ready or close it on GitHub — merging is always your call." },

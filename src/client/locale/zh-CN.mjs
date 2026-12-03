@@ -81,7 +81,7 @@ export const zhCN = {
   groups: {
     inbox: "待分诊",
     triaged: "已分诊",
-    gating: "待拍板",
+    review: "待拍板",
     building: "进行中",
     shipped: "已交付",
     closed: "已关闭 / 挂起",
@@ -120,7 +120,6 @@ export const zhCN = {
     noToken: "未找到 GitHub 凭据：请配置 token，或在本机登录 gh。",
     actionFailed: "操作失败",
     codes: {
-      "gate-requires-gating": "这个候选现在不能这么操作：要先分诊，或等它不再进行中",
       "engine-issue-only": "自动执行只服务 issue，PR 请用「开工」",
       "run-already-active": "这个候选已有执行在进行，先取消或等它结束",
       "workspace-not-found": "目录不存在，请重新选择",
@@ -176,7 +175,7 @@ export const zhCN = {
     generic: "它没做成，原因记在更多里",
   },
   meta: { lastRefreshAt: "上次刷新" },
-  stateDot: { running: "执行中", gating: "待你处理", unread: "有未看结果", done: "已完成", failed: "失败", idle: "常规" },
+  stateDot: { running: "执行中", review: "待你处理", unread: "有未看结果", done: "已完成", failed: "失败", idle: "常规" },
   candidate: { draft: "草稿" },
   sessions: { badgeGone: "上游已关闭", badgeMissing: "不在会话列表", open: "打开", another: "另开会话", anotherFailed: "另开会话失败" },
   review: { openPr: "在 GitHub 上打开 PR", hintGitHub: "看完在 GitHub 上转正式或关闭——合并永远由你决定。" },

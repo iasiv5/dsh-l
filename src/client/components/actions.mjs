@@ -398,13 +398,13 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
       override.append(v, u, actSel, reason, btn(t("actions.override"), () => go(() => a.override({ key: c.key, validity: v.value, urgency: u.value, action: actSel.value, reason: reason.value, lang }))));
       const stages = row();
       stages.className += " ux-wide";
-      for (const s of ["triaged", "gating", "held", "closed"]) {
+      for (const s of ["triaged", "held", "closed"]) {   // 人工可写子集镜像（store.mjs MANUAL_STAGES 去 inbox/review——待拍板死按钮已清，issue #3）
         const label = s === "held" ? t("recommendedActions.hold") : t("groups." + s);
         stages.append(btn(t("actions.moveTo") + " " + label, () => go(() => a.stage(c.key, s, "")), c.stage === s));
       }
       const runInfo = runBlock(c, lastRuns);
       // 开工会话双入口（GLOSSARY「开工会话」）按钮工厂：桌面行与窄视口主动作行各自实例化（桌面像素零变化红线）。
-      // 打开会话（有活跃行）/我来开（fresh：gating 未放行；重试态：G1 pass + building 且无活跃行——评审 R3-2）。
+      // 打开会话（有活跃行）/我来开（fresh：已分诊才可开工；重试态：G1 pass + building 且无活跃行——评审 R3-2）。
       const workChip = (target, text, warn = false) => {
         const chip = document.createElement("span");
         chip.className = "chip";
@@ -487,16 +487,13 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
       const uxNarrow = document.createElement("div");
       uxNarrow.className = "ux-narrow";
       const uxPrimary = row(); uxPrimary.className = "primary-actions";
-      // 开工路径可发现性（disc 评审）：白名单源阶段 → 首位「移到 待拍板」（gating 态不插——我来开已是主动作；
-      // building/verifying 排除——禁手工迁移口径 + 开工成功产生的 building 行不得出现首位按钮）。
-      if (["inbox", "held", "closed", "shipped"].includes(c.stage)) {   // 收敛 M2 Task 14：已分诊可直接开工，不再需要先「移到 待拍板」
-        uxPrimary.append(btn(t("actions.moveTo") + " " + t("groups.gating"), () => go(() => a.stage(c.key, "gating", ""))));
-      }
+      // 开工路径可发现性（disc 评审）残留清理（issue #3）：首位「移到 待拍板」是已退役阶段的死按钮（服务端
+      // MANUAL_STAGES 拒收），整支删除；已分诊可直接开工（收敛 M2 Task 14），无需中转。
       if (c.work?.sessionId) uxPrimary.append(mkOpen(uxPrimary));
       if (canStart) { uxPrimary.append(mkStart(uxPrimary)); uxPrimary.append(startDirTip()); }
       if (c.taskPackage) uxPrimary.append(btn(t("actions.copyPackage"), () => copy(c.taskPackage)));
       const uxChips = row(); uxChips.className = "stage-chips";
-      for (const s of ["triaged", "gating", "held", "closed"]) {
+      for (const s of ["triaged", "held", "closed"]) {   // 人工可写子集镜像（store.mjs MANUAL_STAGES 去 inbox/review——待拍板死按钮已清，issue #3）
         const label = s === "held" ? t("recommendedActions.hold") : t("groups." + s);
         uxChips.append(btn(t("actions.moveTo") + " " + label, () => go(() => a.stage(c.key, s, "")), c.stage === s));
       }

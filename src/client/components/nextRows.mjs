@@ -27,7 +27,7 @@ export function nextGroupLabel(id, t) {
 }
 
 // 分组标题的六态点：复用 stateDotEl，不新造状态色。
-const GROUP_STATE = { check: "gating", decide: "idle", working: "running", done: "done", shelved: "idle" };
+const GROUP_STATE = { check: "review", decide: "idle", working: "running", done: "done", shelved: "idle" };
 const FOLDED = new Set(["done", "shelved"]);   // 做完了、先不做的：各折成一行
 
 // 清单渲染入口：groups = nextGroups(...) 的输出。row(item) 给 renderRow 的选项，detail(item) 给展开区回调，

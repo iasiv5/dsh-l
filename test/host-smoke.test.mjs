@@ -27,7 +27,7 @@ const stubCtx = () => ({
 
 const seed = (store) => {
   store.upsertCandidates([{ repo: "o/r", type: "issue", number: 1, title: "t", author: "a", labels: [], createdAt: "", updatedAt: "", url: "U", meta: {}, pull: null, bodyExcerpt: "" }]);
-  store.setStage("o/r#issue#1", "gating", "");
+  store.setStage("o/r#issue#1", "review", "");   // v5 终态词（issue #3：上一代待拍板词退役）
 };
 
 test("host 冒烟①：buildRuntime 不抛 + 路由表关键键在位（M4/M2 注入面回归锚）", () => {

@@ -1,4 +1,4 @@
-import { candidateKey, makeRunId } from "./store.mjs";
+import { candidateKey, makeRunId, MANUAL_STAGES } from "./store.mjs";   // MANUAL_STAGES：stage 真源消费（store.mjs 单一真源，issue #3）
 import { scopesOk } from "./github.mjs";   // scope 规则单一来源（纯函数；provider 命名空间之外的规范引用）
 // runs 摘要（G 直线形状，§23 D89）：R3-5——按新形状投影，不再读节点式字段。
 function summarizeRun(r) {
@@ -10,7 +10,6 @@ import { computeLoopHealth } from "./loop/health.mjs";
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 const ACCOUNT_RE = /^[A-Za-z0-9-]{1,39}$/;
-const MANUAL_STAGES = new Set(["inbox", "triaged", "closed", "held", "review"]);   // D67+D78：shipped 由 PR 证明；review 由 runner 写   // D67：shipped 只能由 PR 证明，手动不许写
 const VALIDITY = new Set(["high", "medium", "low"]);
 const URGENCY = new Set(["P0", "P1", "P2", "P3"]);
 const ACTION = new Set(["start", "feedback", "close", "hold"]);
@@ -390,7 +389,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
     },
     async postStage(body) {
       const { key, stage, note } = body ?? {};
-      if (!MANUAL_STAGES.has(stage)) return fail("invalid stage");
+      if (!MANUAL_STAGES.includes(stage)) return fail("invalid stage");
       if (!store.getCandidate(key)) return fail("not found", 404);
       store.setStage(key, stage, note ?? "");
       return { ok: true };
@@ -434,7 +433,7 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
         return { ok: true, sessionId: active.sessionId, reused: true, taskPackage: null };
       }
       if (active && !another && cwdIn && cwdIn !== active.cwd) return fail("work-cwd-conflict", 409);
-      if (!another && !["triaged", "held"].includes(c.stage)) return fail("triaged-only", 409);   // D78：held 重开走开始（先撤销回 triaged）；gating 已退役
+      if (!another && !["triaged", "held"].includes(c.stage)) return fail("triaged-only", 409);   // D78：held 重开走开始（先撤销回 triaged）；待拍板阶段已退役（v5 迁移归并 triaged）
       const itBusy = runner?.alive ? runner.alive(key) : false;
       if (itBusy && (!another || managed)) return fail("run-already-active", 409);   // R3-1：托管目录与它做 run 共享 dirOf 同树
       // 收敛 M2 Task 13：显式目录存在性早守卫（零记账）——stat 抛错＝不存在；返回对象但非目录＝拒绝；返回 null＝未知，照旧放行。

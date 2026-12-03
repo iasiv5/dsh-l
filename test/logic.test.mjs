@@ -8,9 +8,9 @@ let seq = 0;
 const c = (stage, over = {}) => ({ key: "k" + seq++, stage, type: "issue", repo: "o/r", triage: null, ...over });
 
 test("六组归位：building+verifying 并入 building；held/closed/未知并入 closed", () => {
-  const g = groupCandidates([c("inbox"), c("triaged"), c("gating"), c("building"), c("verifying"), c("shipped"), c("held"), c("closed"), c("weird")], t);
+  const g = groupCandidates([c("inbox"), c("triaged"), c("review"), c("building"), c("verifying"), c("shipped"), c("held"), c("closed"), c("weird")], t);
   const n = (id) => g.find((x) => x.id === id).items.length;
-  assert.deepEqual(["inbox", "triaged", "gating", "building", "shipped", "closed"].map(n), [1, 1, 1, 2, 1, 3]);
+  assert.deepEqual(["inbox", "triaged", "review", "building", "shipped", "closed"].map(n), [1, 1, 1, 2, 1, 3]);
   assert.deepEqual(g.filter((x) => x.dim).map((x) => x.id), ["building", "shipped", "closed"]);
 });
 
@@ -27,8 +27,8 @@ test("pickTriageBatch：只取 inbox，尊重仓库过滤，上限 10", () => {
   assert.equal(pickTriageBatch(list, { repo: "all" }).length, 10);
   assert.ok(pickTriageBatch(list, { repo: "o/a" }).every((k) => Number(k.slice(1)) % 2 === 1));
 });
-test("stageCounts：七段计数（含退役 gating 原样计入 triage）", () => {
-  const counts = stageCounts([{ stage: "inbox", triage: null }, { stage: "triaged", triage: {} }, { stage: "gating", triage: {} }, { stage: "building", triage: {} }]);
+test("stageCounts：七段计数（review 计入 feedback）", () => {
+  const counts = stageCounts([{ stage: "inbox", triage: null }, { stage: "triaged", triage: {} }, { stage: "review", triage: {} }, { stage: "building", triage: {} }]);
   assert.deepEqual(counts, { ingest: 4, backlog: 1, triage: 3, feedback: 1, build: 1, verify: 0, ship: 0 });
 });
 
@@ -53,7 +53,7 @@ test("runBlock：按 currentRunId 取 runs 摘要，未命中/无 run 返回 nul
 // ---- Task 2：待我确认聚合 + 看板列（评审 D5/D6）----
 test("kanbanColumns：6 列同构 + 进行中列禁迁移", () => {
   const out = kanbanColumns({ candidates: [c("inbox"), c("building"), c("verifying"), c("shipped"), c("held")] });
-  assert.deepEqual(out.columns.map((col) => col.id), ["inbox", "triaged", "gating", "building", "shipped", "closed"]);
+  assert.deepEqual(out.columns.map((col) => col.id), ["inbox", "triaged", "review", "building", "shipped", "closed"]);
   const byId = Object.fromEntries(out.columns.map((col) => [col.id, col]));
   assert.deepEqual(byId.building.cards.map((x) => x.stage), ["building", "verifying"]);
   assert.deepEqual(byId.closed.cards.map((x) => x.stage), ["held"]);
@@ -66,13 +66,12 @@ test("badgeLabel：计数前缀格式（i18n 模板注入，logic 层零 i18n �
   assert.equal(badgeLabel({ count: 0, label: "DSH Loop Forge", template: "待确认 ({n})" }), "DSH Loop Forge");
 });
 
-// ---- 开工可见性（design-v2 §20 第 19、28 条）：可开工阶段 = gating 或 triaged；引导文案随「待拍板」退场一并删除 ----
+// ---- 开工可见性（design-v2 §20 第 19、28 条；issue #3 清场）：待拍板阶段退役，可开工 = 已分诊 ----
 // 新导出用动态导入引入（实施计划 Task 6 硬规则）：红态下符号为 undefined，红落在调用行。
-test("startable：gating 与 triaged 为真，其余为假", async () => {
+test("startable：triaged 为真，其余（含退役对位的 review）为假", async () => {
   const { startable } = await import("../src/client/logic.mjs");
-  assert.equal(startable({ stage: "gating" }), true);
   assert.equal(startable({ stage: "triaged" }), true);
-  for (const st of ["inbox", "building", "verifying", "shipped", "held", "closed"]) assert.equal(startable({ stage: st }), false, st);
+  for (const st of ["inbox", "review", "building", "verifying", "shipped", "held", "closed"]) assert.equal(startable({ stage: st }), false, st);
   assert.equal(startable(null), false);
 });
 
@@ -81,20 +80,20 @@ test("sessionState 五态 + 孤儿行（item=null 仅认 summary.running；P0-2�
   const { sessionState } = await import("../src/client/logic.mjs");
   assert.equal(sessionState({ kind: "work", candidate: { stage: "building" } }, { running: true }), "running");
   assert.equal(sessionState({ kind: "work", candidate: { stage: "building" } }, { running: false }), "running");
-  assert.equal(sessionState({ kind: "work", candidate: { stage: "gating" } }, { running: false }), "gating");
+  assert.equal(sessionState({ kind: "work", candidate: { stage: "review" } }, { running: false }), "review");
   assert.equal(sessionState({ kind: "work", candidate: { stage: "shipped" } }, { running: false }), "done");
   assert.equal(sessionState({ kind: "work", candidate: { stage: "triaged" } }, { running: false }), "idle");
-  assert.equal(sessionState({ kind: "run", candidate: { stage: "gating" } }, { running: false }), "gating", "run 行停在闸门同为待你处理（实施期泛化，rev-impl S2）");
+  assert.equal(sessionState({ kind: "run", candidate: { stage: "review" } }, { running: false }), "review", "run 行停在闸门同为待你处理（实施期泛化，rev-impl S2）");
   assert.equal(sessionState(null, { running: true }), "running", "孤儿行 running");
   assert.equal(sessionState(null, { running: false }), "idle", "孤儿行非 running 即 idle");
   assert.equal(sessionState(null, null), "idle");
 });
 
-test("advanceStageOf：正向推进链两跳，之后为 null（P0-1）", async () => {
+test("advanceStageOf：正向手工链一跳（inbox→triaged），之后为 null（P0-1；issue #3 清场后待拍板退役）", async () => {
   const { advanceStageOf } = await import("../src/client/logic.mjs");
   assert.equal(advanceStageOf("inbox"), "triaged");
-  assert.equal(advanceStageOf("triaged"), "gating");
-  assert.equal(advanceStageOf("gating"), null);
+  assert.equal(advanceStageOf("triaged"), null);
+  assert.equal(advanceStageOf("review"), null);
   assert.equal(advanceStageOf("shipped"), null);
   assert.equal(advanceStageOf("held"), null);
   assert.equal(advanceStageOf(undefined), null);
@@ -211,10 +210,10 @@ test("runDirName：与 workspace.sanitizeKey 同构（o/r#issue#1 → o_r_issue_
 });
   test("errorText：收录的码 → 词典文案；未收录 → null（调用点回落旧格式）；无 error → null（收敛收口 C3）", async () => {
     const { errorText } = await import("../src/client/logic.mjs");
-    const dict = { "errors.codes.managed-dir-explicit": "托管克隆请用「托管克隆」按钮进入", "errors.codes.gate-requires-gating": "先对待拍板候选放行 G1" };
+    const dict = { "errors.codes.managed-dir-explicit": "托管克隆请用「托管克隆」按钮进入", "errors.codes.engine-issue-only": "自动执行只服务 issue" };
     const t = (k) => dict[k] ?? k;
     assert.equal(errorText("managed-dir-explicit", t), "托管克隆请用「托管克隆」按钮进入");
-    assert.equal(errorText(new Error("gate-requires-gating"), t), "先对待拍板候选放行 G1");
+    assert.equal(errorText(new Error("engine-issue-only"), t), "自动执行只服务 issue");
     assert.equal(errorText("some-new-code", t), null, "未收录 → null，调用点回落「操作失败 (码)」");
     assert.equal(errorText(undefined, t), null, "无错误 → null");
     assert.equal(errorText(new Error(""), t), null, "空消息 → null");
@@ -298,13 +297,13 @@ test("needsReview（直线形状，§23）：check 组 = review + failed；relea
   assert.equal(out.count, 2, "角标 = 等你看 2（review+failed）");
 });
 
-test("candidateState（直线形状，§23）：building/ci-wait → unread|running；review → gating；shipped → done；其余 idle", async () => {
+test("candidateState（直线形状，§23）：building/ci-wait → unread|running；review → review；shipped → done；其余 idle", async () => {
   const { candidateState } = await import("../src/client/logic.mjs");
   const cs = (o) => candidateState({ candidate: o, run: o.run ?? null, seen: o.seen ?? false });
   assert.equal(cs({ stage: "building", run: { status: "failed" } }), "failed", "失败最优先");
   assert.equal(cs({ stage: "building", run: { status: "building" } }), "unread", "在做的没看过 → unread");
   assert.equal(cs({ stage: "building", run: { status: "ci-wait" }, seen: true }), "running", "ci-wait 看过 → running");
-  assert.equal(cs({ stage: "review", run: { status: "review" } }), "gating", "review = 等你看（gating 六态点语义沿用）");
+  assert.equal(cs({ stage: "review", run: { status: "review" } }), "review", "review = 等你看（六态值随阶段退役更名 review，issue #3）");
   assert.equal(cs({ stage: "triaged" }), "idle");
   assert.equal(cs({ stage: "shipped" }), "done", "shipped = done（PR 已证明）");
   assert.equal(cs({ stage: "held" }), "idle");

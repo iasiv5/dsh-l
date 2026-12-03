@@ -14,6 +14,12 @@ const RUN_HISTORY_LIMIT = 100;
 
 export const candidateKey = (repo, type, number) => repo + "#" + type + "#" + number;
 
+// stage 枚举单一真源（issue #3）：v5 直线化后的全量枚举。handlers 的 MANUAL_STAGES 与迁移表消费它；
+// 客户端不能 import 本文件（node:fs 依赖会破坏 client bundle），客户端侧镜像见 src/client/logic.mjs（test/stage-parity.test.mjs 钉一致性）。
+export const STAGES = ["inbox", "triaged", "building", "review", "shipped", "closed", "held"];
+// 人工可写子集（D67+D78）：building 由 runner 写、shipped 只能由 PR 证明，手动不许写。
+export const MANUAL_STAGES = Object.freeze(STAGES.filter((s) => s !== "building" && s !== "shipped"));
+
 // runId（design-v2 §2）：run-<epochMs>-<4hex>——调用方注入 now 以便测试确定性。
 export const makeRunId = (now = () => new Date()) =>
   "run-" + now().getTime() + "-" + randomBytes(2).toString("hex");
@@ -102,7 +108,7 @@ export function createStore({ filePath, now = () => new Date() }) {
   // 旧节点式 runs 清空（事件轨迹已在候选 history）；held 原样（先放着语义没变）。
   if (doc.version < 5) {
     doc.version = 5;
-    const stageV5 = { gating: "triaged", verifying: "building" };
+    const stageV5 = { gating: "triaged", verifying: "building" };   // 目标值恒为 STAGES 真源成员（上方单一真源）
     let retired = 0;
     for (const c of Object.values(doc.candidates)) {
       if (stageV5[c.stage]) c.stage = stageV5[c.stage];
@@ -284,7 +290,7 @@ export function createStore({ filePath, now = () => new Date() }) {
     },
     // 上游回收（design.md §8）：某仓摄取成功后，该仓已不在 open 集合里的候选——
     // 未拍板阶段（inbox/triaged）自动移入 closed（event=upstream-closed）；
-    // 拍板后仍在途的阶段（gating/held/building/verifying）不代作主，只追加一次 upstream-gone 提示（去重）；
+    // 拍板后仍在途的阶段（held/building/review）不代作主，只追加一次 upstream-gone 提示（去重）；
     // closed/shipped 消失上游属预期，不动。
     sweepUpstream(repo, liveKeys) {
       const live = new Set(liveKeys);
