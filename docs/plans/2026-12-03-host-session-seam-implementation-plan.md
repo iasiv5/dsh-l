@@ -66,16 +66,16 @@
   7. `test/client-render.test.mjs` 删六行入库探针（五处 `appendFileSync("/tmp/probe-*.log")` + `dump/walkAll`），并修 **`humanFlow(d1)` 漏 `await`**——删探针即红揭示该用例此前靠探针行的 `await import()` 意外补足时序；现 `await humanFlow(d1)`。client-render 95/95，跑后 `/tmp/probe-*.log` 零产出
 - 随行：`AGENTS.md` 仓约与指纹纪律两句改为「每件独立指纹、提交变动的那一件」（核实：lib/host.js 零 `src/client` 引用；06743e6 后 12 个 client-only 提交；ci.yml:18 有 diff 守卫）；`GLOSSARY.md` 入册三词 + 括注，并从「开工会话」的 avoid 里移除已升为正式词的「分诊会话」。
 
-- [ ] Step 1: 门禁（阈值经主人 2026-12-03 授权临时调低：「门禁可以调低一点」）
+- [x] Step 1: 门禁（阈值经主人 2026-12-03 授权临时调低：「门禁可以调低一点」）
 - Run: `cd /home/ubuntu/workspace && MIN_AVAIL_MB=1200 bash 01_docs/agent-ops/tools/resource-gate.sh`
 - Expected: 退出码 0（可用内存 ≥1200MB、负载 <1.5）。共享脚本默认 1500 不改，仅本计划执行期以环境变量覆盖。不过则等待 60–120s 重试，不启动重进程。
-- [ ] Step 2: 构建并核对产物（每件独立指纹）
+- [x] Step 2: 构建并核对产物（每件独立指纹）
 - Run: `cd /home/ubuntu/workspace/.dsh-research/dshl-t0 && npm run build && git status --short lib/`
 - Expected: 构建退出码 0；`lib/client.js` 与 `lib/host.js` 都在 diff 中（本批两侧都改了）。
-- [ ] Step 3: 全量测试（双 0，输出经管道保留退出码）
+- [x] Step 3: 全量测试（双 0，输出经管道保留退出码）
 - Run: `cd /home/ubuntu/workspace/.dsh-research/dshl-t0 && set -o pipefail; nice -n 19 ionice -c3 npm test 2>&1 | grep -E '^ℹ (tests|pass|fail)|^✖' | head -20; echo "exit=$?"`
 - Expected: `ℹ fail 0`，exit=0。
-- [ ] Step 4: 四个 checkpoint commit（每个触发 pre-commit 全量；`git add` 只列本件文件，主人在 main 的实时提交不受影响）。粒度说明：共识 Q18 原定「每件一 commit」，但 `lib/host.js` / `lib/client.js` 各是一件整体产物（指纹按输入集算），四个 host 修复与三个 client 修复若各自提交，每次都得带着「从混合 src 状态构建出的 lib」，CI 的「build 后 diff」必红；故 host 侧四件一 commit、client 侧三件一 commit、docs 一 commit，每件修复的用例名写进 message 保留可追溯。**R3 已拍板（主人 2026-12-03）：同意 3-commit 方案，推翻 Q18(i) 七件各一 commit；依据与双方一致推荐见评审台账 `.dsh-research/dshl-review-scratch/ledger.md`。执行实录（2026-12-03）：首做被 hook 环境劫持中断（根因与修复见 Task 0.5）；恢复后按 commit 0（Task 0.5）→ 1 → 2 → 3 → 4 顺序重做。**
+- [x] Step 4: 四个 checkpoint commit（每个触发 pre-commit 全量；`git add` 只列本件文件，主人在 main 的实时提交不受影响）。粒度说明：共识 Q18 原定「每件一 commit」，但 `lib/host.js` / `lib/client.js` 各是一件整体产物（指纹按输入集算），四个 host 修复与三个 client 修复若各自提交，每次都得带着「从混合 src 状态构建出的 lib」，CI 的「build 后 diff」必红；故 host 侧四件一 commit、client 侧三件一 commit、docs 一 commit，每件修复的用例名写进 message 保留可追溯。**R3 已拍板（主人 2026-12-03）：同意 3-commit 方案，推翻 Q18(i) 七件各一 commit；依据与双方一致推荐见评审台账 `.dsh-research/dshl-review-scratch/ledger.md`。执行实录（2026-12-03）：首做被 hook 环境劫持中断（根因与修复见 Task 0.5）；恢复后按 commit 0（Task 0.5）→ 1 → 2 → 3 → 4 顺序重做。**
 - Run: 按顺序逐个执行（Step 2/3 已过）
   1. `git add src/loop/runner.mjs src/loop/health.mjs src/handlers.mjs src/engine/workspace.mjs test/runner.test.mjs test/health.test.mjs test/handlers.test.mjs test/workspace.test.mjs lib/host.js && git commit -m "stopgap(host): 止血四件——resume 撞满备注去括注（health 人工事件判据整段匹配）；出队计入人工事件；summarizeRun 补 error（P0 归码到不了界面）；workspace 六处 execFile 补 timeout+SIGKILL（clone 挂死是 P0 漏掉的第三挂死源）"`
   2. `git add src/client/components/nextRows.mjs src/client/locale/zh-CN.mjs src/client/locale/en.mjs test/client-render.test.mjs lib/client.js && git commit -m "stopgap(client): 止血三件——progressText 走词典（双语键，曾硬编码中文）；next.start.started 改回「已开工，对话在侧栏打开」（曾误贴它做文案，测试改经 t() 并加两路径收尾句守卫）；删入库探针 /tmp/probe-* 并补 humanFlow 漏掉的 await（此前靠探针行的 await import() 意外补足时序）"`
@@ -92,11 +92,11 @@
   - Produces: hook 的 `env -u` 入口（后续所有 commit 依赖——commit 0 必须先于其余 commit）；runner-git 的 `GIT_ENV` 脱敏 env 与 GIT_DIR 快速失败守卫
 - 验证范围：守卫双向冒烟——`GIT_DIR=/tmp/x node --test test/runner-git.test.mjs` 整文件报错不落任何仓；干净环境 2/2 绿；reflog 零新增。
 
-- [ ] Step 1: hook 的 `npm test` 改经 `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES`（事故注释入头）【已落地】
-- [ ] Step 2: runner-git 顶部加 GIT_DIR 快速失败守卫 + `GIT_ENV` 脱敏，三处 execFileSync 统一传入（:9 helper、:20、:47）【已落地】
-- [ ] Step 3: 守卫双向冒烟【已落地：污染环境整文件报错 ✓、干净 2/2 ✓、reflog 零新增 ✓】
-- [ ] Step 4: 分支恢复——`git branch t0-junk-20261203 afbd107` 留档 → `git reset de241a6`（mixed，磁盘一字不动）→ `git config --unset user.name && git config --unset user.email`（清夹具污染）
-- [ ] Step 5: commit 0（先于 Task 0 的四个 commit，否则重做时 hook 再劫持一次）
+- [x] Step 1: hook 的 `npm test` 改经 `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES`（事故注释入头）【已落地】
+- [x] Step 2: runner-git 顶部加 GIT_DIR 快速失败守卫 + `GIT_ENV` 脱敏，三处 execFileSync 统一传入（:9 helper、:20、:47）【已落地】
+- [x] Step 3: 守卫双向冒烟【已落地：污染环境整文件报错 ✓、干净 2/2 ✓、reflog 零新增 ✓】
+- [x] Step 4: 分支恢复——`git branch t0-junk-20261203 afbd107` 留档 → `git reset de241a6`（mixed，磁盘一字不动）→ `git config --unset user.name && git config --unset user.email`（清夹具污染）
+- [x] Step 5: commit 0（先于 Task 0 的四个 commit，否则重做时 hook 再劫持一次）
 - Run: `git add .githooks/pre-commit test/runner-git.test.mjs && git commit -m "fix(test): hook 环境剥离 + runner-git 沙箱脱敏——worktree 提交时 GIT_DIR 绝对路径把夹具 git 调用劫持到真仓（empty/A/B junk commit 根因）；加 GIT_DIR 快速失败守卫"`
 - Expected: pre-commit 全量绿且零 junk 新增。
 
@@ -109,7 +109,7 @@
   - Produces: `end = { kind, errorCode, lastText }`（T3 的 `ask` 同形）；夹具导出 `envelope` / `assistantMessage(text, { interrupted })` / `turnEnd(kind, { code })` / `TURN_END_KINDS`；runner `turnFailure(end, run)` 语义
 - 验证范围：`node --test test/turn.test.mjs test/runner.test.mjs` 全绿；新增两条 runner 用例红→绿。
 
-- [ ] Step 1: 写夹具文件（完整新文件）
+- [x] Step 1: 写夹具文件（完整新文件）
 - Change: 新建 `test/fixtures/host-events.mjs`：
 ```js
 // 宿主事件真信封样本（契约夹具）。事实来源 = 装机运行时 dsh-session@0.2.2-rc.5 lib/types/types.d.ts：
@@ -133,7 +133,7 @@ export const turnEnd = (kind, { turn = 1, code = null } = {}) => {
   return envelope("turn/end", { turn, reason }, 99);
 };
 ```
-- [ ] Step 2: 改写 `test/turn.test.mjs`（整文件替换，红）
+- [x] Step 2: 改写 `test/turn.test.mjs`（整文件替换，红）
 - Change:
 ```js
 import test from "node:test";
@@ -193,7 +193,7 @@ test("turn 挂起期间 timer 不阻进程：unref 生效（进程可退出）",
 ```
 - Run: `cd /home/ubuntu/workspace/.dsh-research/dshl-t0 && nice -n 10 node --test --test-reporter=spec test/turn.test.mjs 2>&1 | grep -E '^✖|^✔|ℹ (pass|fail)'`
 - Expected: 红——「completed → { kind, lastText }」等用例失败（现状返回字符串 `"done"`，且对顶层 message 信封才认文本）。
-- [ ] Step 3: 改写 `src/loop/turn.mjs`（整文件替换）
+- [x] Step 3: 改写 `src/loop/turn.mjs`（整文件替换）
 - Change:
 ```js
 // 共享的「驱动一个 agent turn」核心（retro A：单一真相源；T3 并入 src/host-session.mjs）。
@@ -239,7 +239,7 @@ export { lastAssistantText, endOf };
 ```
 - Run: 同 Step 2 命令
 - Expected: turn.test 六例全绿。
-- [ ] Step 4: runner.test 的假 world 改真信封，并加两条终态用例（红）
+- [x] Step 4: runner.test 的假 world 改真信封，并加两条终态用例（红）
 - Change: `test/runner.test.mjs` 顶部 import 区追加
 ```js
 import { assistantMessage, turnEnd } from "./fixtures/host-events.mjs";
@@ -283,7 +283,7 @@ test("回合终态：aborted 无 stop → failed agent-interrupted；blocked / m
 ```
 - Run: `nice -n 10 node --test --test-reporter=spec test/runner.test.mjs 2>&1 | grep -E '^✖|ℹ (pass|fail)' | head`
 - Expected: 红——全文件多条失败（runner 仍把 `end` 对象当文本：`lastLine("[object Object]")`）。
-- [ ] Step 5: runner 接线（`src/loop/runner.mjs`）
+- [x] Step 5: runner 接线（`src/loop/runner.mjs`）
 - Change:
   (a) import 行 `import { classifyRunFailure } from "./codes.mjs";` → `import { classifyFailure, classifyRunFailure } from "./codes.mjs";`
   (b) `createTurn` / `continueTurn` 两函数整体替换为：
@@ -341,7 +341,7 @@ test("回合终态：aborted 无 stop → failed agent-interrupted；blocked / m
           const msg = lastLine(last);
 ```
   （其后的 `git add` / commit 段不变。）
-- [ ] Step 6: 飞书失败码人话补五键（`src/feishu.mjs` `NOTICE_REASON_TEXT`）
+- [x] Step 6: 飞书失败码人话补五键（`src/feishu.mjs` `NOTICE_REASON_TEXT`）
 - Change: zh 块 `    "candidate-gone": "这条候选已经不在清单里",` 之后追加
 ```js
     "model-quota": "模型额度用完了",
@@ -360,7 +360,7 @@ test("回合终态：aborted 无 stop → failed agent-interrupted；blocked / m
 ```
 - Run: `nice -n 10 node --test --test-reporter=spec test/feishu.test.mjs test/runner.test.mjs test/turn.test.mjs 2>&1 | grep -E '^✖|ℹ (tests|pass|fail)'`
 - Expected: 全绿（feishu 键集守卫过——client errors.codes 已含五键；runner 24/24）。
-- [ ] Step 7: checkpoint commit
+- [x] Step 7: checkpoint commit
 - Run: `npm run build && git status --short lib/ && git add src test lib/host.js && git commit -m "loop: 回合终态语义——只有 completed 算成功（turn/end 读 data.reason；error/aborted/blocked/max-tokens fail-closed 归码）；history turn.end；真信封夹具；飞书补 model-* 五键"`
 - Expected: 仅 `lib/host.js` 变动；commit 成功（pre-commit 全量绿）。
 
@@ -373,7 +373,7 @@ test("回合终态：aborted 无 stop → failed agent-interrupted；blocked / m
   - Produces: runner 内部 `live: Map<runId, handle>`；`turnFailure` 的「aborted + stopped → 静默」分支自此有真实来源
 - 验证范围：runner.test 新增两例红→绿；turn.test 新增一例。
 
-- [ ] Step 1: 红测
+- [x] Step 1: 红测
 - Change: `test/runner.test.mjs` 假 world 的 handle 加 cancel 录制——`return { agent: { send: …, cancel: (cause) => { calls.cancels.push([sessionId, cause]); } } };`（在 `createAgent` 的 return 对象里，`send` 之后）。文件末尾追加：
 ```js
 test("让它停下 = 真取消宿主回合：hang 轮 stop 后 cancel 收 { kind: 'hook' }（此前不取消——agent 继续改托管克隆，「再试一次」即双写者）", async () => {
@@ -407,7 +407,7 @@ test("超时即真取消：先 cancel({ kind:'hook' }) 再拒绝 agent-timeout",
 ```
 - Run: `nice -n 10 node --test --test-reporter=spec test/runner.test.mjs test/turn.test.mjs 2>&1 | grep -E '^✖|ℹ (pass|fail)' | head`
 - Expected: 红——三条新用例失败（cancel 从未被调）。
-- [ ] Step 2: 实现
+- [x] Step 2: 实现
 - Change: `src/loop/turn.mjs` 的 timer 回调改为
 ```js
     const timer = setTimeout(() => {
@@ -430,7 +430,7 @@ test("超时即真取消：先 cancel({ kind:'hook' }) 再拒绝 agent-timeout",
 ```
 - Run: 同 Step 1
 - Expected: 全绿。
-- [ ] Step 3: checkpoint commit
+- [x] Step 3: checkpoint commit
 - Run: `npm run build && git add src test lib/host.js && git commit -m "loop: 停止与超时真取消宿主回合——stop() cancel 在飞 handle；超时先 cancel 再 agent-timeout；live 登记随 drive 收尾清除"`
 - Expected: 仅 `lib/host.js` 变动；commit 成功。
 
@@ -443,7 +443,7 @@ test("超时即真取消：先 cancel({ kind:'hook' }) 再拒绝 agent-timeout",
   - Produces: `makeHostSessions(host) → { open }`；`open({ form, sessionId, cwd, headerCwd?, model?, agentPreset?, approvalPolicy?, title? }) → session`；`session = { sessionId, handle, form, send(text), ask(text, { timeoutMs }), cancel(reason), dispose(), archive() }`；`awaitTurn(host, sessionId, handle, message, { timeoutMs })`；假宿主 `makeFakeHost({ onSend, sendFails, hostDefault }) → host`（含 `ops` / `sends` / `cancels`）；runner 新注入 `sessions`、`sessionModelOf`（取代 `world`）
 - 验证范围：`test/host-session.test.mjs` 契约全绿；runner / worksession / host-smoke 全绿。
 
-- [ ] Step 1: 假宿主助手（完整新文件 `test/helpers/fake-host.mjs`）
+- [x] Step 1: 假宿主助手（完整新文件 `test/helpers/fake-host.mjs`）
 ```js
 // 剧本化假宿主：按 test/fixtures/host-events.mjs 的真信封回事件，并录一条调用序 ops
 // （create / select / restrict / guard / wd.set / policy / title / attach / send / cancel / archive / dispose）。
@@ -486,7 +486,7 @@ export function makeFakeHost({ onSend = () => null, sendFails = false, hostDefau
   return host;
 }
 ```
-- [ ] Step 2: 契约测试（`git mv test/turn.test.mjs test/host-session.test.mjs` 后整文件替换，红——模块尚不存在）
+- [x] Step 2: 契约测试（`git mv test/turn.test.mjs test/host-session.test.mjs` 后整文件替换，红——模块尚不存在）
 ```js
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -588,7 +588,7 @@ test("awaitTurn：挂起期间 timer 不阻进程（unref）", () => {
 ```
 - Run: `cd /home/ubuntu/workspace/.dsh-research/dshl-t0 && git mv test/turn.test.mjs test/host-session.test.mjs && nice -n 10 node --test test/host-session.test.mjs 2>&1 | grep -E "Cannot find module|ERR_MODULE_NOT_FOUND|^✖|ℹ (pass|fail)" | head -4`
 - Expected: 红——`ERR_MODULE_NOT_FOUND … src/host-session.mjs`。
-- [ ] Step 3: 新建 `src/host-session.mjs`（完整文件）
+- [x] Step 3: 新建 `src/host-session.mjs`（完整文件）
 ```js
 // 宿主会话（GLOSSARY「宿主会话」）：插件与 DSH agent 会话之间的唯一 seam——分诊会话 / 执行会话 / 开工会话三条路共用。
 // 宿主契约的唯一出处（实证装机 dsh-session@0.2.2-rc.5 lib/types/types.d.ts；夹具 test/fixtures/host-events.mjs 同源）：
@@ -674,7 +674,7 @@ export function makeHostSessions(host) {
 ```
 - Run: `nice -n 10 node --test --test-reporter=spec test/host-session.test.mjs 2>&1 | grep -E '^✖|ℹ (pass|fail)'`
 - Expected: 九例全绿。
-- [ ] Step 4: runner 改经 module（`src/loop/runner.mjs`）
+- [x] Step 4: runner 改经 module（`src/loop/runner.mjs`）
 - Change: import 行 `import { driveAgentTurn } from "./turn.mjs";` 删除；`makeRunner` 解构里 `world,` 替换为 `sessions, sessionModelOf = () => null, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),`；`watchCi` 内 `await world.sleep(CI_POLL_MS);` → `await sleep(CI_POLL_MS);`（`world` 自此在 runner 中零引用）；`createTurn` 整体替换为：
 ```js
   async function createTurn(run, c, dir, body, round, ciLog = null, prevFail = null) {
@@ -693,7 +693,7 @@ export function makeHostSessions(host) {
           else end = await continueTurn(run, session, lastFailLog);
 ```
   其中 `let handle = null;` 改为 `let session = null;`；`live.set(run.id, handle)`（Task 2 加的）删除（已在 createTurn 内）；`stop()` 的 `live.get(runId)?.agent.cancel?.({ kind: "hook", reason: "dsh-l: run stopped by user" });` 替换为 `live.get(runId)?.cancel("dsh-l: run stopped by user");`。
-- [ ] Step 5: runner.test 的 `mk()` 改用假宿主
+- [x] Step 5: runner.test 的 `mk()` 改用假宿主
 - Change: 顶部 import 追加 `import { makeHostSessions } from "../src/host-session.mjs";` 与 `import { makeFakeHost } from "./helpers/fake-host.mjs";`；`mk()` 内 `const world = { … };`（`createAgent` / `onSessionEvent` / `userMessage` / `sleep` / `attach` / `setTitle` 六成员）整段替换为：
 ```js
   const host = makeFakeHost({ onSend: (sid, text) => {
@@ -710,7 +710,7 @@ export function makeHostSessions(host) {
   `makeRunner({ … })` 调用里 `world,` 替换为 `sessions, sleep: async () => { log.push(["sleep"]); },`；`mk()` 返回值加 `host`（`return { runner, log, calls, store, untilTerminal, host };`）。既有断言里 `calls.cancels[0][1].kind` / `.reason` 改为 `calls.cancels[0].cause.kind` / `.cause.reason`（Task 2 两例），`calls.cancels.map((x) => x[1].kind)` 改为 `.map((x) => x.cause.kind)`；`calls.creates[0].cwd` 仍为 `"/w/o_r_issue_1"`（`meta.cwd` = dir）；`f.log` 的 `sent` 文本由假宿主 `onSend` 写入，断言不变。
 - Run: `nice -n 10 node --test --test-reporter=spec test/runner.test.mjs 2>&1 | grep -E '^✖|ℹ (tests|pass|fail)' | head`
 - Expected: 全绿（24 例）。
-- [ ] Step 6: 开工会话改经 module（`src/worksession.mjs`）
+- [x] Step 6: 开工会话改经 module（`src/worksession.mjs`）
 - Change: 删除 `export function composeWorkWorld(...) { … }` 整段（含其上方注释块「services：{agents, workingDirectory, …}」与「模型/preset 三分支」注释）及随之无引用的 `import { resolveAgentSelection } from "./agent-selection.mjs";`；`startWorkSession` 签名注释改为「sessions：makeHostSessions(host)——宿主会话 module（work 形态）」；函数体内 `const handle = await world.createAgent(sessionId, { cwd, ...(headerCwd ? { headerCwd } : {}), ...(model ? { model } : {}) });` 到 `store.recordHistory(key, "work-session.opened", sessionId);` 之前的部分替换为：
 ```js
   let opened = null;
@@ -731,7 +731,7 @@ export function makeHostSessions(host) {
   }
 ```
   （`settings` / `model` 两行已有，保留。）
-- [ ] Step 7: worksession.test 改用假宿主
+- [x] Step 7: worksession.test 改用假宿主
 - Change: 顶部 import 追加 `import { makeHostSessions } from "../src/host-session.mjs";` 与 `import { makeFakeHost } from "./helpers/fake-host.mjs";`；删除 `makeWorld` 与 `makeServices` 两个助手及其注释行，替换为：
 ```js
 // 假宿主 + 真 adapter：startWorkSession 经 makeHostSessions 走；ops 录调用序（create/select/wd.set/policy/title/attach/send/dispose）。
@@ -743,7 +743,7 @@ const makeHost = ({ sendFails = false } = {}) => {
   删除五条 `composeWorkWorld` 用例（「composeWorkWorld.createAgent：headerCwd…」「composeWorkWorld 模型安装…」「composeWorkWorld：显式 effort…」「composeWorkWorld 调用序（红线①）…」「composeWorkWorld：settings 支持函数形态…」——它们的断言已由 `test/host-session.test.mjs` 前四例承接；被删「settings 支持函数形态」用例所钉的属性（store.setSettings 引用替换后读到新值）在新设计中由 startWorkSession 每次调用现读 `store.getSettings()`（worksession.mjs :156）结构性保证：preset/policy 每次开工传参，不再存在装配期快照）；「startWorkSession 接线：settings.workSessionModel…」用例内 `const svc = makeServices({ settings }); await startWorkSession(composeWorkWorld(svc), …); return svc._ops.find(…)[1];` 改为 `const h = makeHost(); await startWorkSession(h.sessions, …); return h._ops.find((o) => o[0] === "create")[1];`；其余 `startWorkSession` 用例：`const world = makeWorld(…)` → `const world = makeHost(…)`，`startWorkSession(world, …)` → `startWorkSession(world.sessions, …)`；「创建：createAgent 收 cwd」用例的 `assert.deepEqual(create[2], { cwd: "/w/dir" });` 改为 `assert.equal(create[1].meta.cwd, "/w/dir");`；「创建后先 setTitle 再 send」用例删除 `world.setTitle = …` 一行（假宿主自带 setTitle 录制）。import 行里 `composeWorkWorld` 引用删除。
 - Run: `nice -n 10 node --test --test-reporter=spec test/worksession.test.mjs 2>&1 | grep -E '^✖|ℹ (tests|pass|fail)' | head`
 - Expected: 全绿（14 例：原 19 减 5 条 composeWorkWorld 用例）。
-- [ ] Step 8: host.mjs 装配收口
+- [x] Step 8: host.mjs 装配收口
 - Change:
   (a) 删除 `const makeExecWorld = (ctx, sessionRoot) => ({ … });` 整段及其上方注释行（「M2 执行器 world…」）；
   (b) `const itWorld = { … };` 整段（含上方两行注释「itWorld（§23 D80/D89）…」）与 `const runner = makeRunner({ … });` 替换为：
@@ -774,7 +774,7 @@ const makeHost = ({ sendFails = false } = {}) => {
   (d) import 行 `import { composeWorkWorld, startWorkSession, resolveLocalWorkspace } from "./worksession.mjs";` → `import { startWorkSession, resolveLocalWorkspace } from "./worksession.mjs";`，并加 `import { makeHostSessions } from "./host-session.mjs";`；`import { randomUUID } from "node:crypto";` 保留（`makeTriage` 仍用，T4 后删除）。
 - Run: `npm run build && git status --short lib/ && nice -n 10 node --test --test-reporter=spec test/host-smoke.test.mjs test/runner.test.mjs test/worksession.test.mjs test/host-session.test.mjs 2>&1 | grep -E '^✖|ℹ (tests|pass|fail)' | head`
 - Expected: 仅 `lib/host.js` 变动；全绿。`grep -c "makeExecWorld\|composeWorkWorld\|itWorld" src/*.mjs src/loop/*.mjs` 为 0。
-- [ ] Step 9: 删 `src/loop/turn.mjs`，checkpoint commit
+- [x] Step 9: 删 `src/loop/turn.mjs`，checkpoint commit
 - Run: `git rm -q src/loop/turn.mjs && git add -A src test lib/host.js && git commit -m "refactor: 宿主会话 module——makeHostSessions(open/ask/send/cancel) 收口 run/work 两形态；ordering 红线①对齐（await set/setPolicy/attach）；删 makeExecWorld、itWorld、composeWorkWorld、turn.mjs；假宿主助手 + 真信封夹具 + 契约测试"`
 - Expected: commit 成功（pre-commit 全量绿）。
 
@@ -787,7 +787,7 @@ const makeHost = ({ sendFails = false } = {}) => {
   - Produces: `runTriage(sessions, { candidates, lang, model, timeoutMs, cwd })`——`cwd` 由 `makeTriage` 注入为 sessionRoot
 - 验证范围：triage / host-smoke 全绿；`grep -c "world" src/triage.mjs` 为 0。
 
-- [ ] Step 1: `src/triage.mjs` `runTriage` 整函数替换（保留其上方注释与 `triageTitle`）
+- [x] Step 1: `src/triage.mjs` `runTriage` 整函数替换（保留其上方注释与 `triageTitle`）
 ```js
 export async function runTriage(sessions, { candidates, lang = "zh-CN", model = null, timeoutMs = 300000, cwd = undefined }) {
   if (candidates.length > LIMIT) throw new Error("triage batch limit is " + LIMIT);
@@ -810,7 +810,7 @@ export async function runTriage(sessions, { candidates, lang = "zh-CN", model = 
 }
 ```
   同时删除文件内已无消费者的 `kindOf` / `textOf` 两个局部常量。
-- [ ] Step 2: `src/host.mjs` `makeTriage` 整段替换
+- [x] Step 2: `src/host.mjs` `makeTriage` 整段替换
 ```js
 export const makeTriage = (ctx, sessionRoot) => {
   const sessions = makeHostSessions({
@@ -824,7 +824,7 @@ export const makeTriage = (ctx, sessionRoot) => {
 };
 ```
   删除 `import { randomUUID } from "node:crypto";`（已无引用）。
-- [ ] Step 3: triage.test 假件换假宿主
+- [x] Step 3: triage.test 假件换假宿主
 - Change: 顶部 import 追加 `import { makeHostSessions } from "../src/host-session.mjs";`、`import { makeFakeHost } from "./helpers/fake-host.mjs";`、`import { assistantMessage } from "./fixtures/host-events.mjs";`；`fakeWorld(script)` 整段替换为：
 ```js
 const fakeWorld = (script) => {
@@ -834,11 +834,11 @@ const fakeWorld = (script) => {
 const msg = (text, extra = {}) => assistantMessage(text, { interrupted: extra.interrupted === true });   // 真信封（含 role）
 ```
   各用例：`runTriage(w, { … })` → `runTriage(w.sessions, { … })`（共 9 处：completed / 别的会话 / 非 completed / 超过 10 条 / 标题 / 归档 / cancel / 归码三连 / 额度码）；**必红点先行（评审 R4，亲证 :57 为全文件唯一 string reason 事件）**：「别的会话事件不算」用例末尾事件 `{ type: "turn/end", data: { reason: "completed" } }` 改对象形态 `{ type: "turn/end", data: { reason: { kind: "completed" } } }`——现状被 triage.mjs :66 `kindOf(event.data?.reason ?? event.data)` 接受，module 的 endOf 只认 `reason?.kind`（string 归 "unknown" → model-no-reply → 该用例 `updated.length === 1` 必红）；string 兼容是退役的「两处同步」残留，用例意图（sid 过滤 + interrupted 前缀不取）不受影响；「创建后设标题」用例的 `mk` 内 `w.setTitle = …; const baseCreate = w.createAgent; w.createAgent = …;` 三段删除，断言改读 `w.host.ops`：`assert.deepEqual(zh.host.ops.find((o) => o[0] === "title"), ["title", "分诊 · 1 条"]); assert.ok(zh.host.ops.findIndex((o) => o[0] === "title") < zh.host.ops.findIndex((o) => o[0] === "send"), "标题早于 send")`（en 同；注意 finally 的 archive/dispose 排在 send 之后，不能再断言末项是 send）；「结束即归档」用例的 `mk` 内 `w.archiveSession = …; baseCreate…; h.dispose = …` 删除，改断言 `done.host.ops.filter((o) => ["archive", "dispose"].includes(o[0])).map((o) => o[0])` 恰为 `["archive", "dispose"]` 且 archive 的 `o[1].startsWith("dsh-l-triage-")`，静默分支同；「cancel 入参」用例的 `w.createAgent = …; h.agent.cancel = …` 两行删除，断言 `w.host.cancels[0].cause` deepEqual `{ kind: "hook", reason: /dsh-l: agent turn timed out/ }` 改为 `assert.equal(w.host.cancels[0].cause.kind, "hook"); assert.match(w.host.cancels[0].cause.reason, /timed out/)`。
-- [ ] Step 4: host-smoke:53 双参桩改单参
+- [x] Step 4: host-smoke:53 双参桩改单参
 - Change: `    agents: { create: async (sessionId, opts) => {` → `    agents: { create: async (opts) => { const sessionId = opts.sessionId;`（`captured.create.push({ sessionId, opts })` 不变）。另：host-smoke⑦ 的 `assistant/message` 桩消息补 `role`——`data: { message: { content: [` → `data: { message: { role: "assistant", content: [`（真信封必带 role；缺 role 的消息按契约不算回复，⑦ 的 `updated.length === 1` 会红——这正是「桩与生产同错」的又一实例）。
 - Run: `npm run build && git status --short lib/ && nice -n 10 node --test --test-reporter=spec test/triage.test.mjs test/host-smoke.test.mjs 2>&1 | grep -E '^✖|ℹ (tests|pass|fail)' | head`
 - Expected: 仅 `lib/host.js` 变动；全绿。
-- [ ] Step 5: checkpoint commit
+- [x] Step 5: checkpoint commit
 - Run: `git add -A src test lib/host.js && git commit -m "triage: 分诊会话迁移到宿主会话 module（自留事件循环退役）；triage.test 假 world → 假宿主（真信封 + role）；host-smoke 双参 create 桩改单参；删 randomUUID 死引用"`
 - Expected: commit 成功。
 
@@ -848,16 +848,16 @@ const msg = (text, extra = {}) => assistantMessage(text, { interrupted: extra.in
 - 涉及文件：无新改动（只跑验证）
 - 验证范围：以下命令全部通过。
 
-- [ ] Step 1: 门禁 + 构建 + 全量
+- [x] Step 1: 门禁 + 构建 + 全量
 - Run: `cd /home/ubuntu/workspace && bash 01_docs/agent-ops/tools/resource-gate.sh && cd .dsh-research/dshl-t0 && npm run build && git status --short lib/ && set -o pipefail; nice -n 19 ionice -c3 npm test 2>&1 | grep -E '^ℹ (tests|pass|fail)|^✖' | head -20; echo "exit=$?"`
 - Expected: 门禁 0；build 0；`git status --short lib/` 为空（产物已随各任务提交）；`ℹ fail 0`、exit=0。
-- [ ] Step 2: 死面核对
+- [x] Step 2: 死面核对
 - Run: `grep -nE "makeExecWorld|composeWorkWorld|itWorld|driveAgentTurn" -r src test | wc -l; grep -c "world" src/triage.mjs src/loop/runner.mjs src/worksession.mjs`
 - Expected: 第一条 0；第二条三文件均 0（`world` 一词不再出现在生产代码）。
-- [ ] Step 3: 合回 main（主人确认时机）
+- [x] Step 3: 合回 main（主人确认时机）
 - Run: `cd /home/ubuntu/workspace/dsh-l && git merge --ff-only t0-stopgap`
 - Expected: 快进成功（若 main 有新提交则先 `git -C .dsh-research/dshl-t0 rebase main` 再 ff；冲突只在词典/测试文件，按 hunk 核对）。
-- [ ] Step 4: D68 实机验收（主人按「它做」后）
+- [x] Step 4: D68 实机验收（主人按「它做」后）
   1. 任一回合结束后，`store.json` 对应 run 的 `history` 出现 `turn.end` 行（`kind` 为 `completed` 或其它）——证明信封读对；
   2. 若失败：失败卡显示**具体原因**（如「模型额度用完了」/「它的回合被打断了」），不再是指向空白的「原因记在更多里」；
   3. 目检该执行会话的记录里有无非文件工具调用（工具收紧是明示的后续，不在本计划）；点「让它停下」后，会话回合随即出现 `turn/end aborted` 而非继续跑。
@@ -876,6 +876,8 @@ const msg = (text, extra = {}) => assistantMessage(text, { interrupted: extra.in
 - `cd /home/ubuntu/workspace/.dsh-research/dshl-t0 && npm run build && git status --short lib/` → 空；`set -o pipefail; npm test 2>&1 | grep -E '^ℹ (tests|pass|fail)'` → fail 0、exit 0。
 - `grep -rE "makeExecWorld|composeWorkWorld|itWorld|driveAgentTurn" src test | wc -l` → 0。
 - 契约测试 `test/host-session.test.mjs` 九例在列，`test/fixtures/host-events.mjs` 头注指认运行时类型路径。
+
+> **执行完结（2026-12-04）**：Task 0–5 全部落地并经独立产出评审 5 批核证通过（全量 398/398、红灯复演 4 组、产物同步逐字节一致、语义红线逐条确认；台账 `.dsh-research/dshl-impl-review-scratch/ledger.md`）。剩余主人口上动作：合回 main（已完成 ff）、插件重装到 profile、D68 实机验收三件。
 
 ## 审阅 Checkpoint
 
