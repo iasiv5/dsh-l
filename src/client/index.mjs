@@ -57,9 +57,8 @@ export function apply(ctx) {
       const view = mountWorkbench(shadow, { getLang: lang.get, build: BUILD, extend: installActions({
         getLang: lang.get,
         openWorkSession,
-        // 目录浏览能力探测带记忆（主人反馈 2026-12-03：死按钮点了才消失）：宿主声明有 pickDirectory 但侧栏实测无产出时，
-        // 记入 localStorage——之后刷新/重开都不再渲染该按钮；能力变化的解锁 = 清除该键或宿主真正实现。
-        pickDirectory: ctx.uiWorkspace?.pickDirectory && localStorage.getItem("dshl-pickdir-dead") !== "1" ? (opts) => ctx.uiWorkspace.pickDirectory(opts) : null,
+        // pickDirectory 不再接线：web profile 宿主无目录浏览能力（uiWorkspace 仅 openSession），选择器「选择目录」按钮已整体退役
+        // （主人裁定 2026-12-03：直接拿掉）。未来宿主实现该能力后，从 git 历史恢复接线与按钮（installActions 形参保留为休眠接缝）。
         sessionsFeed: () => {
           try {
             const snap = ctx.sessions.list.getSnapshot();

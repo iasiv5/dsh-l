@@ -480,11 +480,11 @@ test("pickWorkspace：三选项渲染 + 本地默认 null + 取消 undefined + �
   const c = candidateForPicker();
   const shadow = new FakeElement("shadow-root");
   let pickCalls = 0;
-  const p1 = pickWorkspace(shadow, { t, candidate: c, ui: { pickDirectory: async () => { pickCalls++; return "/picked"; } }, status: async () => ({ exists: true, isRepo: true, dirty: false, branch: "main" }) });
+  const p1 = pickWorkspace(shadow, { t, candidate: c, ui: {}, status: async () => ({ exists: true, isRepo: true, dirty: false, branch: "main" }) });
   const buttons = () => (shadow.children[0]?.children[0]?.children ?? []).filter((n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
   const labels = buttons();
   assert.ok(labels.some((x) => x.includes(t("work.pickLocal"))));
-  assert.ok(labels.some((x) => x.includes(t("work.pickBrowse"))));
+  assert.ok(!labels.some((x) => x.includes(t("work.pickBrowse"))), "「选择目录」已退役（web profile 无目录浏览能力，主人裁定 2026-12-03）");
   assert.ok(labels.some((x) => x.includes(t("work.pickManaged"))));
   assert.ok(labels.some((x) => x.includes(t("work.pickCancel"))));
   // 本地默认：立即 resolve null（服务端默认解析），对话框收起
@@ -499,70 +499,6 @@ test("pickWorkspace：三选项渲染 + 本地默认 null + 取消 undefined + �
   shadow3.children[0].children[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("work.pickManaged"))).onclick();
   assert.equal(await p3, "managed");
 });
-
-test("pickWorkspace：选择目录无产出 → 该按钮本轮隐藏 + 人话提示（主人反馈：死按钮点了没反应）", async () => {
-  const { pickWorkspace } = await import("../src/client/components/actions.mjs");
-  const c = candidateForPicker();
-  const shadow = new FakeElement("shadow-root");
-  const p1 = pickWorkspace(shadow, { t, candidate: c, ui: { pickDirectory: async () => null }, status: async () => ({ exists: true }) });
-  const buttons = () => (shadow.children[0]?.children[0]?.children ?? []).filter((n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
-  assert.ok(buttons().some((x) => x.includes(t("work.pickBrowse"))), "前置：浏览按钮在场");
-  shadow.children[0].children[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("work.pickBrowse"))).onclick();
-  await new Promise((r) => setTimeout(r, 5));
-  assert.ok(!buttons().some((x) => x.includes(t("work.pickBrowse"))), "无产出后浏览按钮本轮隐藏");
-  assert.ok((shadow.children[0].children[0].textContent ?? "").includes(t("work.pickUnavailable")), "人话提示在场");
-  shadow.children[0].children[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("work.pickCancel"))).onclick();
-  assert.equal(await p1, undefined);
-});
-
-test("pickWorkspace：选择目录 → 脏态警示行 + confirm 双分支", async () => {
-  const { pickWorkspace } = await import("../src/client/components/actions.mjs");
-  const c = candidateForPicker();
-  const statusCalls = [];
-  const status = async (cwd) => { statusCalls.push(cwd); return { exists: true, isRepo: true, dirty: true, branch: "dev" }; };
-  // confirm(true) → resolve cwd
-  const shadow = new FakeElement("shadow-root");
-  const confirms = [];
-  const p1 = pickWorkspace(shadow, { t, candidate: c, ui: { pickDirectory: async () => "/picked/dir" }, status, confirm: (msg) => { confirms.push(msg); return true; } });
-  const btns = () => shadow.children[0].children[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON");
-  btns().find((b) => b.textContent.includes(t("work.pickBrowse"))).onclick();
-  await new Promise((r) => setTimeout(r, 10));   // 宏等待：pickDir 两次 await 后 setButtons（微任务计数跨环境不齐）
-  assert.deepEqual(statusCalls, ["/picked/dir"]);
-  btns().find((b) => b.textContent.includes(t("work.pickProceed"))).onclick();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.ok(confirms[0] && confirms[0].includes(t("work.dirtyHint")), "确认文案含脏态警示");
-  assert.equal(await p1, "/picked/dir");
-  // confirm(false) → resolve undefined（收敛 M2 Task 13：null 留给「本地默认检出」）
-  const shadow2 = new FakeElement("shadow-root");
-  const p2 = pickWorkspace(shadow2, { t, candidate: c, ui: { pickDirectory: async () => "/picked/dir" }, status, confirm: async () => false });
-  const btns2 = () => shadow2.children[0].children[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON");
-  btns2().find((b) => b.textContent.includes(t("work.pickBrowse"))).onclick();
-  await new Promise((r) => setTimeout(r, 10));
-  btns2().find((b) => b.textContent.includes(t("work.pickProceed"))).onclick();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(await p2, undefined);   // 收敛 M2 Task 13：脏态确认框的「否」= undefined
-  // 评审实施 I5：脏态分支的另两个取消出口也必须是 undefined——回退成 null 会把明确的取消变成「本地默认检出」
-  const drive = async (shadow) => {
-    const p = pickWorkspace(shadow, { t, candidate: c, ui: { pickDirectory: async () => "/picked/dir" }, status, confirm: async () => true });
-    const btns = () => shadow.children[0].children[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON");
-    btns().find((b) => b.textContent.includes(t("work.pickBrowse"))).onclick();
-    await new Promise((r) => setTimeout(r, 10));
-    return { p, btns };
-  };
-  const dirty3 = await drive(new FakeElement("shadow-root"));
-  dirty3.btns().find((b) => b.textContent.includes(t("work.pickCancel"))).onclick();
-  assert.equal(await dirty3.p, undefined, "脏态下点「取消」= undefined");
-  const shadow4 = new FakeElement("shadow-root");
-  const dirty4 = await drive(shadow4);
-  shadow4.children[0].onclick({ target: shadow4.children[0] });
-  assert.equal(await dirty4.p, undefined, "脏态下点遮罩 = undefined");
-});
-
-// ---- 开工会话（Work Session）Task 12：renderSessionsView（合并/徽章/兜底/空态） ----
-
-// ---- 开工会话（Work Session）评审 impl#O1/O2：missing 行交付语义钉例 + 交付失败就地反馈 ----
-
-// ---- 开工会话（Work Session）评审计划外建议②：gating+活跃行 → 只出「打开会话」，不再弹选择器后忽略 ----
 
 test("rowActions：gating 且已有活跃 work 行 → 打开会话在、我来开不渲染（复用入口去重）", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
@@ -1513,7 +1449,7 @@ test("mkStart：有记忆目录 → 不弹选择器直接 workStart；managed �
   assert.equal(calls.length, 1, "取消后不再调用");
 });
 
-test("pickWorkspace：去向提示三行（defaultDir 注入；未命中显示未命中；托管克隆显示 DSH Loop Forge；取消收尾返回 undefined）", async () => {
+test("pickWorkspace：去向提示两行（defaultDir 注入；未命中显示未命中；托管克隆显示 DSH Loop Forge；取消收尾返回 undefined；选择目录行随能力退役已删——主人裁定 2026-12-03）", async () => {
   const { pickWorkspace } = await import("../src/client/components/actions.mjs");
   const c = candidateForPicker();
   const settle = () => new Promise((r) => setTimeout(r, 10));
@@ -1523,7 +1459,6 @@ test("pickWorkspace：去向提示三行（defaultDir 注入；未命中显示�
   await settle();
   const text = shadow.textContent;
   assert.ok(text.includes(t("work.appearsDefault").replace("{dir}", "/home/u/workspace/r").replace("{where}", t("work.ungrouped"))), "本地默认行：未登记 → 未分组");
-  assert.ok(text.includes(t("work.appearsPick")), "选择目录行");
   assert.ok(text.includes(t("work.appearsManaged")), "托管克隆行");
   cancelOf(shadow).onclick();
   assert.equal(await p, undefined);

@@ -247,59 +247,29 @@ export function pickWorkspace(shadow, { t, candidate, ui = {}, status = async ()
     const appears = document.createElement("div");   // 所选目录的去向（脏态确认步骤里与警示行并列）
     appears.className = "wtip";
     appears.style.display = "none";
-    const hints = document.createElement("div");   // 三行去向提示
+    const hints = document.createElement("div");   // 两行去向提示（「选择目录」随宿主能力整体退役，主人裁定 2026-12-03）
     const localLine = document.createElement("div");
     localLine.className = "wtip";
-    const pickLine = document.createElement("div");
-    pickLine.className = "wtip";
-    pickLine.textContent = t("work.appearsPick");
     const managedLine = document.createElement("div");
     managedLine.className = "wtip";
     managedLine.textContent = t("work.appearsManaged");
-    hints.append(localLine, pickLine, managedLine);
+    hints.append(localLine, managedLine);
     let done = false;
-    let browseDisabled = false;   // 点了「选择目录」却没拿到目录 = 本环境不支持 → 本轮隐藏（主人反馈：死按钮点了没反应）
     const finish = (v) => { if (done) return; done = true; overlay.remove(); resolve(v); };
     let currentButtons = [];
     const setButtons = (...bs) => { for (const b of currentButtons) b.remove(); currentButtons = bs; dialog.append(...bs); };
     const showMain = () => {
       note.style.display = "none";
       appears.style.display = "none";
-      const bs = [btn(t("work.pickLocal"), () => finish(null))];
-      if (ui.pickDirectory && !browseDisabled) bs.push(btn(t("work.pickBrowse"), () => { pickDir(); }));   // 宿主无能力或点了无产出 → 本轮隐藏
-      bs.push(btn(t("work.pickManaged"), () => finish("managed")), btn(t("work.pickCancel"), () => finish(undefined)));
-      setButtons(...bs);
+      // 「选择目录」整体退役：web profile 宿主无目录浏览能力（uiWorkspace.pickDirectory 不存在），点了只会原地无反应；
+      // 休眠的 pickDirectory 管线保留在 installActions 签名里，未来宿主实现后一行恢复按钮。
+      setButtons(
+        btn(t("work.pickLocal"), () => finish(null)),
+        btn(t("work.pickManaged"), () => finish("managed")),
+        btn(t("work.pickCancel"), () => finish(undefined)),
+      );
     };
-    const pickDir = async () => {
-      let cwd = null;
-      try { cwd = await ui.pickDirectory?.() ?? null; } catch { cwd = null; }
-      if (!cwd) {   // 没产出目录：环境不支持（宿主无能力或静默失败）→ 本轮隐藏 + 人话 + 记忆（之后刷新/重开不再出现）
-        browseDisabled = true;
-        try { localStorage.setItem("dshl-pickdir-dead", "1"); } catch {}
-        note.textContent = t("work.pickUnavailable");
-        note.style.display = "block";
-        showMain();
-        return;
-      }
-      let st = null;
-      try { st = await status(cwd); } catch { st = null; }
-      appears.textContent = t("work.appearsAt").replace("{where}", st?.workspaceTitle ?? t("work.ungrouped"));
-      appears.style.display = "block";
-      if (st?.dirty) {
-        note.textContent = t("work.dirtyHint") + (st.branch ? " · " + st.branch : "");
-        note.style.display = "block";
-        setButtons(
-          btn(t("work.pickProceed"), async () => {
-            let ok = true;
-            try { ok = await confirm(note.textContent + " " + appears.textContent); } catch { ok = false; }
-            finish(ok ? cwd : undefined);
-          }),
-          btn(t("work.pickCancel"), () => finish(undefined)),
-        );
-      } else {
-        finish(cwd);
-      }
-    };
+    // 「选择目录」的脏态确认/浏览路径已随按钮一并退役（git 历史留档）；宿主实现目录浏览能力后从历史恢复整段。
     overlay.onclick = (e) => { if (e && e.target === overlay) finish(undefined); };
     dialog.append(title, sub, hints, note, appears);
     if (initialNote) { note.textContent = initialNote; note.style.display = "block"; }
