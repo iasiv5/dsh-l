@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { makeRunner } from "../src/loop/runner.mjs";
+import { assistantMessage, turnEnd } from "./fixtures/host-events.mjs";
 
 // 夹具：内存 store（Task 2 的 runs 形状）、注入 execFile/provider/fetch/world——不真 clone、不真开网。
 // world 桩在 send 后派 turn/end（末条 assistant 文本随事件来）；hang:true 时派不了（模拟 agent 卡住，测 stop 竞态）。
@@ -29,14 +30,18 @@ function fakeStore() {
     setDelivery: (key, patch) => { cands[key].delivery = { ...(cands[key].delivery ?? {}), ...patch }; },
   };
 }
-function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败", checkSeq = null, checkThrows = false, pushFailFirst = false, neverPush = false, pushKilled = false, credFail = false, credFailFirst = false, credAlways = false, cmdTimeoutMs, turnTimeoutMs } = {}) {
+function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败", checkSeq = null, checkThrows = false, pushFailFirst = false, neverPush = false, pushKilled = false, credFail = false, credFailFirst = false, credAlways = false, cmdTimeoutMs, turnTimeoutMs, endKind = "completed" } = {}) {
   const log = [];
-  const calls = { exec: [], creates: [], checkCalls: 0, credRetried: false };
+  const calls = { exec: [], creates: [], checkCalls: 0, credRetried: false, cancels: [] };
   const store = fakeStore();
   const world = {
     createAgent: async (sessionId, { cwd, allow, model } = {}) => {
       calls.creates.push({ sessionId, cwd, allow, model });
-      return { agent: { send: async (msg, mode, flag) => { log.push(["sent", String(msg?.content?.[0]?.text ?? "")]);   /* 全文记录：回炉 prompt 的 CI 日志段在 80 字符之外 */ if (!hang) setImmediate(() => world._h?.(sessionId, { type: "turn/end", message: { role: "assistant", content: [{ type: "text", text: "改好了 " + sessionId + "\nfix: t" }] } })); } } };
+      return { agent: { send: async (msg, mode, flag) => {
+        log.push(["sent", String(msg?.content?.[0]?.text ?? "")]);   /* 全文记录：回炉 prompt 的 CI 日志段在 80 字符之外 */ if (hang) return;   // hang：不派事件（模拟 agent 卡住，测 stop/超时竞态）
+        const text = endKind === "completed" ? "改好了 " + sessionId + "\nfix: t" : "改到了一半 " + sessionId;   // 非 completed：半截文本，证明它不会被当成果
+        setImmediate(() => { world._h?.(sessionId, assistantMessage(text)); world._h?.(sessionId, turnEnd(endKind, { code: "QUOTA" })); });
+      } } };
     },
     onSessionEvent: (h) => { world._h = h; },
     userMessage: (text) => ({ role: "user", content: [{ type: "text", text }] }),
@@ -395,4 +400,27 @@ test("resume 撞并发满 → 入队 queued → 槽释放晋升续跑（议题�
   assert.ok(sents().length > sentBefore, "晋升后派发了续跑轮");
   const allSent = sents().join("\n");
   assert.ok(allSent.includes("boom-回喂标记") || allSent.includes("ci-log-boom"), "N-B resumed=true：失败回喂进续跑首轮 prompt（R1-15/R3）");
+});
+
+test("回合终态 fail-closed：turn/end reason=error(QUOTA) → failed model-quota，不 commit/push/开 PR；history 有 turn.end（共识 Q7——此前任何 turn/end 都当成功）", async () => {
+  const f = mk({ endKind: "error" });
+  const { run } = await f.runner.start("o/r#issue#1");
+  assert.equal(await f.untilTerminal(run.id), "failed");
+  assert.equal(f.store.getRun(run.id).error, "model-quota");
+  assert.ok(!f.calls.exec.some((c) => c.startsWith("git commit") || c.startsWith("git push") || c.includes("pr create")), "半截文本不落地、不开 PR");
+  assert.ok(f.store.getRun(run.id).history.some((h) => h.event === "turn.end" && h.detail === "error:QUOTA"), "D68 实证行");
+  assert.ok(f.log.some((x) => x[0] === "emit" && x[1] === "it-failed" && x[3] === "model-quota"), "通知带具体码");
+});
+
+test("回合终态：aborted 无 stop → failed agent-interrupted；blocked / max-tokens → model-no-reply", async () => {
+  const a = mk({ endKind: "aborted" });
+  const ra = await a.runner.start("o/r#issue#1");
+  assert.equal(await a.untilTerminal(ra.run.id), "failed");
+  assert.equal(a.store.getRun(ra.run.id).error, "agent-interrupted");
+  for (const kind of ["blocked", "max-tokens"]) {
+    const f = mk({ endKind: kind });
+    const { run } = await f.runner.start("o/r#issue#1");
+    assert.equal(await f.untilTerminal(run.id), "failed");
+    assert.equal(f.store.getRun(run.id).error, "model-no-reply", kind);
+  }
 });

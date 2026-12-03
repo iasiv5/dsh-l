@@ -24,6 +24,11 @@ export const NOTICE_REASON_TEXT = {
     "runner-error": "执行出错",
     "agent-interrupted": "执行被打断（可继续）",
     "candidate-gone": "这条候选已经不在清单里",
+    "model-quota": "模型额度用完了",
+    "model-rate-limited": "模型限流中",
+    "model-login-required": "模型登录过期了",
+    "model-context-overflow": "要读的东西太长，它没做完",
+    "model-no-reply": "模型没说完就停了",
   },
   en: {
     "credentials-service": "Credentials service unavailable, try later",
@@ -41,6 +46,11 @@ export const NOTICE_REASON_TEXT = {
     "runner-error": "Runner error",
     "agent-interrupted": "Interrupted (resumable)",
     "candidate-gone": "This candidate is no longer on the list",
+    "model-quota": "Model quota exhausted",
+    "model-rate-limited": "Model is rate-limited",
+    "model-login-required": "Model login expired",
+    "model-context-overflow": "Too much to read; it didn't finish",
+    "model-no-reply": "The model stopped mid-way",
   },
 };
 

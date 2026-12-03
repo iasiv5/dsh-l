@@ -1,51 +1,40 @@
-// 共享的「驱动一个 agent turn」助手（retro A：单一真相源——triage 与 runner 不得各自发明 send 形状）。
-// 宿主契约（实证 2026-12-02，8 个实机 bug 的源头）：发消息走 handle.agent.send(msg, "next-turn", true)，
-// msg 由 world.userMessage(text) 构造；结束凭 turn/end 事件判定，末条 assistant 文本随事件携带。
+// 共享的「驱动一个 agent turn」核心（retro A：单一真相源；T3 并入 src/host-session.mjs）。
+// 宿主契约唯一出处 = 装机 dsh-session@0.2.2-rc.5 lib/types/types.d.ts（夹具 test/fixtures/host-events.mjs 同源）：
+//  - 事件信封 { type, seq, time, data }；assistant/message → data.message（role "assistant"；interrupted 前缀不取）
+//  - turn/end → data.reason.kind ∈ completed | aborted | blocked | error | max-tokens | interrupted | forked；没有 turn/error 事件
+//  - 发消息 handle.agent.send(msg, "next-turn", true)，msg 由 world.userMessage(text) 构造
+// 终态语义（2026-12-03 共识 Q7）：只有 completed 算成功。本核心只回事实 { kind, errorCode, lastText }，归码由调用方经 codes.classifyFailure 完成。
 
-const textOf = (message) => {
-  const parts = message?.content ?? [];
-  return parts.filter((p) => p?.type === "text").map((p) => p.text).join("");
-};
+const textOf = (message) => (message?.content ?? []).filter((p) => p?.type === "text").map((p) => p.text).join("");
 
+// 真信封：消息在 data 下。被打断的前缀不是回复；顶层 message 是测试桩曾发明的形状，不再兼容。
 const lastAssistantText = (event) => {
-  const m = event?.message ?? event?.data?.message ?? null;
-  if (m?.role !== "assistant") return null;
-  return textOf(m);
+  const m = event?.data?.message ?? null;
+  return m?.role === "assistant" && !event?.data?.interrupted ? textOf(m) : null;
 };
 
-const isTurnEnd = (event) => event?.type === "turn/end" || event?.data?.type === "turn/end";
-const isTurnError = (event) => event?.type === "turn/error" || event?.data?.type === "turn/error";
+const endOf = (event) => ({ kind: event?.data?.reason?.kind ?? "unknown", errorCode: event?.data?.reason?.error?.code ?? null });
 
 /**
- * 订阅 turn 事件、发消息（next-turn）、等 turn/end，回末条 assistant 文本。
- * @param {object} world  world 桩或真装配（需 onSessionEvent/userMessage）
- * @param {string} sessionId
+ * 订阅 turn 事件、发消息（next-turn）、等 turn/end，回 { kind, errorCode, lastText }。
+ * @param {object} world  需 onSessionEvent(handler)→off / userMessage(text)
  * @param {object} handle ctx.agents.create() 的返回（契约：handle.agent.send 存在）
- * @param {object} message world.userMessage(text) 的产物
- * @returns {Promise<string|null>} 末条 assistant 文本（turn/error 则 reject）
  */
 export function driveAgentTurn(world, sessionId, handle, message, { timeoutMs = 20 * 60_000 } = {}) {
   return new Promise((resolve, reject) => {
     let last = null;
     let done = false;
     let off = null;
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      off?.();
-      reject(Object.assign(new Error("agent-timeout"), { code: "agent-timeout" }));
-    }, timeoutMs);
-    timer.unref?.();   // 挂起的 turn 不阻进程退出（评审 Q3：runner.test 的 hang 用例会留下 20 分钟 timer）
     const finish = (fn, arg) => { if (done) return; done = true; clearTimeout(timer); off?.(); fn(arg); };
+    const timer = setTimeout(() => finish(reject, Object.assign(new Error("agent-timeout"), { code: "agent-timeout" })), timeoutMs);
+    timer.unref?.();   // 挂起的 turn 不阻进程退出
     off = world.onSessionEvent((sid, event) => {
       if (sid !== sessionId) return;
-      const text = lastAssistantText(event);
-      if (text) last = text;
-      if (isTurnEnd(event)) finish(resolve, last);
-      if (isTurnError(event)) finish(reject, new Error("agent-turn-error"));
+      if (event?.type === "assistant/message") { const text = lastAssistantText(event); if (text) last = text; }
+      if (event?.type === "turn/end") finish(resolve, { ...endOf(event), lastText: last });
     });
     Promise.resolve(handle.agent.send(message, "next-turn", true)).catch((e) => finish(reject, e));
   });
 }
 
-export { lastAssistantText, isTurnEnd, isTurnError };
+export { lastAssistantText, endOf };
