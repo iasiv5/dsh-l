@@ -214,7 +214,7 @@ const CSS = [
   ".settings .feishuprimary:hover:not(:disabled){background:color-mix(in srgb,canvastext 84%,canvas)}",
   ".feishumsg.iserr{color:color-mix(in srgb,#d1242f 85%,currentColor)}",
   // ── 开工选择卡（议题一乔布斯式改版）：一次一个决定，选项带副行说明 ──
-  ".nxstartmenu{display:flex;flex-direction:column;gap:2px;padding:8px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:10px;background:color-mix(in srgb,currentColor 2%,canvas)}",
+  ".nxstartmenu{display:flex;flex-direction:column;gap:4px;padding:2px 4px 0}",   // 扁平：与结果态（已先放着/已定为不做）、设置面板同一套无边框语言，悬停高亮承担可点暗示
   ".nxstartq{margin:0 4px 4px;font-size:12px;color:color-mix(in srgb,currentColor 66%,transparent)}",
   ".nxopt{display:flex;align-items:baseline;gap:10px;padding:8px 10px;border:none;border-radius:8px;background:transparent;color:inherit;cursor:pointer;text-align:left}",
   ".nxopt:hover{background:color-mix(in srgb,currentColor 6%,canvas)}",
