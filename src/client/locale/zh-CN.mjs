@@ -86,6 +86,10 @@ export const zhCN = {
     shipped: "已交付",
     closed: "已关闭 / 挂起",
   },
+  stats: {
+    delivered: "交付",
+    unattended: "无人值守",
+  },
   filters: {
     all: "全部",
     issues: "Issue",

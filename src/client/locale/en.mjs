@@ -86,6 +86,10 @@ export const en = {
     shipped: "Shipped",
     closed: "Closed & held",
   },
+  stats: {
+    delivered: "Delivered",
+    unattended: "Unattended",
+  },
   filters: {
     all: "All",
     issues: "Issues",

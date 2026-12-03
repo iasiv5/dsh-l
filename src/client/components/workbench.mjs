@@ -435,6 +435,9 @@ export function mountWorkbench(shadow, { getLang, build, extend, deps = {}, stor
       chipBtn.onclick = () => { filters.type = val; paint(); };
       bar.append(chipBtn);
     }
+    // P0 Task 13：心跳行——交付数 + 无人值守完成数（纯文本，无数块；数据源 /dsh-l/state 的 health）
+    const hp = state?.health ?? null;
+    if (hp) bar.append(el("span", "loopstats", t("stats.delivered") + " " + hp.delivered + " · " + t("stats.unattended") + " " + hp.unattended));
     const stagePairs = [["all", t("filters.all")], ...["inbox", "triaged", "gating", "building", "shipped", "closed"].map((s) => [s, t("groups." + s) + " (" + (facets.stage[s] ?? 0) + ")"])];
     // 首屏筛选收敛（design-v2 §21 D7）：首屏只留 type chips + 仓库下拉；阶段、紧急度两个下拉和批量开关收进「更多筛选」折叠（全页只留这一个「更多」入口）。
     bar.append(

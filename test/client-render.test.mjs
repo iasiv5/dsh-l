@@ -1017,6 +1017,38 @@ test("paint 保留滚动位置与焦点（P1-2）", async () => {
   assert.ok((newTitle.focusCalls ?? 0) >= 1, "焦点恢复（focus 被调）");
 });
 
+test("首屏渲染心跳行：交付 N · 无人值守 M（P0 Task 13）", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const cand = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "inbox", triage: null };
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential: { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null } }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates: [cand], runs: [], workflow: { templates: [] }, ingestLog: [], health: { delivered: 3, unattended: 2, runs: { total: 7, failed: 6, review: 1 }, buckets: {} } }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential: { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null } }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+  };
+  const shadow = new FakeElement("shadow"); shadow.host = new FakeElement("host");
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub } });
+  await new Promise((r) => setTimeout(r, 5));
+  const stats = find(shadow, (n) => n.className === "loopstats")[0];
+  assert.ok(stats, "心跳行在场");
+  assert.equal(stats.textContent, "交付 3 · 无人值守 2");
+});
+
+test("health 缺失时不渲染心跳行且不炸（P0 Task 13）", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const cand = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "inbox", triage: null };
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential: { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null } }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0 }, candidates: [cand], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential: { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null } }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+  };
+  const shadow = new FakeElement("shadow"); shadow.host = new FakeElement("host");
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub } });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(find(shadow, (n) => n.className === "loopstats").length, 0, "无 health → 无心跳行");
+});
+
 test("多选 + 批量动作：勾选/批量关闭/批量推翻统一理由/部分失败保留勾选（P1-7/B4）", async () => {
   const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
   const { installActions } = await import("../src/client/components/actions.mjs");
