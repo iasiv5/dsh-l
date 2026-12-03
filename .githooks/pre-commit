@@ -1,6 +1,8 @@
 #!/bin/sh
 # dsh-l 提交门：全量测试绿才可提交（retro #1——「验证红却提交」机械拦截）。
 # 安装：git config core.hooksPath .githooks（本仓已配置；换机 clone 后重跑一次即可）。
+# 2026-12-03 事故修复：git 给 hook 注入 GIT_DIR/GIT_INDEX_FILE（worktree 下为绝对路径），
+# 不剥离会把测试里的沙箱 git 调用劫持到真仓——runner-git 夹具曾在 t0-stopgap 造出 empty/A/B 三个 junk commit。
 set -e
 echo "[pre-commit] npm test（全量，约 10s）"
-npm test
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES npm test
