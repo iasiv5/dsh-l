@@ -52,3 +52,12 @@ test("turn 不回终态：timeoutMs 后拒绝 agent-timeout", async () => {
 test("turn 挂起期间 timer 不阻进程：unref 生效（进程可退出）", () => {
   driveAgentTurn(worldOf(null), "s", worldOf(null).handle, worldOf(null).userMessage("x"), { timeoutMs: 60 * 60_000 }).catch(() => {});
 });
+
+test("超时即真取消：先 cancel({ kind:'hook' }) 再拒绝 agent-timeout", async () => {
+  const world = worldOf(null);
+  const cancels = [];
+  world.handle.agent.cancel = (cause) => cancels.push(cause);
+  await assert.rejects(driveAgentTurn(world, "s", world.handle, world.userMessage("hi"), { timeoutMs: 20 }), (e) => e.code === "agent-timeout");
+  assert.equal(cancels.length, 1);
+  assert.equal(cancels[0].kind, "hook");
+});

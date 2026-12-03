@@ -41,7 +41,7 @@ function mk({ hang = false, failLog = "FAILED tests/a.test.js 断言加载失败
         log.push(["sent", String(msg?.content?.[0]?.text ?? "")]);   /* 全文记录：回炉 prompt 的 CI 日志段在 80 字符之外 */ if (hang) return;   // hang：不派事件（模拟 agent 卡住，测 stop/超时竞态）
         const text = endKind === "completed" ? "改好了 " + sessionId + "\nfix: t" : "改到了一半 " + sessionId;   // 非 completed：半截文本，证明它不会被当成果
         setImmediate(() => { world._h?.(sessionId, assistantMessage(text)); world._h?.(sessionId, turnEnd(endKind, { code: "QUOTA" })); });
-      } } };
+      }, cancel: (cause) => { calls.cancels.push([sessionId, cause]); } } };
     },
     onSessionEvent: (h) => { world._h = h; },
     userMessage: (text) => ({ role: "user", content: [{ type: "text", text }] }),
@@ -423,4 +423,22 @@ test("回合终态：aborted 无 stop → failed agent-interrupted；blocked / m
     assert.equal(await f.untilTerminal(run.id), "failed");
     assert.equal(f.store.getRun(run.id).error, "model-no-reply", kind);
   }
+});
+
+test("让它停下 = 真取消宿主回合：hang 轮 stop 后 cancel 收 { kind: 'hook' }（此前不取消——agent 继续改托管克隆，「再试一次」即双写者）", async () => {
+  const h = mk({ hang: true, turnTimeoutMs: 60_000 });
+  const { run } = await h.runner.start("o/r#issue#1");
+  await new Promise((r) => setImmediate(r));
+  await h.runner.stop(run.id, { reason: "user", final: "held" });
+  assert.equal(h.calls.cancels.length, 1, "stop 取消了在飞回合");
+  assert.equal(h.calls.cancels[0][1].kind, "hook");
+  assert.match(h.calls.cancels[0][1].reason, /stopped/);
+});
+
+test("回合超时 = 先取消再拒绝：failed agent-timeout，cancel 恰一次", async () => {
+  const h = mk({ hang: true, turnTimeoutMs: 40 });
+  const { run } = await h.runner.start("o/r#issue#1");
+  assert.equal(await h.untilTerminal(run.id), "failed");
+  assert.equal(h.store.getRun(run.id).error, "agent-timeout");
+  assert.deepEqual(h.calls.cancels.map((x) => x[1].kind), ["hook"]);
 });

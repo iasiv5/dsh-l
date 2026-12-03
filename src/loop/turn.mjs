@@ -26,7 +26,10 @@ export function driveAgentTurn(world, sessionId, handle, message, { timeoutMs = 
     let done = false;
     let off = null;
     const finish = (fn, arg) => { if (done) return; done = true; clearTimeout(timer); off?.(); fn(arg); };
-    const timer = setTimeout(() => finish(reject, Object.assign(new Error("agent-timeout"), { code: "agent-timeout" })), timeoutMs);
+    const timer = setTimeout(() => {
+      handle.agent.cancel?.({ kind: "hook", reason: "dsh-l: agent turn timed out" });   // 超时即真终止：不让它继续改托管克隆（镜像 triage 超时路径）
+      finish(reject, Object.assign(new Error("agent-timeout"), { code: "agent-timeout" }));
+    }, timeoutMs);
     timer.unref?.();   // 挂起的 turn 不阻进程退出
     off = world.onSessionEvent((sid, event) => {
       if (sid !== sessionId) return;

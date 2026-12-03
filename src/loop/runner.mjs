@@ -22,6 +22,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
   });
   const getRunById = (id) => store.getRun(id);   // R1-10：原名 run 与 start 解构 {run} 撞名自遮蔽
   const stopped = new Set();   // R1-11：协作式取消——watchCi 与每个固定程序步骤前复查
+  const live = new Map();   // runId → handle：stop 时取消在飞回合（它做会话用完不 dispose——冷会话留侧栏供主人查看）
   const alive = (key) => {
     const c = store.getCandidate(key);
     const r = c?.currentRunId ? store.getRun(c.currentRunId) : null;
@@ -37,6 +38,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
   async function createTurn(run, c, dir, body, round, ciLog = null, prevFail = null) {
     const sessionId = "dsh-l:it:" + run.id + ":r" + round + ":" + Date.now().toString(36);
     const handle = await world.createAgent(sessionId, { cwd: dir, model: null });
+    live.set(run.id, handle);
     await world.attach?.(sessionId);   // 红线①同款：挂接早于 send（此前未 await，Task 3 对齐）
     const end = await driveAgentTurn(world, sessionId, handle, world.userMessage(buildPrompt(c, body, round, ciLog, prevFail)), { timeoutMs: turnTimeoutMs });
     logEnd(run, end);
@@ -289,6 +291,11 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
       store.setStage(run.key, "building", String(e?.message ?? e).slice(0, 160));
       log(run.id, code, detail.slice(0, 400));   // retro D：execFile 的 message 只有命令名，stderr/stdout 才是诊断主体
       emit({ type: "it-failed", key: run.key, reason: code, url: c.url, title: c.title });
+    } finally {
+      // live 与 drive 生命周期对齐（评审 R5 措辞更正后的守卫版）：credentials 重试经 return drive("push") 重入时外层 finally 先行
+      //（该窗口无在飞回合；ci-wait 期 cancel stale handle 是宿主 no-op——runtime-types.d.ts:180）。终态守卫删除，防 catch 二次抛错路径漏删。
+      const r = store.getRun(run.id);
+      if (!r || !["building", "ci-wait", "queued"].includes(r.status)) live.delete(run.id);
     }
   }
 
@@ -314,6 +321,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
 
   async function stop(runId, { reason = "user", final = "held" } = {}) {   // D82 + R1-2 终态参数：held=停下 / closed=不要了（可撤销）
     stopped.add(runId);   // R1-11：先登记，drive 侧各复查点生效
+    live.get(runId)?.agent.cancel?.({ kind: "hook", reason: "dsh-l: run stopped by user" });   // 真终止：让它停下后回合不再继续改托管克隆
     const r = getRunById(runId);
     if (!r) throw Object.assign(new Error("run not found"), { status: 404 });
     if (r.status === "queued") {   // 议题二：排队中出队——没开工，回等你定
