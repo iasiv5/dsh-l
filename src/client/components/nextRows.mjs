@@ -253,7 +253,9 @@ function renderStartControl(host, { c, ctx, onStarted }) {
   // 「它做」（§23 D80/D90）：实话屏一次 → run/start；无人值守到草稿 PR。响应 noCi → 就地一句话（D83 软核对）。
   const doIt = async () => {
     if (!ctx.settings?.agentTruthAcked) {
-      const ok = await ctx.showTruthScreen?.();
+      // 必须把 view（含 shadow）传给实话屏：否则弹层兜底挂到 document（shadow 外无样式不可见），
+      // finished 永不 resolve → doIt 无声挂起 →「它做」点了没反应（2026-12-03 首次试跑实录，评审章程外的真实用户回报）。
+      const ok = await ctx.showTruthScreen?.(ctx.view);
       if (!ok) return;   // 关掉 = 不开工
     }
     const r = await api.runStart(c.key);

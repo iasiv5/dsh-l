@@ -314,6 +314,7 @@ export function installActions({ getLang, openWorkSession = () => false, pickDir
     startWork: (candidate, opts) => startWork(candidate, { api: a, pickDirectory, state: lastState, ...opts }),
     // 实话屏（§23 D80/D90）：首次点「它做」的一次性知情确认；「知道了」写 agentTruthAcked 并返回 true。
     showTruthScreen: async (view2) => {
+      const t = makeT(getLang());   // 评审 P0 交付实录：闭包无 t，实话屏一弹即 ReferenceError——「它做」点了没反应的真正根因
       const shadow = (view2 ?? {}).shadow;
       const overlay = document.createElement("div");
       overlay.className = "truthscreen";

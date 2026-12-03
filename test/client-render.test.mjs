@@ -2168,6 +2168,42 @@ test("workbench 等你定的行走新展开区：行第二行是一句人话；�
   assert.deepEqual(calls, [["workStart", "o/r#issue#1", "/w/o-r", false, "zh-CN"]], "点开始走我来做：work/start（D66）");
 });
 
+test("它做：实话屏弹在工作台 shadow 内（带 view），知道了之后才 run/start（P0 交付实录回归：无 view 时弹层挂到 document 外面=点了没反应）", async () => {
+  const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
+  const { installActions } = await import("../src/client/components/actions.mjs");
+  const calls = [];
+  const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
+  const apiStub = {
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0, workDirs: { "o/r": "/w/o-r" } }, paths: { workspacesDir: "/w" }, candidates: [
+      { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t1", url: "https://github.com/o/r/issues/1", stage: "triaged", triage: { validity: "high", urgency: "P1", action: "start", reason: "r" }, currentRunId: null, history: [], meta: {} },
+    ], runs: [], workflow: { templates: [] }, ingestLog: [] }),
+    auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
+    workSessions: async () => ({ items: [] }),
+    refresh: async () => ({ authenticated: true }),
+    putSettings: async (patch) => { calls.push(["putSettings", patch]); return { ok: true }; },
+    runStart: async (key) => { calls.push(["runStart", key]); return { ok: true }; },
+    workspaceStatus: async () => ({ exists: true, isRepo: true, dirty: false, branch: null, workspaceTitle: null }),
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const shadow = (() => { const s = new FakeElement("shadow"); s.host = new FakeElement("host"); return s; })();
+  mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub }, extend: installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api: apiStub } }) });
+  await settle();
+  click(find(shadow, (n) => n.dataset.navKey === "row-title:o/r#issue#1")[0]);   // 展开
+  const itdoBtns = find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "它做");
+  const f = await import("node:fs");
+  f.appendFileSync("/tmp/probe-truth.log", "它做按钮数=" + itdoBtns.length + "\n");
+  click(itdoBtns[0]);
+  await settle();
+  const screen = find(shadow, (n) => n.className === "truthscreen")[0];
+  f.appendFileSync("/tmp/probe-truth.log", "truthscreen_in_shadow=" + Boolean(screen) + " calls=" + JSON.stringify(calls) + "\n");
+  assert.ok(screen, "实话屏必须弹在工作台 shadow 内（bug：无 view 时挂到 document，用户看不见）");
+  assert.equal(calls.filter((c) => c[0] === "runStart").length, 0, "实话屏未确认前不得 run/start");
+  click(find(screen, (n) => String(n.tagName).toUpperCase() === "BUTTON")[0]);   // 「知道了」
+  await settle();
+  assert.deepEqual(calls.filter((c) => c[0] === "putSettings")[0], ["putSettings", { agentTruthAcked: true }], "知道了 → 落库 ack");
+  assert.deepEqual(calls.filter((c) => c[0] === "runStart")[0], ["runStart", "o/r#issue#1"], "ack 后开工");
+});
+
 test("连接状态卡只在坏时出现（design-v2 §22 D71）：凭据健康 → 主屏没有 credCompact；credentialOk=false → 有；限流中 → 有", async () => {
   const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
   const mount = async (gates, credential) => {
