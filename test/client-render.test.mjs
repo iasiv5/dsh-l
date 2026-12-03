@@ -2045,7 +2045,7 @@ test("nextRows「开工」（议题一）：开工展开 HITL/HOTL 双选项+取
   assert.equal(byClass(d1, "nxdir").length, 0, "未选前无目录行");
   assert.equal(byClass(d1, "nxsplit2").length, 0, "没有 ▾ 第二格");
   click(button(d1, "开工"));
-  assert.ok(optBtn(d1, "我来做") && optBtn(d1, "Agent做") && button(d1, "撤销"), "开工展开菜单：两枚全称按钮 + 撤销");
+  assert.ok(optBtn(d1, "我来做") && optBtn(d1, "它来做") && button(d1, "撤销"), "开工展开菜单：两枚全称按钮 + 撤销");
   assert.ok(!button(d1, "先放着") && !button(d1, "不做"), "选择卡期间先放着/不做让位（一次只做一个决定）");
   click(optBtn(d1, "我来做"));   // 弹选择目录窗口（pickDir 桩）
   await settle();
@@ -2112,7 +2112,7 @@ test("它做排队开工：runStart 返 queued → outcome/announce 用 queuedSt
   renderDecideDetail(d, { kind: "decide", candidate: { key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t", url: "u", stage: "triaged", triage: null, history: [] }, run: null }, mkCtx());
   const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
   click(button(d, "开工"));
-  click(optBtn(d, "Agent做"));
+  click(optBtn(d, "它来做"));
   await new Promise((r) => setTimeout(r, 5));
   assert.ok(byClass(d, "nxoutcome")[0].textContent.includes("已排队"), "排队开工 outcome=已排队");
   assert.equal(announced[announced.length - 1], t("it.queuedStart"), "announce 播 queuedStart（不冒充「已开工」）");
@@ -2160,10 +2160,10 @@ test("workbench 等你定（议题一）：开工合并双入口——挂载 [�
   assert.equal(byClass(detail, "nxdir").length, 0, "目录行未选前不渲染（选择并入我来做的弹窗）");
   assert.equal(byClass(detail, "nxmore")[0].children[0].textContent, "更多");
   click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "开工")[0]);
-  const optTitles = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent).filter((x) => x.startsWith("我来做") || x.startsWith("Agent做"));
-  assert.deepEqual(optTitles, ["我来做·新开会话 Human In The Loop", "Agent做·全自动发 PR Human On The Loop"], "菜单两枚三段按钮（标题·说明，主人草图款）");
+  const optTitles = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent).filter((x) => x.startsWith("我来做") || x.startsWith("它来做"));
+  assert.deepEqual(optTitles, ["我来做·对话开工 Human In The Loop", "它来做·无人值守 Human On The Loop"], "菜单两枚按钮（主人定稿组一：对仗动词派）");
   assert.ok(!find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && (n.textContent === "先放着" || n.textContent === "不做"))[0], "先放着/不做让位");
-  click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && String(n.textContent).startsWith("Agent做"))[0]);
+  click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && String(n.textContent).startsWith("它来做"))[0]);
   await settle();
   const screen = find(shadow, (n) => n.className === "truthscreen")[0];
   assert.ok(screen, "实话屏在场（HOTL 门控）");
@@ -2196,7 +2196,7 @@ test("它做：实话屏弹在工作台 shadow 内（带 view），知道了之�
   await settle();
   click(find(shadow, (n) => n.dataset.navKey === "row-title:o/r#issue#1")[0]);   // 展开
   click(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "开工")[0]);   // 议题一：展开双选项
-  click(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && String(n.textContent).startsWith("Agent做"))[0]);
+  click(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && String(n.textContent).startsWith("它来做"))[0]);
   await settle();
   const screen = find(shadow, (n) => n.className === "truthscreen")[0];
   assert.ok(screen, "实话屏必须弹在工作台 shadow 内（bug：无 view 时挂到 document，用户看不见）");
@@ -2682,7 +2682,7 @@ test("焦点与朗读区（design-v2 §21 补充 A-7）：朗读区常驻（aria
   assert.equal(live()[0].textContent, "", "动作前朗读区为空");
   find(detail(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("next.start.go"))[0].onclick();
   await settle();
-  find(detail(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && String(n.textContent).startsWith("Agent做"))[0].onclick();
+  find(detail(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && String(n.textContent).startsWith("它来做"))[0].onclick();
   await settle();
   const truthOk = find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("it.truth.ok"))[0];
   assert.ok(truthOk, "实话屏在场");
