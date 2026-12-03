@@ -19,14 +19,16 @@ test("cordis.patch.yml 为单 row block 序列（含 id 与 name）", () => {
   assert.ok(!patch.includes("[id:"), "禁止流式序列：[id: x, name: y] 会解析成两条单键 row，{id} 幽灵行打崩宿主 preflight（R1-01）");
 });
 
-test("构建产物形状与同指纹", () => {
+test("构建产物形状与每件独立指纹（P3 试跑 T-3：client-only 改动不再污染 host 件）", () => {
   assert.ok(existsSync("lib/host.js") && existsSync("lib/client.js"));
   const client = readFileSync("lib/client.js", "utf8");
   assert.ok(client.startsWith("window.__ModuleLoader__.load({"));
   assert.ok(client.includes("sidebar.panellist"));
   assert.ok(client.includes("dsh-l.workbench"));
   assert.match(client, /order:\s*30/);
-  const id = client.match(/dsh-l-build:([0-9a-f]{12})/)?.[1];
-  assert.ok(id, "client 缺指纹");
-  assert.ok(readFileSync("lib/host.js", "utf8").includes(id), "host 与 client 指纹不一致");
+  const cid = client.match(/dsh-l-build:([0-9a-f]{12})/)?.[1];
+  assert.ok(cid, "client 缺指纹");
+  const hid = readFileSync("lib/host.js", "utf8").match(/dsh-l-build:([0-9a-f]{12})/)?.[1];
+  assert.ok(hid, "host 缺指纹");
+  assert.notEqual(cid, hid, "输入集不同即可互异（host 图含 client/locale 经 feishu——Task 6 解耦前如实，评审 Q1）");
 });
