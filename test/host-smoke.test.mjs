@@ -50,7 +50,7 @@ const stubCtxCapture = () => {
     approval: { setPolicy: async () => {} },
     on: (ev, fn) => { if (ev === "session/event") captured.handlers.push(fn); return () => {}; },
     agentDefaultModel: null,
-    agents: { create: async (sessionId, opts) => {
+    agents: { create: async (opts) => { const sessionId = opts.sessionId;
       captured.create.push({ sessionId, opts });
       return { agent: { send: (msg) => captured.send.push({ sessionId, msg }) } };
     } },
@@ -109,7 +109,7 @@ test("host 冒烟⑦：分诊会话端到端——标题「分诊 · 1 条」→
         captured.send.push({ sessionId: sid });
         queueMicrotask(() => {
           for (const fn of captured.handlers) {
-            fn({ id: sid }, { type: "assistant/message", data: { message: { content: [{ type: "text", text: "```json\n" + JSON.stringify([ROW]) + "\n```" }] } } });   // 宿主的 session 参数是对象，onSessionEvent 取 session.id
+            fn({ id: sid }, { type: "assistant/message", data: { message: { role: "assistant", content: [{ type: "text", text: "```json\n" + JSON.stringify([ROW]) + "\n```" }] } } });   // 宿主的 session 参数是对象，onSessionEvent 取 session.id
             fn({ id: sid }, { type: "turn/end", data: { reason: { kind: "completed" } } });
           }
         });

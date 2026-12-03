@@ -41,54 +41,26 @@ export function parseTriageOutput(text) {
 
 // 模型选择解析已抽出至 agent-selection.mjs（resolveAgentSelection，分诊与开工会话共用）。
 
-const kindOf = (reason) => (typeof reason === "string" ? reason : String(reason?.kind ?? "unknown"));
-const textOf = (message) => {
-  const blocks = message?.content;
-  if (Array.isArray(blocks)) return blocks.filter((b) => b?.type === "text").map((b) => b.text).join("");
-  return typeof blocks === "string" ? blocks : "";
-};
-
 // 分诊会话标题（design-v2 §20 第 15 条）：跟随批次语言。
 export const triageTitle = (n, lang) => (lang === "en" ? "Triage · " + n : "分诊 · " + n + " 条");
 
-export async function runTriage(world, { candidates, lang = "zh-CN", model = null, timeoutMs = 300000 }) {
+export async function runTriage(sessions, { candidates, lang = "zh-CN", model = null, timeoutMs = 300000, cwd = undefined }) {
   if (candidates.length > LIMIT) throw new Error("triage batch limit is " + LIMIT);
   if (candidates.length === 0) return { updated: [], failed: null };
   const sessionId = "dsh-l-triage-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-  let lastText = "";
-  let endKind = null;
-  let endErrCode = null;
-  // 先订阅后创建：不漏任何本会话事件。
-  const off = world.onSessionEvent((sid, event) => {
-    if (sid !== sessionId) return;
-    if (event?.type === "assistant/message" && !event.data?.interrupted) lastText = textOf(event.data?.message);
-    if (event?.type === "turn/end") {
-      endKind = kindOf(event.data?.reason ?? event.data);
-      endErrCode = event.data?.reason?.error?.code ?? null;   // P-21：分诊通道与执行器同一条 turn/end，载荷同带宿主码
-    }
-  });
-  let handle = null;
+  let session = null;
   try {
-    handle = await world.createAgent(sessionId, { model });
-    try { world.setTitle?.(handle.agent, triageTitle(candidates.length, lang)); } catch {}   // 收敛 M1 Task 6：创建时设标题
-    try { await world.attach?.(sessionId); } catch {}   // 收敛 M1 Task 6：挂接宿主工作区（先于 send）
-    // 契约出处 src/loop/turn.mjs（retro A 2026-12-02）：send 形状 = handle.agent.send(userMessage, "next-turn", true)；
-    // turn/end 判定与末条文本抽取在 driveAgentTurn——本处事件循环因归码（endKind/endErrCode）保留专属实现，形状改动两处同步。
-    await handle.agent.send(world.userMessage(buildPrompt(candidates, lang)), "next-turn", true);
-    const deadline = Date.now() + timeoutMs;
-    while (endKind === null && Date.now() < deadline) await world.sleep(500);
-    if (endKind === null) {
-      try { await handle.agent.cancel?.({ kind: "hook", reason: "dsh-l triage timeout" }); } catch {}
-      return { updated: [], failed: "agent-timeout" };
-    }
-    if (endKind !== "completed") return { updated: [], failed: classifyFailure("turn-end:" + endKind, { turnErrCode: endErrCode }) };   // P-21：额度/限流/登录类按宿主码归码
-    const parsed = parseTriageOutput(lastText);
+    session = await sessions.open({ form: "triage", sessionId, cwd, model, title: triageTitle(candidates.length, lang) });
+    let end;
+    try { end = await session.ask(buildPrompt(candidates, lang), { timeoutMs }); }
+    catch (e) { if (e?.code === "agent-timeout") return { updated: [], failed: "agent-timeout" }; throw e; }   // 超时已在 ask 内取消回合
+    if (end.kind !== "completed") return { updated: [], failed: classifyFailure("turn-end:" + end.kind, { turnErrCode: end.errorCode }) };   // P-21：额度/限流/登录类按宿主码归码
+    const parsed = parseTriageOutput(end.lastText ?? "");
     return parsed ? { updated: parsed, failed: null } : { updated: [], failed: "triage-parse-failed" };
   } finally {
-    off?.();
     // 收敛 M1 Task 7（design-v2 §20 第 16 条）：dispose 不删存储，分诊会话会以冷会话残留侧栏——批次结束即归档；
     // 先归档后 dispose（归档要求会话仍在场）。
-    try { await world.archiveSession?.(sessionId); } catch {}
-    try { await handle?.dispose?.(); } catch {}
+    try { await session?.archive(); } catch {}
+    try { await session?.dispose(); } catch {}
   }
 }

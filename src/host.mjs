@@ -1,6 +1,5 @@
 import { execFile as execFileCb, spawn as spawnCb } from "node:child_process";
 import { promisify } from "node:util";
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { runTriage } from "./triage.mjs";
 import { resolveAgentSelection } from "./agent-selection.mjs";
@@ -63,31 +62,14 @@ export const name = "dsh-l";
 export const inject = ["webServer", "credentials", "agents", "agentDefaultModel", "timer", "llm", "approval", "workingDirectory", "agentPresets", "tools"];
 
 export const makeTriage = (ctx, sessionRoot) => {
-  const world = {
-    async createAgent(sessionId, { model } = {}) {
-      // autoloop dsh/src/host.ts:83-97：程序化会话须在 setup 里显式选模，宿主默认选择补齐。
-      const configured = resolveAgentSelection(model, ctx.agentDefaultModel?.currentSelection?.() ?? { provider: "", model: "" });
-      return ctx.agents.create({
-        sessionId,
-        meta: { cwd: sessionRoot },
-        agentOptions: configured,
-        // D51 前半：分诊会话不装任何工具。restrict 只摘全局工具，本作用域自注册的工具不受限——所以再挂一道 guard 兜底
-        //（guard 对所有到达管线的调用生效，且没有「放行」结果，监听顺序翻不回去）。两步都在选模型之前。
-        setup: (agentCtx, agent) => {
-          agentCtx.tools.restrict({ allow: [] });
-          agentCtx.tools.guard(() => "dsh-l triage: this session runs without tools");
-          agent.model?.select?.(configured);
-        },
-      });
-    },
+  const sessions = makeHostSessions({
+    agents: ctx.agents, agentDefaultModel: ctx.agentDefaultModel,
     onSessionEvent: (handler) => ctx.on("session/event", (session, event) => handler(String(session?.id ?? ""), event)),
-    userMessage: (text) => ({ id: randomUUID(), role: "user", content: [{ type: "text", text }], source: { kind: "user" } }),
     attach: (sessionId) => attachToLoopWorkspace(ctx, sessionId, sessionRoot),
     setTitle: (agent, title) => nameSession(ctx, agent, title),
-    archiveSession: (sessionId) => archiveSession(ctx, sessionId),   // 收敛 M1 Task 7：分诊会话用完归档
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  };
-  return { runTriage: (params) => runTriage(world, params) };
+    archiveSession: (sessionId) => archiveSession(ctx, sessionId),
+  });
+  return { runTriage: (params) => runTriage(sessions, { cwd: sessionRoot, ...params }) };
 };
 
 // 命令闸门（design-v2 §21 D61 / D63）：挂在宿主 tools/pre-execute 上。cordis waterfall——next() 委托放行，返回 deny 则工具体不执行
