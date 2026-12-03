@@ -13,6 +13,8 @@ const setText = (n, v) => { if (n && n.textContent !== v) n.textContent = v; }; 
 const svg = (markup) => { const s = el("span"); s.innerHTML = markup; return s.firstElementChild; };
 const GH_MARK = '<svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>';
 const REFRESH_MARK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M13.6 8a5.6 5.6 0 1 1-1.64-3.96"/><path d="M13.7 1.6v2.9h-2.9" stroke-linejoin="round"/></svg>';
+const EYE_MARK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF_MARK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><path d="m1 1 22 22"/></svg>';
 
 // ── PAT 输入框防浏览器自动填充（2026-11-20 用户实锤定谳）─────────────────────
 // 症状：点击侧栏「DSH Loop Forge」后，工作区会话列表变「无匹配会话」，搜索框里多出「root」。
@@ -322,20 +324,27 @@ export function renderConnectionCard(parent, { t, status = null, mode = "full", 
   const patInput = el("input", "patInput");
   patInput.type = "password"; patInput.placeholder = t("cred.patPlaceholder");
   guardPatInput(patInput);   // 防自动填充三件套（懒挂载见 setPatOpen）
-  const patToggle = el("button", "switchLink patToggle", t("cred.patShow")); patToggle.type = "button";
-  // 空框置灰（2026-12-03 主人实拍反馈「显示点了没反应」）：空输入下 password↔text 切换零视觉变化，
-  // 只剩按钮文案翻转，观感如死键。有内容才可点、随输入同步、清空回灰；compact 形态无此钮，不涉及。
-  const syncPatToggle = () => { patToggle.disabled = (patInput.value ?? "").length === 0; };
-  patInput.addEventListener("input", syncPatToggle);
-  syncPatToggle();
+  // 眼标入框（2026-12-03 主人裁定：独立全宽「显示/隐藏」行丑且不合惯例，撤行）：眼标收进输入框右侧，
+  // 功能不变——password↔text 切换仅用户主动点击后发生（评审 Q11 风险留痕），shadow DOM + new-password 三件套结论不变；
+  // 图标随态互换（睁眼=点显示/斜眼=点隐藏）+ title/aria-label 翻转，点击即有反馈。compact 形态无此钮，不涉及。
+  const patWrap = el("div", "patInputWrap");
+  const eyeOn = svg(EYE_MARK); if (eyeOn) eyeOn.setAttribute("class", "i-on");   // 桩下 svg() 为 null（P2 桩形态），append 对 null 幂等
+  const eyeOff = svg(EYE_OFF_MARK); if (eyeOff) eyeOff.setAttribute("class", "i-off");
+  const patToggle = el("button", "patEye"); patToggle.type = "button";
+  patToggle.title = t("cred.patShow");
+  patToggle.setAttribute("aria-label", t("cred.patShow"));
+  patToggle.append(eyeOn, eyeOff);
   patToggle.onclick = (e) => {
     e.preventDefault();
     const show = patInput.type === "password";
-    patInput.type = show ? "text" : "password";   // 风险留痕（评审 Q11）：仅用户主动点击后切换，shadow DOM + new-password 三件套结论不变
-    patToggle.textContent = show ? t("cred.patHide") : t("cred.patShow");
+    patInput.type = show ? "text" : "password";
+    patToggle.classList.toggle("is-off", show);
+    const label = show ? t("cred.patHide") : t("cred.patShow");
+    patToggle.title = label;
+    patToggle.setAttribute("aria-label", label);
   };
-  patForm.append(patToggle);
-  patForm.append(patInput);
+  patWrap.append(patInput, patToggle);
+  patForm.append(patWrap);
   const patRow = el("div", "patRow");
   const patSaveBtn = el("button", "patSave", t("cred.patSave")); patSaveBtn.type = "button";
   const patCancelBtn = el("button", "patCancel", t("cred.patCancel")); patCancelBtn.type = "button";

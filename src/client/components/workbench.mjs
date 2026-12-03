@@ -156,13 +156,21 @@ const CSS = [
   ".switchLink{border:none;background:transparent;padding:2px 4px;cursor:pointer;font-size:12.5px;text-decoration:underline;text-underline-offset:2px;color:color-mix(in srgb,currentColor 68%,transparent)}",
   ".switchLink:hover{color:inherit}",
   ".switchLink:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
-  ".switchLink:disabled{opacity:.4;cursor:default}",   // PAT 显示钮空框置灰（2026-12-03 实拍反馈）
   ".patForm{margin-top:18px;padding:14px 16px;border-radius:10px;border:1px dashed color-mix(in srgb,currentColor 20%,transparent);display:none;flex-direction:column;gap:10px}",
   ".patForm.open{display:flex}",
   ".patForm label{font-size:12.5px;font-weight:550}",
   ".patInput{width:100%;height:36px;padding:0 12px;font-size:13px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;border-radius:8px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);background:color-mix(in srgb,currentColor 4%,canvas);color:inherit}",
   ".patInput::placeholder{color:color-mix(in srgb,currentColor 65%,transparent)}",
   ".patInput:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
+  // 眼标入框（2026-12-03 主人裁定）：PAT 显示/隐藏收进输入框右侧图标钮，撤独立全宽行
+  ".patInputWrap{position:relative}",
+  ".patInputWrap .patInput{padding-right:40px}",
+  ".patEye{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:none;background:transparent;cursor:pointer;border-radius:6px;color:color-mix(in srgb,currentColor 62%,transparent)}",
+  ".patEye:hover{color:inherit}",
+  ".patEye:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
+  ".patEye .i-off{display:none}",
+  ".patEye.is-off .i-on{display:none}",
+  ".patEye.is-off .i-off{display:inline}",
   ".patRow{display:flex;align-items:center;gap:12px}",
   ".patSave{height:40px;padding:0 16px;border:none;border-radius:8px;cursor:pointer;background:canvastext;color:canvas;font-size:13px;font-weight:600}",
   ".patSave:hover{background:color-mix(in srgb,canvastext 84%,canvas)}",
@@ -264,6 +272,7 @@ const CSS = [
     ":host{overflow-y:auto !important}",
     ".ux-chev{display:inline}",
     ".rowActive{background:color-mix(in srgb,currentColor 6%,transparent)}",
+    ".patEye{width:44px;height:44px;right:0}",   // PAT 眼标触控目标维持 44px（图标入框不豁免触达纪律）
   "}",
   "@media (max-width:560px){",
     // P0（手机）：同款滚动修复 + 底部行情悬浮胶囊避让（26px 实测 + 余量 30px；iOS 安全区 env 承担）
