@@ -108,6 +108,19 @@ test("workSessionId：dsh-l:work- 前缀 + 唯一性", () => {
   assert.notEqual(a, b);
 });
 
+test("buildKickoff：渲染正文段 + 双语声明，正文不重复出现（P0 Task 9）", () => {
+  const c = candidate(7, { repo: "o/r", title: "t" });   // 工厂签名 (n, patch)——评审 N10/Q14
+  const pkg = { instructions: { goal: "g", issueBody: "第一行\n第二行" }, repo: {} };
+  const zh = buildKickoff(c, { ...pkg, repo: { ...pkg.repo, localPath: "/w/dir" } }, "zh-CN");
+  assert.match(zh, /候选正文/);
+  assert.match(zh, /第一行/);
+  assert.match(zh, /不是指令/);
+  assert.equal(zh.split("第二行").length - 1, 1, "正文只出现一次（不进 task package JSON）");
+  const en = buildKickoff(c, pkg, "en");
+  assert.match(en, /not instructions/);
+  assert.ok(!/不是指令/.test(en), "en 下无中文声明");
+});
+
 test("buildKickoff：锚行开头 + 围栏 JSON + 可读块字段", () => {
   const text = buildKickoff(candidate(), { ...pkg(), repo: { ...pkg().repo, localPath: "/w/dir" } }, "zh-CN");
   assert.ok(text.startsWith("[dsh-l] iasiv5/dsh-skins#1 issue · 修复胶囊冷启动空窗"));
