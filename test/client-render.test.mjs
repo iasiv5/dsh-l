@@ -1755,18 +1755,23 @@ test("nextRows 它在做（直线形状）：进度一句（直线轮次 / 克�
   const settle = () => new Promise((r) => setTimeout(r, 5));
   const detail = new FakeElement("div");
   nextDetail(detail, { kind: "run", candidate: cand, run }, ctx);
-  assert.equal(byClass(detail, "nxline")[0].textContent, "正在做：第 2 轮", "进度一句（直线轮次）");
+  assert.equal(byClass(detail, "nxline")[0].textContent, t("next.progressRounds").replace("{n}", "2"), "进度一句（直线轮次，经词典——不再硬编码中文）");
   const btnTexts = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent);
   assert.deepEqual(btnTexts, ["让它停下"], "只有停下（新 run 无会话可打开）");
   // （openWorkSession 走 calls，不再用 opened）
   click(button(detail, "让它停下"));
   await settle();
   assert.deepEqual(calls, [["runCancel", "run-1", "user"]], "让它停下 = 取消执行");
-  assert.equal(progressText({ status: "building", rounds: 1 }, t), "正在做", "首轮：正在做");
-  assert.equal(progressText({ status: "building", rounds: 3 }, t), "正在做：第 3 轮", "多轮");
+  assert.equal(progressText({ status: "building", rounds: 1 }, t), t("next.progressWorking"), "首轮：正在做");
+  assert.equal(progressText({ status: "building", rounds: 3 }, t), t("next.progressRounds").replace("{n}", "3"), "多轮");
   const row = new FakeElement("div");
   decorateNextRow(row, { kind: "run", candidate: cand, run }, ctx);
-  assert.equal(byClass(row, "nxstatus")[0].textContent, "正在做：第 2 轮", "折叠行上也是这一句");
+  assert.equal(byClass(row, "nxstatus")[0].textContent, t("next.progressRounds").replace("{n}", "2"), "折叠行上也是这一句");
+});
+
+test("「我来做」收尾句与「它做」收尾句是两句话：next.start.started ≠ it.started，且我来做不得自称无人值守（2026-12-03 曾把它做的话贴进我来做路径，被当期望值钉住）", () => {
+  assert.notEqual(t("next.start.started"), t("it.started"), "两条开工路径的收尾文案不得相同");
+  assert.ok(!/无人值守/.test(t("next.start.started")), "我来做（Human In The Loop）的收尾句不得自称无人值守");
 });
 
 test("nextRows 你在做：「打开对话」走 openWorkSession(candidate.work.sessionId)；「更多」里「交付了」走 work/deliver，「不做了」先结束会话再把阶段移到先不做的；行上写「上次打开 …」（design-v2 §21 D5，A1 第一批）", async () => {
@@ -2008,7 +2013,7 @@ test("nextRows「开工」（议题一）：开工展开 HITL/HOTL 双选项+取
   await settle();
   assert.deepEqual(started, [["o/r#issue#3", "zh-CN", "/picked"]], "我来做：选择器 picked 随开工带上");
   assert.deepEqual(calls, [], "不写全局档位、不建执行");
-  assert.ok(byClass(d1, "nxoutcome")[0].textContent.includes("已开工（无人值守中"), "写新响应文案（议题二#3）");
+  assert.ok(byClass(d1, "nxoutcome")[0].textContent.includes(t("next.start.started")), "我来做收尾句 = next.start.started（不是它做的 it.started；曾把无人值守文案当期望值钉住）");
   assert.equal(button(d1, "先放着"), undefined, "开工后这一行不再有先放着");
   assert.equal(button(d1, "开工"), undefined, "也不再有开工");
   // PR 行一样：只有开工，也走我来做
@@ -2042,15 +2047,9 @@ test("nextRows 我来做（议题一规格：手动开始弹选择目录的窗�
   // 我来做：弹选择目录窗口（pickDir 桩记录），picked 随 startWork
   const d1 = new FakeElement("div");
   renderDecideDetail(d1, { kind: "decide", candidate: mk(), run: null }, mkCtx());
-  humanFlow(d1);
-  (await import("node:fs")).appendFileSync("/tmp/probe-started.log", "started=" + JSON.stringify(started) + " types=" + started.map((x) => typeof x).join(",") + " len=" + started.length + "\n");
-  (await import("node:fs")).appendFileSync("/tmp/probe-started.log", "json=" + JSON.stringify(started) + " 元素类型=" + started.map((x) => typeof x + ":" + JSON.stringify(x)).join(",") + " len=" + started.length + "\n");
+  await humanFlow(d1);   // 必须 await：此前漏写，靠探针行的 await import() 意外补足时序才绿——删探针即红（断言跑在 push 之前）
   assert.deepEqual(started, ["/picked"], "选择器 picked 随 startWork（该 mkCtx 桩 push 的是 o.pick）");
   assert.equal(picks.length, 1, "选择器走了既有 pickDir 流程");
-  (await import("node:fs")).appendFileSync("/tmp/probe-dp.log", "断言时: nxdir 数=" + byClass(d1, "nxdir").length + " nxdirline 数=" + byClass(d1, "nxdirline").length + " nxdirline 文本=" + byClass(d1, "nxdirline").map((x) => x.textContent).join("|") + "\n");
-  (await import("node:fs")).appendFileSync("/tmp/probe-dp.log", "断言时: nxdir 数=" + byClass(d1, "nxdir").length + " drawPlaceRuns(经 nextDetail 闭包不可见，略) nxdirline 文本=" + byClass(d1, "nxdirline").map((x) => x.textContent).join("|") + "\n");
-  const dump = []; const walkAll = (n, d) => { for (const c of n.children ?? []) { dump.push("  ".repeat(d) + c.className + " <" + String(c.tagName) + "> " + (c.textContent ?? "").slice(0, 30)); walkAll(c, d + 1); } }; walkAll(d1, 0);
-  (await import("node:fs")).appendFileSync("/tmp/probe-dp.log", "断言时 d1 树:\n" + dump.join("\n") + "\n");
   // 取消：选择器返回 undefined → 不开工
   const cancelCtx = mkCtx({ pickDir: async (c) => { picks.push(c.key); return undefined; } });
   const d2 = new FakeElement("div");

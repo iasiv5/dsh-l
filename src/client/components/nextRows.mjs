@@ -456,7 +456,7 @@ DETAIL_RENDERERS.failed = renderFailedDetail;
 // 会话入口沿用清单行原有的做法：按候选汇总全部执行（新→旧）的会话，逐个「打开 · 节点名」。
 export function progressText(run, t) {
   if (run?.status === "queued") return t("it.queuedLine");   // 议题二：排队中（位次省略——FIFO 顺序由组内 startedAt 排序呈现）
-  if (run?.rounds !== undefined) return run.rounds > 1 ? "正在做：第 " + run.rounds + " 轮" : "正在做";   // 直线形状（§23）
+  if (run?.rounds !== undefined) return run.rounds > 1 ? t("next.progressRounds").replace("{n}", String(run.rounds)) : t("next.progressWorking");   // 直线形状（§23）；文案走词典（曾硬编码中文——英文用户看到中文）
   const names = (run?.currentNodeIds ?? []).map((id) => run.nodeStatuses?.find((n) => n.id === id)?.name ?? id);
   if (names.length === 0) return run?.status === "running" ? t("run.workspaceCloning") : "";
   return t("next.progress").replace("{nodes}", names.join(" / "));
