@@ -49,20 +49,6 @@ export const startable = (c) => c?.stage === "gating" || c?.stage === "triaged";
 // 执行目录名的客户端镜像（design-v2 §20 第 28 条）：与 src/engine/workspace.mjs 的 sanitizeKey 同构——非 A-Za-z0-9._- 一律换 _。
 export const runDirName = (key) => String(key ?? "").replace(/[^A-Za-z0-9._-]/g, "_");
 
-export function stageCounts(list) {
-  const all = list ?? [];
-  const n = (pred) => all.filter(pred).length;
-  return {
-    ingest: all.length,
-    backlog: n((c) => c.stage === "inbox"),
-    triage: n((c) => Boolean(c.triage)),
-    feedback: n((c) => c.stage === "gating"),
-    build: n((c) => c.stage === "building"),
-    verify: n((c) => c.stage === "verifying"),
-    ship: n((c) => c.stage === "shipped"),
-  };
-}
-
 const modelValueOf = (sel) => (sel ? sel.provider + "\n" + sel.model : "");
 
 export function settingsPatch(initial, form) {
@@ -96,26 +82,6 @@ export function workSessionSettingsPatch(initial, form, base = {}) {
   return patch;
 }
 
-// 工作流条数据（design-v2 §8）：前环 4 chip 复用 stageCounts 计数口径；环内段取首个模板的节点 meta，
-// 按 runs 摘要的 currentNodeIds 计在途数（count>0 才亮，评审 R1-15/R2-2）；无 workflow meta 时 fallback=true。
-export function stripCells({ candidates, workflow, runs = [] } = {}) {
-  const counts = stageCounts(candidates);
-  const pre = [["ingest", counts.ingest], ["backlog", counts.backlog], ["triage", counts.triage], ["feedback", counts.feedback]]
-    .map(([key, count]) => ({ key, count }));
-  // M7/§18.6 最小形：按「当前活跃 run 的 templateId」匹配管线（无活跃 run 回退 templates[0]；
-  // 多模板并发降级首活跃 run——演进注记见 §16-8）；在途计数限同模板 run（跨模板 nodeId 撞名不串）。
-  const runsArr = runs ?? [];
-  const active = runsArr.find((r) => ["running", "waiting"].includes(r.status));
-  const templates = workflow?.templates ?? [];
-  const template = templates.find((tpl) => tpl.id === active?.templateId) ?? templates[0];
-  const inFlight = (nodeId) => runsArr.filter((r) => (r.templateId ?? templates[0]?.id) === template?.id && (r.currentNodeIds ?? []).includes(nodeId)).length;
-  const loop = (template?.nodes ?? []).map((n) => {
-    const count = inFlight(n.id);
-    return { id: n.id, name: n.name, type: n.type, count, dim: count === 0 };
-  });
-  return { pre, loop, fallback: !workflow?.templates?.length };
-}
-
 // 行内 run 区块数据（design-v2 §12.6）：按候选 currentRunId 取 runs 摘要；未命中/无 run 返回 null。
 export function runBlock(candidate, runs = []) {
   if (!candidate?.currentRunId) return null;
@@ -130,40 +96,10 @@ export function badgeLabel({ count, label, template }) {
 // 角色 tab 行卡数据组装（design-v2 §14.4/M4）：uses = workflow.templates 全部模板 agent 节点 roleId 计数。
 // query 为搜索过滤（匹配 name/id/description）；数据源为 meta 投影（roleId 在位，script 不出）。
 
-// 待我确认聚合（design-v2 §13.5）：gate 等待 + failed 分区 + G3 待发版。
-// 角标口径（D5）：count = gate 等待数 + 待发版数——failed 不计入（失败走清单行内与飞书推送）。
-// flagged 排除（评审 R5-b / §13.5 括号口径）：上游消失（upstream-gone 留痕）的候选不计入 gate 等待。
-export function needsReview({ candidates, runs = [] } = {}) {
-  const reviewItems = [];
-  const failedRuns = (runs ?? []).filter((r) => r.status === "failed");
-  const reviewKeys = new Set();
-  for (const it of nextGroups({ candidates, runs }).find((g) => g.id === "check")?.items ?? []) {
-    reviewKeys.add(it.candidate.key);
-    if (it.kind === "review") reviewItems.push(it.run);
-  }
-  const releaseList = (candidates ?? []).filter((c) => c.stage === "review" && c.delivery?.prNumber && !c.delivery?.merged);
-  return { reviewItems, failedRuns, releaseList, count: reviewKeys.size };
-}
-
-// 看板列（design-v2 §13.6）：6 列与清单分组同构（bucketOf）；卡片 movable 仅白名单
-// stage（building/verifying 禁手工迁移，v1 postStage 校验沿用）；run 状态由调用方经 runBlock 在行内承载。
-export function kanbanColumns({ candidates } = {}) {
-  const movableStages = new Set(["inbox", "triaged", "held", "closed"]);   // D67+D78：shipped 只能由 PR 证明；gating 已退役
-  const columns = [["inbox", false], ["triaged", false], ["gating", false], ["building", false], ["shipped", false], ["closed", false]]
-    .map(([id, dim]) => ({ id, dim, cards: [], movable: false }));
-  const byId = Object.fromEntries(columns.map((col) => [col.id, col]));
-  for (const c of candidates ?? []) {
-    const col = byId[bucketOf(c.stage)];
-    if (col) col.cards.push({ ...c, movable: movableStages.has(c.stage) });
-  }
-  return { columns };
-}
-
 // ---- P0 UI/UX 升级纯函数（docs/plans/2026-11-22-p0-uiux-upgrade-implementation-plan.md Task 3）----
 
 // 六态判定（P0-2 契约 §7）：优先级 failed > gating > unread > running > done > idle；seen 为布尔
 // （workbench 持有 seenRuns 集合，调用处换算，logic 层不收集合）。gating 统一承载 G1 待拍板 /
-// waiting run / G3 待发版三来源——与 needsReview 收件箱口径互补。
 export function candidateState({ candidate, run = null, seen = false } = {}) {
   if (candidate?.stage === "shipped" || candidate?.delivery?.merged) return "done";   // 已合并优先于 run 终态（首例交付实录回归）
   if (run?.status === "failed") return "failed";
@@ -172,46 +108,12 @@ export function candidateState({ candidate, run = null, seen = false } = {}) {
   if (candidate?.stage === "building") return seen ? "running" : "unread";
   return "idle";
 }
-// 会话行六态（P0-2）：孤儿行（item=null，summary 兜底行）仅认 summary.running，其余 idle。
-// 契约注记（rev-impl S2）：不区分 item.kind——kind="run" 的行停在闸门（stage=gating）同样呈现
-// 「待你处理」，属对计划 §7「work 门」的有意泛化，测试钉死该语义。
-export function sessionState(item, summary = null) {
-  if (summary?.running) return "running";
-  const stage = item?.candidate?.stage;
-  if (stage === "building" || stage === "verifying") return "running";
-  if (stage === "gating") return "gating";
-  if (stage === "shipped") return "done";
-  return "idle";
-}
-
-// 正向推进链（P0-1）：仅 inbox→triaged→gating 两跳；gating 之后属闸门语义，看板不带。
-export function advanceStageOf(stage) {
-  if (stage === "inbox") return "triaged";
-  if (stage === "triaged") return "gating";
-  return null;
-}
-
 // 行内元数据脚注年龄段（P0-6）：纯数字逻辑，无文案 i18n；缺失（null/undefined/空串/非数值）返回空段。
 export function formatAge(ageDays) {
   if (ageDays === null || ageDays === undefined || ageDays === "") return "";
   const n = Number(ageDays);
   if (!Number.isFinite(n)) return "";
   return n < 1 ? "<1d" : Math.round(n) + "d";
-}
-
-// 闸门等待解释（P0-3）：waitingGate 前后节点按模板定义序推导——线性内置模板精确，用户非线性模板近似。
-// gateId 取 run.waitingGateId（metaOf 投影无 gateId 字段）；不做 rejectTarget 解析（meta 无该字段），
-// 驳回后果由调用方走通用文案。
-export function gateWaitInfo({ run, template } = {}) {
-  const nodes = template?.nodes ?? [];
-  const gateId = run?.waitingGateId ?? null;
-  const i = nodes.findIndex((n) => n.id === (run?.waitingGate ?? null));
-  if (i < 0) return { gateId, upstreamNames: [], nextNames: [] };
-  const blocked = new Set([...(run?.failedNodeIds ?? []), ...(run?.cancelledNodeIds ?? [])]);
-  const upstreamNames = nodes.slice(0, i).filter((n) => n.type !== "gate" && !blocked.has(n.id)).map((n) => n.name ?? n.id);
-  const nextNames = nodes.slice(i + 1).filter((n) => n.type !== "gate").map((n) => n.name ?? n.id);
-  const nextNodes = nodes.slice(i + 1).filter((n) => n.type !== "gate").map((n) => ({ name: n.name ?? n.id, type: n.type }));   // P2 Task 5：逐节点 staged 列表
-  return { gateId, upstreamNames, nextNames, nextNodes };
 }
 
 // 候选键美化（P0-3）：owner/repo#type#number → owner/repo#number；畸形键原样返回。
@@ -238,19 +140,6 @@ export function formatRelative(updatedAtMs, nowMs) {
   const b = Number(nowMs);
   if (!Number.isFinite(a) || !Number.isFinite(b)) return "";
   return formatDuration(Math.max(0, b - a));
-}
-
-// 闸门等待排序（P1 小债 D）：waitingSince 升序（最久优先），缺省沉底且保持原序（稳定排序）。
-// P2 Task 1：畸形时间串（Date.parse→NaN）守卫，视为缺省沉底。
-export function sortGateRunsByWait(runs) {
-  return [...(runs ?? [])].sort((a, b) => {
-    const pa = Date.parse(a?.waitingSince ?? "");
-    const pb = Date.parse(b?.waitingSince ?? "");
-    const ta = Number.isFinite(pa) ? pa : Infinity;
-    const tb = Number.isFinite(pb) ? pb : Infinity;
-    if (!Number.isFinite(ta) && !Number.isFinite(tb)) return 0;
-    return ta - tb;
-  });
 }
 
 // ---- P2 Task 6：卡住检测（client 合成——running 且距上次更新超阈值；无第四态色，警示 chip 承载）----
@@ -298,7 +187,6 @@ export function makePinId() {
   }
 
 // ---- 新清单分组（design-v2 §21；A1 第一批）：清单按「下一步谁动」归组，展示层派生，stage 枚举不动 ----
-// needsReview 是旧「待我确认」页的口径（闸门等待 + 待发版），本函数不改它。
 // 次序固定：check（等你看）→ decide（等你定）→ working（在做的）→ done（做完了）→ shelved（先不做的）；
 // 空组照常返回，画不画标题由渲染层定。每条的 kind：check 下 failed（失败，排最上面）/ gate（停在闸门等你点头），
 // working 下 run（它在做）/ session（你在做）；其余三组与组名相同。判定自上而下命中即止：
