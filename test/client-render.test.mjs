@@ -167,11 +167,19 @@ test("connectionCard polish：gates aria-live + 同值不写 + 过期倒计时 +
   const input = byClass(mount, "patInput")[0];
   const toggle = byClass(mount, "patToggle")[0];
   assert.equal(input.type, "password");
+  // 空框置灰（2026-12-03「显示点了没反应」实拍反馈）：空输入不可点；有内容才亮，清空回灰。
+  assert.equal(toggle.disabled, true);
+  input.value = "ghp_probe";
+  input._listeners.find(([k]) => k === "input")[1]();
+  assert.equal(toggle.disabled, false);
   toggle.onclick({ preventDefault() {} });
   assert.equal(input.type, "text");
   assert.ok(toggle.textContent.includes(t("cred.patHide")));
   toggle.onclick({ preventDefault() {} });
   assert.equal(input.type, "password");
+  input.value = "";
+  input._listeners.find(([k]) => k === "input")[1]();
+  assert.equal(toggle.disabled, true);
   // 同值不写哨兵（评审 Q10）：同值二次 update 不重写文本节点
   const st = byClass(mount, "gateRow")[0].children[2];
   const kidsRef = st.children;

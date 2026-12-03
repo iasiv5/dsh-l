@@ -156,6 +156,7 @@ const CSS = [
   ".switchLink{border:none;background:transparent;padding:2px 4px;cursor:pointer;font-size:12.5px;text-decoration:underline;text-underline-offset:2px;color:color-mix(in srgb,currentColor 68%,transparent)}",
   ".switchLink:hover{color:inherit}",
   ".switchLink:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
+  ".switchLink:disabled{opacity:.4;cursor:default}",   // PAT 显示钮空框置灰（2026-12-03 实拍反馈）
   ".patForm{margin-top:18px;padding:14px 16px;border-radius:10px;border:1px dashed color-mix(in srgb,currentColor 20%,transparent);display:none;flex-direction:column;gap:10px}",
   ".patForm.open{display:flex}",
   ".patForm label{font-size:12.5px;font-weight:550}",

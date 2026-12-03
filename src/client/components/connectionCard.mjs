@@ -323,6 +323,11 @@ export function renderConnectionCard(parent, { t, status = null, mode = "full", 
   patInput.type = "password"; patInput.placeholder = t("cred.patPlaceholder");
   guardPatInput(patInput);   // 防自动填充三件套（懒挂载见 setPatOpen）
   const patToggle = el("button", "switchLink patToggle", t("cred.patShow")); patToggle.type = "button";
+  // 空框置灰（2026-12-03 主人实拍反馈「显示点了没反应」）：空输入下 password↔text 切换零视觉变化，
+  // 只剩按钮文案翻转，观感如死键。有内容才可点、随输入同步、清空回灰；compact 形态无此钮，不涉及。
+  const syncPatToggle = () => { patToggle.disabled = (patInput.value ?? "").length === 0; };
+  patInput.addEventListener("input", syncPatToggle);
+  syncPatToggle();
   patToggle.onclick = (e) => {
     e.preventDefault();
     const show = patInput.type === "password";
