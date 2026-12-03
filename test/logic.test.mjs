@@ -310,3 +310,19 @@ test("candidateState（直线形状，§23）：building/ci-wait → unread|runn
   assert.equal(cs({ stage: "held" }), "idle");
   assert.equal(cs({ stage: "closed" }), "idle");
 });
+
+test("已合并候选出「做完了」：run 终态 review 不再钉回等你看（首例交付实录回归，2026-12-03）", async () => {
+  const { nextGroups, candidateState, needsReview } = await import("../src/client/logic.mjs");
+  const cand = { key: "o/r#issue#1", stage: "shipped", delivery: { prNumber: 92, prUrl: "u", merged: true, mergedAt: "T" }, currentRunId: "run-1", triage: null, history: [], meta: {} };
+  const runs = [{ id: "run-1", key: cand.key, status: "review" }];   // run 终态停在 review（12-02 的 #92 实况）
+  const groups = nextGroups({ candidates: [cand], runs });
+  assert.equal(groups.find((g) => g.id === "check").items.length, 0, "不得钉在等你看");
+  assert.equal(groups.find((g) => g.id === "done").items.length, 1, "应在做完了");
+  assert.equal(candidateState({ candidate: cand, run: runs[0] }), "done");
+  assert.equal(needsReview({ candidates: [cand], runs }).count, 0, "needsReview 不再计入");
+  // stage 未翻但 delivery.merged 已回填的边缘（对账时序）：同样出等你看
+  const mid = { key: "o/r#issue#2", stage: "review", delivery: { prNumber: 9, prUrl: "u", merged: true, mergedAt: "T" }, currentRunId: "run-2", triage: null, history: [], meta: {} };
+  const groups2 = nextGroups({ candidates: [mid], runs: [{ id: "run-2", key: mid.key, status: "review" }] });
+  assert.equal(groups2.find((g) => g.id === "check").items.length, 0);
+  assert.equal(groups2.find((g) => g.id === "done").items.length, 1);
+});

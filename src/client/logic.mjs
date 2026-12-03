@@ -165,11 +165,11 @@ export function kanbanColumns({ candidates } = {}) {
 // （workbench 持有 seenRuns 集合，调用处换算，logic 层不收集合）。gating 统一承载 G1 待拍板 /
 // waiting run / G3 待发版三来源——与 needsReview 收件箱口径互补。
 export function candidateState({ candidate, run = null, seen = false } = {}) {
+  if (candidate?.stage === "shipped" || candidate?.delivery?.merged) return "done";   // 已合并优先于 run 终态（首例交付实录回归）
   if (run?.status === "failed") return "failed";
   if (run?.status === "building" || run?.status === "ci-wait") return seen ? "running" : "unread";
   if (candidate?.stage === "review" || run?.status === "review") return "gating";
   if (candidate?.stage === "building") return seen ? "running" : "unread";
-  if (candidate?.stage === "shipped" || candidate?.delivery?.merged) return "done";
   return "idle";
 }
 // 会话行六态（P0-2）：孤儿行（item=null，summary 兜底行）仅认 summary.running，其余 idle。
@@ -315,9 +315,9 @@ export function nextGroups({ candidates, runs = [] } = {}) {
     const run = runBlock(cand, runs);
     const stage = cand?.stage;
     const put = (group, kind) => out[group].push({ kind, candidate: cand, run });
+    if (stage === "shipped" || cand?.delivery?.merged) { put("done", "done"); continue; }   // 已合并永远出等你看（首例交付实录回归：run 终态 review 会把 merged 行永久钉回等你看）
     if (stage === "review" || run?.status === "review") { put("check", "review"); continue; }   // D69：草稿 PR 等你看
     if (run?.status === "building" || run?.status === "ci-wait") { put("working", "run"); continue; }   // R3-4：ci-wait 在做的
-    if (stage === "shipped") { put("done", "done"); continue; }
     if (stage === "closed") { put("shelved", "shelved"); continue; }
     if (run?.status === "failed") { put("check", "failed"); continue; }
     if ((stage === "building" || stage === "verifying") && cand?.work) { put("working", "session"); continue; }
