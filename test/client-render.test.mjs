@@ -500,6 +500,21 @@ test("pickWorkspace：三选项渲染 + 本地默认 null + 取消 undefined + �
   assert.equal(await p3, "managed");
 });
 
+test("pickWorkspace：选择目录无产出 → 该按钮本轮隐藏 + 人话提示（主人反馈：死按钮点了没反应）", async () => {
+  const { pickWorkspace } = await import("../src/client/components/actions.mjs");
+  const c = candidateForPicker();
+  const shadow = new FakeElement("shadow-root");
+  const p1 = pickWorkspace(shadow, { t, candidate: c, ui: { pickDirectory: async () => null }, status: async () => ({ exists: true }) });
+  const buttons = () => (shadow.children[0]?.children[0]?.children ?? []).filter((n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
+  assert.ok(buttons().some((x) => x.includes(t("work.pickBrowse"))), "前置：浏览按钮在场");
+  shadow.children[0].children[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("work.pickBrowse"))).onclick();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.ok(!buttons().some((x) => x.includes(t("work.pickBrowse"))), "无产出后浏览按钮本轮隐藏");
+  assert.ok((shadow.children[0].children[0].textContent ?? "").includes(t("work.pickUnavailable")), "人话提示在场");
+  shadow.children[0].children[0].children.filter((n) => String(n.tagName).toUpperCase() === "BUTTON").find((b) => b.textContent.includes(t("work.pickCancel"))).onclick();
+  assert.equal(await p1, undefined);
+});
+
 test("pickWorkspace：选择目录 → 脏态警示行 + confirm 双分支", async () => {
   const { pickWorkspace } = await import("../src/client/components/actions.mjs");
   const c = candidateForPicker();

@@ -258,6 +258,7 @@ export function pickWorkspace(shadow, { t, candidate, ui = {}, status = async ()
     managedLine.textContent = t("work.appearsManaged");
     hints.append(localLine, pickLine, managedLine);
     let done = false;
+    let browseDisabled = false;   // 点了「选择目录」却没拿到目录 = 本环境不支持 → 本轮隐藏（主人反馈：死按钮点了没反应）
     const finish = (v) => { if (done) return; done = true; overlay.remove(); resolve(v); };
     let currentButtons = [];
     const setButtons = (...bs) => { for (const b of currentButtons) b.remove(); currentButtons = bs; dialog.append(...bs); };
@@ -265,14 +266,20 @@ export function pickWorkspace(shadow, { t, candidate, ui = {}, status = async ()
       note.style.display = "none";
       appears.style.display = "none";
       const bs = [btn(t("work.pickLocal"), () => finish(null))];
-      if (ui.pickDirectory) bs.push(btn(t("work.pickBrowse"), () => { pickDir(); }));   // 宿主无目录浏览能力时隐藏（主人反馈：点了没反应的死按钮）
+      if (ui.pickDirectory && !browseDisabled) bs.push(btn(t("work.pickBrowse"), () => { pickDir(); }));   // 宿主无能力或点了无产出 → 本轮隐藏
       bs.push(btn(t("work.pickManaged"), () => finish("managed")), btn(t("work.pickCancel"), () => finish(undefined)));
       setButtons(...bs);
     };
     const pickDir = async () => {
       let cwd = null;
       try { cwd = await ui.pickDirectory?.() ?? null; } catch { cwd = null; }
-      if (!cwd) { showMain(); return; }
+      if (!cwd) {   // 没产出目录：环境不支持（宿主无能力或静默失败）→ 本轮隐藏 + 人话，不再原地无反应重绘
+        browseDisabled = true;
+        note.textContent = t("work.pickUnavailable");
+        note.style.display = "block";
+        showMain();
+        return;
+      }
       let st = null;
       try { st = await status(cwd); } catch { st = null; }
       appears.textContent = t("work.appearsAt").replace("{where}", st?.workspaceTitle ?? t("work.ungrouped"));

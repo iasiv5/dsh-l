@@ -237,6 +237,7 @@ export const zhCN = {
     pickBrowse: "选择目录…",
     pickManaged: "托管克隆（dsh-l 数据目录，按候选开分支）",
     pickCancel: "取消",
+    pickUnavailable: "当前环境不支持目录选择——请用「本地默认检出」或「托管克隆」",
     pickProceed: "仍要在此目录开工",
     dirtyHint: "该目录有未提交改动——不会被动到，但开工前请自行确认。",
     pickBrowseFailed: "目录选择不可用，请改用其它方式。",

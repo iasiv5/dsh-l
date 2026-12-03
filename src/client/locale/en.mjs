@@ -237,6 +237,7 @@ export const en = {
     pickBrowse: "Choose directory…",
     pickManaged: "Managed clone (dsh-l data dir, branch per candidate)",
     pickCancel: "Cancel",
+    pickUnavailable: "Directory picking is not available in this environment — use the local checkout or a managed clone",
     pickProceed: "Start in this directory anyway",
     dirtyHint: "This directory has uncommitted changes — dsh-l will not touch them, but please double-check before starting.",
     pickBrowseFailed: "Directory picker unavailable — use another option.",
