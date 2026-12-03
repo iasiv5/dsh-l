@@ -406,10 +406,10 @@ export function makeHandlers({ store, provider, triage, credentials, tokenRef = 
       if (c.type !== "issue") return fail("engine-issue-only", 409);   // ADR-0003：PR 候选只有我来做
       if (c.stage !== "triaged") return fail("triaged-only", 409);   // D88：inbox 先让它读；building/review 已在做
       try {
-        const { run } = await runner.start(key);
+        const { run, queued } = await runner.start(key);
         const facts = store.getRepoFacts(c.repo) ?? {};
         const noCi = !Array.isArray(facts.workflows) || facts.workflows.length === 0;   // D83 软核对：不拦截，就地一句话
-        return { ok: true, runId: run.id, ...(noCi ? { noCi: true } : {}) };
+        return { ok: true, runId: run.id, ...(queued ? { queued: true } : {}), ...(noCi ? { noCi: true } : {}) };
       } catch (e) { return fail(String(e?.message ?? e), e?.status ?? 409); }
     },
     // ---- 开工会话（GLOSSARY「开工会话」）：G1 双出口之二「我来开」。守卫序（架构快照 1-7）：

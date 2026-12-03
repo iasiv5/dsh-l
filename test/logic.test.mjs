@@ -250,6 +250,12 @@ test("nextGroups（直线形状，§23）：等你看(review+failed)→等你定
     { id: "run-w", key: ciwait.key, status: "ci-wait" },
   ];
   const g = nextGroups({ candidates: [review, failed, triaged, building, ciwait, mine, inbox, done, held, closed], runs });
+  // 议题二 Q6：queued run 归「在做的」组，kind 沿用 "run"（"queued" 会被 working 重建过滤器整行丢弃——执行评审 Q-EX-3）
+  const qrun = { id: "run-q", candidateKey: "k-queued", status: "queued", rounds: 0, branch: "dsh-l/issue-9", pr: null, ci: null, error: null, waitingSince: null, history: [] };
+  const qgById = Object.fromEntries(nextGroups({ candidates: [{ key: "k-queued", stage: "building", triage: null, currentRunId: "run-q", history: [], meta: {} }], runs: [qrun] }).map((x) => [x.id, x.items]));
+  assert.equal(qgById.working.length, 1, "queued 行在「在做的」组");
+  assert.equal(qgById.working[0].kind, "run", "queued 归组 kind=run（重建过滤器可见）");
+  assert.equal(qgById.working[0].run.status, "queued", "run 形态 queued（行内呈现「排队中」由 progressText 分支）");
   const byId = Object.fromEntries(g.map((x) => [x.id, x.items]));
   assert.deepEqual(g.map((x) => x.id), NEXT_GROUP_ORDER, "五组次序固定");
   assert.deepEqual(byId.check.map((it) => it.kind), ["failed", "review"], "等你看：失败在前、review 次之");

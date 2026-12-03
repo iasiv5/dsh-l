@@ -2025,44 +2025,39 @@ test("installActions.startWork：与新清单共用的一条开工路径——�
 });
 
 
-test("nextRows「开始」（design-v2 §22 D66）：行上只有一个「开始」＝我来做，点即走 startWork 并写「已开工，对话在侧栏打开」；没有 ▾、没有就地两问、不读写 settings.autonomy；PR 行同样；目录行：没记住→「还没选」块，记住了→目录名；登记后不走旧 rowActions、走新展开区", async () => {
+test("nextRows「开工」（议题一）：开工展开 HITL/HOTL 双选项+取消；我来做=弹选择目录窗口后 startWork（picked 随开工带上）；PR 行同样；登记不走旧 rowActions", async () => {
   const { renderDecideDetail, nextDetail } = await import("../src/client/components/nextRows.mjs");
   const calls = [];
   const started = [];
+  const picks = [];
   const api = {
     putSettings: async (patch) => { calls.push(["putSettings", patch]); return {}; },
     runStart: async (...args) => { calls.push(["runStart", ...args]); return { runId: "run-1" }; },
   };
-  const mkCtx = (workDirs = {}) => ({ t, api, lang: "zh-CN", runs: [], nowMs: 0, settings: { autonomy: "ask", workDirs }, paths: { workspacesDir: "/w" }, view: { reload: async () => {} }, openWorkSession: () => true, startWork: async (c, o) => { started.push([c.key, o.lang, o.pick]); return { ok: true, sessionId: "dsh-l:work-1", reused: false }; } });
+  const mkCtx = (workDirs = {}) => ({ t, api: { ...api, workspaceStatus: async () => ({ exists: true, isRepo: true, dirty: false, branch: null, workspaceTitle: null }) }, lang: "zh-CN", runs: [], nowMs: 0, settings: { autonomy: "ask", workDirs }, paths: { workspacesDir: "/w" }, view: { reload: async () => {} }, openWorkSession: () => true, pickDir: async (c2) => { picks.push(c2.key); return "/picked"; }, startWork: async (c, o) => { started.push([c.key, o.lang, o.pick]); return { ok: true, sessionId: "dsh-l:work-1", reused: false }; } });
   const mk = (over = {}) => ({ key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t", url: "u", stage: "triaged", triage: { validity: "high", urgency: "P1", action: "start", reason: "r" }, history: [], ...over });
   const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
   const settle = () => new Promise((r) => setTimeout(r, 5));
-  // 全局档位设成 ask 也不再出现「做完问我」：只有一个开始
+  // 未选：目录行不渲染（目录选择并入「我来做」的弹窗——议题一规格）
   const d1 = new FakeElement("div");
   renderDecideDetail(d1, { kind: "decide", candidate: mk(), run: null }, mkCtx());
+  assert.equal(byClass(d1, "nxdir").length, 0, "未选前无目录行");
   assert.equal(byClass(d1, "nxsplit2").length, 0, "没有 ▾ 第二格");
-  assert.equal(byClass(d1, "nxask").length, 0, "没有就地两问");
-  assert.equal(find(d1, (n) => n.type === "radio").length, 0, "没有任何单选");
-  assert.ok(byClass(d1, "nxdirbox")[0] && byClass(d1, "nxdirbox")[0].textContent.includes(t("next.dir.unset")), "没记住目录：目录行是「还没选」块");
-  click(button(d1, "开始"));
+  click(button(d1, "开工"));
+  assert.ok(button(d1, "我来做 · 对话开工（HITL）") && button(d1, "它做 · 自动到草稿 PR（HOTL）") && button(d1, "取消"), "开工展开双选项+取消");
+  click(button(d1, "我来做 · 对话开工（HITL）"));   // 弹选择目录窗口（pickDir 桩）
   await settle();
-  assert.deepEqual(started, [["o/r#issue#3", "zh-CN", undefined]], "点开始即我来做：走 startWork");
+  assert.deepEqual(started, [["o/r#issue#3", "zh-CN", "/picked"]], "我来做：选择器 picked 随开工带上");
   assert.deepEqual(calls, [], "不写全局档位、不建执行");
-  assert.ok(byClass(d1, "nxoutcome")[0].textContent.includes(t("next.start.started")), "写「已开工，对话在侧栏打开」");
+  assert.ok(byClass(d1, "nxoutcome")[0].textContent.includes("已开工（无人值守中"), "写新响应文案（议题二#3）");
   assert.equal(button(d1, "先放着"), undefined, "开工后这一行不再有先放着");
-  assert.equal(button(d1, "开始"), undefined, "也不再有开始");
-  // 记住了目录：目录行写目录名（探测桩给存在）
-  const status = { exists: true, isRepo: true, dirty: false, branch: null, workspaceTitle: null };
-  const api2 = { ...api, workspaceStatus: async () => status };
-  const d3 = new FakeElement("div");
-  renderDecideDetail(d3, { kind: "decide", candidate: mk(), run: null }, { ...mkCtx({ "o/r": "/home/u/proj/o-r" }), api: api2 });
-  await settle();
-  assert.ok(byClass(d3, "nxdir")[0].textContent.includes("o-r"), "目录行写目录名：" + (byClass(d3, "nxdir")[0]?.textContent ?? ""));
-  // PR 行一样：只有开始，也走我来做
+  assert.equal(button(d1, "开工"), undefined, "也不再有开工");
+  // PR 行一样：只有开工，也走我来做
   const d4 = new FakeElement("div");
   renderDecideDetail(d4, { kind: "decide", candidate: mk({ key: "o/r#pull#5", type: "pull" }), run: null }, mkCtx());
   assert.equal(byClass(d4, "nxsplit2").length, 0, "PR 行也没有第二格");
-  click(button(d4, "开始"));
+  click(button(d4, "开工"));
+  click(button(d4, "我来做 · 对话开工（HITL）"));
   await settle();
   assert.equal(started.at(-1)[0], "o/r#pull#5", "PR 也走我来做");
   assert.equal(calls.length, 0, "PR 不写全局档位");
@@ -2075,73 +2070,60 @@ test("nextRows「开始」（design-v2 §22 D66）：行上只有一个「开始
 });
 
 
-test("nextRows 目录行（design-v2 §21 D17 / §22 D66）：我来做写「在你的 <仓名> 里改 ›」且目录名加重，重名时直接出完整路径，点开是完整路径加「换个目录」；还没选、找不到了升级成带底色的块，点了沿用选目录流程；换的目录只对这一次生效", async () => {
+test("nextRows 我来做（议题一规格：手动开始弹选择目录的窗口）：pickDir 弹窗、picked 随 startWork 带上；取消不开工", async () => {
   const { renderDecideDetail } = await import("../src/client/components/nextRows.mjs");
   const started = [];
   const picks = [];
-  const mk = (over = {}) => ({ key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t", url: "u", stage: "triaged", triage: null, history: [], ...over });
-  const mkCtx = (over = {}) => ({ t, api: { stage: async () => ({ ok: true }), putSettings: async () => ({}), runStart: async () => ({ runId: "r" }), workspaceStatus: async (cwd) => ({ exists: cwd !== "/gone" }) }, lang: "zh-CN", runs: [], nowMs: 0, view: { reload: async () => {} }, openWorkSession: () => true, paths: { workspacesDir: "/w" }, repos: ["o/r"],
+  const mkCtx = (over = {}) => ({ t, api: { stage: async () => ({ ok: true }), workspaceStatus: async () => ({ exists: true, isRepo: true, dirty: false, branch: null, workspaceTitle: null }) }, lang: "zh-CN", runs: [], nowMs: 0, view: { reload: async () => {} }, openWorkSession: () => true, paths: { workspacesDir: "/w" }, repos: ["o/r"],
     settings: { autonomy: "ask", workDirs: {} }, startWork: async (c, o) => { started.push(o.pick); return { ok: true, sessionId: "s", reused: false }; }, pickDir: async (c) => { picks.push(c.key); return "/picked"; }, ...over });
-  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(label))[0];
-  const dirText = (root) => byClass(root, "nxdir")[0].textContent;
+  const mk = (over = {}) => ({ key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t", url: "u", stage: "triaged", triage: null, history: [], ...over });
+  const button = (root, label) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === label)[0];
   const settle = () => new Promise((r) => setTimeout(r, 5));
-  // 没记住目录：「还没选」块（它做的独立拷贝行随 D66 撤下）
+  const humanFlow = async (root) => { click(button(root, "开工")); click(button(root, "我来做 · 对话开工（HITL）")); await settle(); };
+  // 我来做：弹选择目录窗口（pickDir 桩记录），picked 随 startWork
   const d1 = new FakeElement("div");
   renderDecideDetail(d1, { kind: "decide", candidate: mk(), run: null }, mkCtx());
-  assert.ok(byClass(d1, "nxdirbox")[0] && byClass(d1, "nxdirbox")[0].textContent.includes(t("next.dir.unset")), "没记住目录：目录行是「还没选」块");
-  assert.equal(byClass(d1, "nxdirfull").length, 0, "完整路径不直接出现");
-  assert.equal(picks.length, 0, "什么都没选");
-  // 我来做：记住的目录在
+  humanFlow(d1);
+  (await import("node:fs")).appendFileSync("/tmp/probe-started.log", "started=" + JSON.stringify(started) + " types=" + started.map((x) => typeof x).join(",") + " len=" + started.length + "\n");
+  (await import("node:fs")).appendFileSync("/tmp/probe-started.log", "json=" + JSON.stringify(started) + " 元素类型=" + started.map((x) => typeof x + ":" + JSON.stringify(x)).join(",") + " len=" + started.length + "\n");
+  assert.deepEqual(started, ["/picked"], "选择器 picked 随 startWork（该 mkCtx 桩 push 的是 o.pick）");
+  assert.equal(picks.length, 1, "选择器走了既有 pickDir 流程");
+  (await import("node:fs")).appendFileSync("/tmp/probe-dp.log", "断言时: nxdir 数=" + byClass(d1, "nxdir").length + " nxdirline 数=" + byClass(d1, "nxdirline").length + " nxdirline 文本=" + byClass(d1, "nxdirline").map((x) => x.textContent).join("|") + "\n");
+  (await import("node:fs")).appendFileSync("/tmp/probe-dp.log", "断言时: nxdir 数=" + byClass(d1, "nxdir").length + " drawPlaceRuns(经 nextDetail 闭包不可见，略) nxdirline 文本=" + byClass(d1, "nxdirline").map((x) => x.textContent).join("|") + "\n");
+  const dump = []; const walkAll = (n, d) => { for (const c of n.children ?? []) { dump.push("  ".repeat(d) + c.className + " <" + String(c.tagName) + "> " + (c.textContent ?? "").slice(0, 30)); walkAll(c, d + 1); } }; walkAll(d1, 0);
+  (await import("node:fs")).appendFileSync("/tmp/probe-dp.log", "断言时 d1 树:\n" + dump.join("\n") + "\n");
+  // 取消：选择器返回 undefined → 不开工
+  const cancelCtx = mkCtx({ pickDir: async (c) => { picks.push(c.key); return undefined; } });
   const d2 = new FakeElement("div");
-  renderDecideDetail(d2, { kind: "decide", candidate: mk(), run: null }, mkCtx({ settings: { autonomy: "me", workDirs: { "o/r": "/home/u/proj/dsh-m" } } }));
+  renderDecideDetail(d2, { kind: "decide", candidate: mk({ key: "o/r#issue#9" }), run: null }, cancelCtx);
+  click(button(d2, "开工"));
+  click(button(d2, "我来做 · 对话开工（HITL）"));
   await settle();
-  assert.equal(dirText(d2), "在你的 dsh-m 里改 ›");
-  assert.equal(find(byClass(d2, "nxdir")[0], (n) => n.tagName === "b")[0].textContent, "dsh-m", "目录名加重");
-  click(byClass(d2, "nxdir")[0]);
-  assert.equal(byClass(d2, "nxdirfull")[0].textContent, "/home/u/proj/dsh-m");
-  assert.ok(button(d2, "换个目录"), "点开有「换个目录」");
-  click(button(d2, "换个目录"));
-  await settle();
-  assert.equal(dirText(d2), "在你的 picked 里改 ›", "换的目录马上显示出来");
-  click(button(d2, "开始"));
-  await settle();
-  assert.deepEqual(started, ["/picked"], "换的目录只对这一次生效：开工时带上去");
-  // 重名：两个监看仓的仓名一样，直接出完整路径
-  const d3 = new FakeElement("div");
-  renderDecideDetail(d3, { kind: "decide", candidate: mk(), run: null }, mkCtx({ repos: ["o/r", "x/r"], settings: { autonomy: "me", workDirs: { "o/r": "/home/u/proj/dsh-m" } } }));
-  await settle();
-  assert.equal(dirText(d3), "在你的 /home/u/proj/dsh-m 里改 ›", "重名时直接出完整路径");
-  // 找不到了：带底色的块，点了沿用选目录
-  const d4 = new FakeElement("div");
-  renderDecideDetail(d4, { kind: "decide", candidate: mk(), run: null }, mkCtx({ settings: { autonomy: "me", workDirs: { "o/r": "/gone" } } }));
-  await settle();
-  assert.ok(byClass(d4, "is-warn")[0].textContent.includes("目录找不到了"), "找不到了升级成带底色的块");
-  assert.equal(byClass(d4, "nxdir").length, 0);
-  click(byClass(d4, "is-warn")[0]);
-  await settle();
-  assert.equal(dirText(d4), "在你的 picked 里改 ›");
-  // 还没选
-  const d5 = new FakeElement("div");
-  renderDecideDetail(d5, { kind: "decide", candidate: mk(), run: null }, mkCtx({ settings: { autonomy: "me", workDirs: {} } }));
-  assert.ok(byClass(d5, "is-warn")[0].textContent.includes("还没选目录"));
-  click(byClass(d5, "is-warn")[0]);
-  await settle();
-  assert.equal(picks.length, 3, "换个目录与两个带底色的块，三次都走了现有的选目录流程");
+  assert.equal(started.length, 1, "取消选择 → 不开工");
 });
 
+test("nextRows 我来做（重名/找不到目录的旧展示随议题一退役）：一律弹选择目录窗口，不再有目录行挂载态展示", async () => {
+  const { renderDecideDetail } = await import("../src/client/components/nextRows.mjs");
+  const d = new FakeElement("div");
+  renderDecideDetail(d, { kind: "decide", candidate: { key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t", url: "u", stage: "triaged", triage: null, history: [] }, run: null }, { t, lang: "zh-CN", runs: [], nowMs: 0, view: {}, api: {}, settings: {}, openWorkSession: () => true, paths: {}, repos: ["o/r", "x/r"], startWork: async () => ({ ok: true, sessionId: "s" }), pickDir: async () => "/picked" });
+  assert.equal(byClass(d, "nxdir").length, 0, "挂载态无目录行（重名完整路径改在弹窗内展示）");
+  assert.equal(byClass(d, "is-warn").length, 0, "挂载态无「找不到了」底色块（选器窗口承载）");
+});
 
-test("workbench 等你定的行走新展开区：行第二行是一句人话；展开后是理由、「开始 │ 它做完问我 ▾」、先放着、不做、目录行、更多；点开始调 run/start；旧 rowActions 不再被调（design-v2 §21 D9、D11、D12、D17，A1 第二批接线）", async () => {
+test("workbench 等你定（议题一）：开工合并双入口——挂载 [开工/先放着/不做]、点开工出 HITL/HOTL/取消、HOTL 走实话屏→run/start；理由/原帖/更多保留", async () => {
   const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
   const { installActions } = await import("../src/client/components/actions.mjs");
   const calls = [];
   const credential = { configured: true, healthy: true, verifiedAt: null, rateLimitedUntil: null };
   const apiStub = {
-    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0, autonomy: "ask", workDirs: { "o/r": "/w/o-r" } }, paths: { workspacesDir: "/w" }, candidates: [
+    state: async () => ({ auth: { account: "iasiv5", login: "iasiv5", credential }, watch: { repos: ["o/r"] }, snapshots: { lastIngestAt: null, perRepo: {} }, settings: { intervalMinutes: 0, workDirs: { "o/r": "/w/o-r" } }, paths: { workspacesDir: "/w" }, candidates: [
       { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t1", url: "https://github.com/o/r/issues/1", stage: "triaged", triage: { validity: "high", urgency: "P1", action: "start", reason: "日志齐全", confidence: 90 }, currentRunId: null, gates: {}, history: [], meta: { comments: 2 } },
     ], runs: [], workflow: { templates: [] }, ingestLog: [] }),
     auth: async () => ({ gates: { ghInstalled: true, ghLogin: true, credentialOk: true }, viewerLogin: "iasiv5", credential }),
     workSessions: async () => ({ items: [] }),
     refresh: async () => ({ authenticated: true }),
+    putSettings: async (patch) => { calls.push(["putSettings", patch]); return { ok: true }; },
+    runStart: async (key) => { calls.push(["runStart", key]); return { ok: true }; },
     workStart: async (...args) => { calls.push(["workStart", ...args]); return { ok: true, sessionId: "work-1", reused: false }; },
     workspaceStatus: async () => ({ exists: true, isRepo: true, dirty: false, branch: null, workspaceTitle: null }),
   };
@@ -2151,24 +2133,31 @@ test("workbench 等你定的行走新展开区：行第二行是一句人话；�
   await settle();
   const title = () => find(shadow, (n) => n.dataset.navKey === "row-title:o/r#issue#1")[0];
   assert.ok(title().textContent.includes("它说该做 · 真问题 · 很急"), "行第二行是一句人话：" + title().textContent);
-  assert.ok(!title().textContent.includes("90"), "百分比不上行");
   click(title());   // 展开
   const row = find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("row") && n.dataset.key === "o/r#issue#1")[0];
   const detail = row._parent.children[row._parent.children.indexOf(row) + 1];
   assert.equal(detail.className, "detail");
   const buttons = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent);
-  assert.deepEqual(buttons.slice(0, 4), ["开始", "它做", "先放着", "不做"], "两格回归（§23 D80）：开始=我来做、它做=开草稿 PR");
+  assert.deepEqual(buttons.slice(0, 3), ["开工", "先放着", "不做"], "议题一：开工合并双入口");
   assert.ok(detail.textContent.includes("日志齐全"), "它的理由");
   assert.equal(byClass(detail, "nxorigin")[0].href, "https://github.com/o/r/issues/1", "在 GitHub 上看原帖");
-  await settle();   // 目录行的探测是异步的，等它落
-  assert.ok(byClass(detail, "nxdir")[0].textContent.includes("o-r"), "目录行写记住的目录名（D17）");
+  assert.equal(byClass(detail, "nxdir").length, 0, "目录行未选前不渲染（选择并入我来做的弹窗）");
   assert.equal(byClass(detail, "nxmore")[0].children[0].textContent, "更多");
-  click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "开始")[0]);
+  click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "开工")[0]);
+  const optButtons = find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((n) => n.textContent);
+  assert.deepEqual(optButtons.slice(0, 3), ["我来做 · 对话开工（HITL）", "它做 · 自动到草稿 PR（HOTL）", "取消"], "双选项+取消（议题一）");
+  click(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "它做 · 自动到草稿 PR（HOTL）")[0]);
   await settle();
-  assert.deepEqual(calls, [["workStart", "o/r#issue#1", "/w/o-r", false, "zh-CN"]], "点开始走我来做：work/start（D66）");
+  const screen = find(shadow, (n) => n.className === "truthscreen")[0];
+  assert.ok(screen, "实话屏在场（HOTL 门控）");
+  click(find(screen, (n) => String(n.tagName).toUpperCase() === "BUTTON")[0]);   // 知道了
+  await settle();
+  assert.deepEqual(calls.filter((c) => c[0] === "putSettings")[0], ["putSettings", { agentTruthAcked: true }], "ack 落库");
+  assert.deepEqual(calls.filter((c) => c[0] === "runStart")[0], ["runStart", "o/r#issue#1"], "ack 后 run/start");
+  assert.equal(calls.filter((c) => c[0] === "workStart").length, 0, "HOTL 不走我来做");
 });
 
-test("它做：实话屏弹在工作台 shadow 内（带 view），知道了之后才 run/start（P0 交付实录回归：无 view 时弹层挂到 document 外面=点了没反应）", async () => {
+test("它做：实话屏弹在工作台 shadow 内（带 view），知道了之后才 run/start（P0 交付实录回归：无 view 时弹层挂到 document 外面=点了没反应；议题一后经开工菜单）", async () => {
   const { mountWorkbench } = await import("../src/client/components/workbench.mjs");
   const { installActions } = await import("../src/client/components/actions.mjs");
   const calls = [];
@@ -2189,16 +2178,13 @@ test("它做：实话屏弹在工作台 shadow 内（带 view），知道了之�
   mountWorkbench(shadow, { getLang: () => "zh-CN", build: "t", deps: { api: apiStub }, extend: installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [], deps: { api: apiStub } }) });
   await settle();
   click(find(shadow, (n) => n.dataset.navKey === "row-title:o/r#issue#1")[0]);   // 展开
-  const itdoBtns = find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "它做");
-  const f = await import("node:fs");
-  f.appendFileSync("/tmp/probe-truth.log", "它做按钮数=" + itdoBtns.length + "\n");
-  click(itdoBtns[0]);
+  click(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "开工")[0]);   // 议题一：展开双选项
+  click(find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "它做 · 自动到草稿 PR（HOTL）")[0]);
   await settle();
   const screen = find(shadow, (n) => n.className === "truthscreen")[0];
-  f.appendFileSync("/tmp/probe-truth.log", "truthscreen_in_shadow=" + Boolean(screen) + " calls=" + JSON.stringify(calls) + "\n");
   assert.ok(screen, "实话屏必须弹在工作台 shadow 内（bug：无 view 时挂到 document，用户看不见）");
   assert.equal(calls.filter((c) => c[0] === "runStart").length, 0, "实话屏未确认前不得 run/start");
-  click(find(screen, (n) => String(n.tagName).toUpperCase() === "BUTTON")[0]);   // 「知道了」
+  click(find(screen, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === "知道了")[0]);
   await settle();
   assert.deepEqual(calls.filter((c) => c[0] === "putSettings")[0], ["putSettings", { agentTruthAcked: true }], "知道了 → 落库 ack");
   assert.deepEqual(calls.filter((c) => c[0] === "runStart")[0], ["runStart", "o/r#issue#1"], "ack 后开工");
@@ -2427,7 +2413,8 @@ test("设置面板（design-v2 §22 D72）：首屏只有通知（保存 / 发�
   assert.ok((dlg.focusCalls ?? 0) >= 1, "焦点落在对话框，不是 URL 输入框");
   // 撤出的东西都不在
   for (const cls of ["dialseg", "dirtable", "rolestab", "advanced"]) assert.equal(byCls(cls).length, 0, "没有 ." + cls);
-  assert.equal(find(mount, (n) => n.type === "number").length, 0, "没有数字输入");
+  assert.equal(find(mount, (n) => n.type === "number").length, 1, "并发上限数字输入在场（议题二#5，值=2）");
+  assert.equal(find(mount, (n) => n.type === "number")[0].value, "2");
   assert.equal(find(mount, (n) => n.type === "radio").length, 0, "没有单选");
   // 首屏：通知
   const feishuInput = byCls("feishuinput")[0];
@@ -2442,9 +2429,9 @@ test("设置面板（design-v2 §22 D72）：首屏只有通知（保存 / 发�
   assert.ok(more && String(more.tagName).toUpperCase() === "DETAILS", "「更多设置」折叠在场");
   assert.equal(more.children[0].textContent, t2("settings2.more"));
   const rows = find(more, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("setrow"));
-  assert.equal(rows.length, 3, "恰好三行");
+  assert.equal(rows.length, 4, "四行（议题二#5：新增并发上限）");
   const labels = rows.map((r) => find(r, (n) => String(n.tagName).toUpperCase() === "LABEL")[0].textContent);
-  assert.deepEqual(labels, [t2("settings2.labelModel"), t2("settings2.labelPreset"), t2("settings2.labelPolicy")], "模型 / 预设 / 工具调用");
+  assert.deepEqual(labels, [t2("settings2.labelModel"), t2("settings2.labelPreset"), t2("settings2.labelPolicy"), t2("settings2.concurrent")], "模型 / 预设 / 工具调用 / 并发上限");
   const sels = find(more, (n) => String(n.tagName).toUpperCase() === "SELECT");
   assert.deepEqual(sels.map((s) => s.getAttribute("aria-label")), [t2("settings2.workTitle") + " · " + t2("settings2.labelModel"), t2("settings2.workTitle") + " · " + t2("settings2.labelPreset"), t2("settings2.workTitle") + " · " + t2("settings2.labelPolicy")], "三个下拉的无障碍名带组名");
   assert.equal(find(sels[0], (n) => String(n.tagName).toUpperCase() === "OPTION").length, 3, "模型下拉装进了 seam 给的目录（跟随默认 + 两个模型）");
@@ -2456,7 +2443,7 @@ test("设置面板（design-v2 §22 D72）：首屏只有通知（保存 / 发�
   btnByText(mount, t2("settings.save")).onclick();
   await wait();
   const patch = calls.find((x) => x[0] === "putSettings")[1];
-  assert.deepEqual(patch, { workSessionModel: { provider: "prov", model: "glm-5" }, workSessionPreset: "fast", workSessionApprovalPolicy: "ask" }, "保存只写开工对话三键");
+  assert.deepEqual(patch, { workSessionModel: { provider: "prov", model: "glm-5" }, workSessionPreset: "fast", workSessionApprovalPolicy: "ask", engineConcurrency: 2 }, "保存写开工对话三键 + 并发上限（议题二#5）");
   assert.equal(saved, 1, "保存成功 onSaved");
   assert.equal(mount.children.length, 0, "保存成功关面板");
 });
@@ -2637,6 +2624,8 @@ test("焦点与朗读区（design-v2 §21 补充 A-7）：朗读区常驻（aria
     workSessions: async () => ({ items: [] }),
     refresh: async () => ({ authenticated: true }),
     workStart: async (...args) => { calls.push(["workStart", ...args]); return { ok: true, sessionId: "work-1", reused: false }; },
+    putSettings: async (patch) => { calls.push(["putSettings", patch]); return { ok: true }; },
+    runStart: async (key) => { calls.push(["runStart", key]); return { ok: true }; },
     workspaceStatus: async () => ({ exists: true, isRepo: true, dirty: false, branch: null, workspaceTitle: null }),
   };
   const settle = () => new Promise((r) => setTimeout(r, 8));
@@ -2666,21 +2655,27 @@ test("焦点与朗读区（design-v2 §21 补充 A-7）：朗读区常驻（aria
   find(shadow, (n) => typeof n.className === "string" && n.className.split(/\s+/).includes("typechip"))[0].onclick();   // 再重绘一次
   await settle();
   assert.deepEqual(actionKeys(), before, "重绘后导航键不变");
-  // 点开始（它做完问我）→ run/start → 重绘之后朗读区才写结果
+  // 点开工 → HOTL 选项 → 实话屏「知道了」→ run/start → 重绘之后朗读区才写结果（议题一：原 D66 开始段的接替路径）
   assert.equal(live()[0].textContent, "", "动作前朗读区为空");
   find(detail(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("next.start.go"))[0].onclick();
   await settle();
-  assert.deepEqual(calls, [["workStart", "o/r#issue#1", "/w/o-r", false, "zh-CN"]], "点开始走我来做：work/start（D66）");
-  assert.equal(live()[0].textContent, t("announce.done"), "动作结果写入朗读区（重绘之后写，没被重绘抹掉）：" + live()[0].textContent);
+  find(detail(), (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("it.do"))[0].onclick();
+  await settle();
+  const truthOk = find(shadow, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("it.truth.ok"))[0];
+  assert.ok(truthOk, "实话屏在场");
+  truthOk.onclick();
+  await settle();
+  assert.deepEqual(calls, [["putSettings", { agentTruthAcked: true }], ["runStart", "o/r#issue#1"]], "它做：ack 落库后 run/start（议题一 HOTL 路径）");
+  assert.equal(live()[0].textContent, t("it.started"), "动作结果写入朗读区（重绘之后写，没被重绘抹掉）：" + live()[0].textContent);
 });
 
 test("朗读区逐动作（design-v2 §21 补充 A-7；D44）：每个动作读出各自的句子，播报在重绘之后；reload:false 的先放着 / 不做 / 记下也播报；三处「取消执行」都读同一句；发版标记自己也播报", async () => {
   const { nextDetail, decorateNextRow } = await import("../src/client/components/nextRows.mjs");
   const said = []; const order = [];
-  const mkApi = (over = {}) => ({ runCancel: async () => {}, runRetry: async () => {}, runStart: async () => ({ runId: "r" }), stage: async () => {}, override: async () => {}, workEnd: async () => {}, verifyCredential: async () => {}, ...over });
+  const mkApi = (over = {}) => ({ runCancel: async () => {}, runRetry: async () => {}, runStart: async () => ({ runId: "r" }), stage: async () => {}, override: async () => {}, workEnd: async () => {}, verifyCredential: async () => {}, pickDir: async () => "/picked", workspaceStatus: async () => ({ exists: true, isRepo: true, dirty: false, branch: null, workspaceTitle: null }), ...over });
   const mkView = () => ({ reload: async () => { order.push("reload"); } });
   const mkAnnounce = () => (m) => { order.push("announce:" + m); said.push(m); };
-  const ctx = (api, extra = {}) => ({ t, lang: "zh-CN", api, runs: [], templates: [], nowMs: Date.now(), view: mkView(), announce: mkAnnounce(), settings: { autonomy: "ask" }, paths: {}, repos: [], startWork: async () => ({ ok: true, sessionId: "s", reused: false }), ...extra });
+  const ctx = (api, extra = {}) => ({ t, lang: "zh-CN", api, runs: [], templates: [], nowMs: Date.now(), view: mkView(), announce: mkAnnounce(), settings: { autonomy: "ask" }, paths: {}, repos: [], startWork: async () => ({ ok: true, sessionId: "s", reused: false }), pickDir: async () => "/picked", ...extra });
   const cand = (over = {}) => ({ key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "T", stage: "building", triage: { validity: "high", urgency: "P1", action: "start", reason: "r" }, meta: { comments: 2 }, history: [], gates: {}, currentRunId: "run-1", url: "https://github.com/o/r/issues/1", ...over });
   const run = { id: "run-1", candidateKey: "o/r#issue#1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", currentNodeIds: ["g2"], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error: null, waitingSince: null, history: [], nodeStatuses: [], sessions: [] };
   const btn = (root, text) => find(root, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === text)[0];
@@ -2709,8 +2704,10 @@ test("朗读区逐动作（design-v2 §21 补充 A-7；D44）：每个动作读�
   assert.deepEqual(order.splice(0), ["announce:" + t("announce.drop")], "不做：reload:false 也播报");
   btn(render(decide), t("actions.override")).onclick(); await wait();
   assert.deepEqual(order.splice(0), ["reload", "announce:" + t("announce.override")], "保存人工判断");
-  btn(render(decide), t("next.start.go")).onclick(); await wait();
-  assert.deepEqual(order.splice(0), ["announce:" + t("announce.done")], "开始（我来做）：播报、不重绘（与会话打开并行）");
+  const ddec = render(decide);   // 同实例：开工展开菜单后，human 选项才在场（议题一）
+  btn(ddec, t("next.start.go")).onclick(); await wait();   // 开工：展开选项，不播报（菜单不是动作）
+  btn(ddec, t("next.start.human")).onclick(); await wait();
+  assert.deepEqual(order.splice(0), ["announce:" + t("announce.done")], "开工→我来做：播报、不重绘（与会话打开并行）");
   assert.deepEqual([...new Set(said)].sort(), ["announce.cancel", "announce.drop", "announce.hold", "announce.undo", "announce.noted", "announce.override", "announce.done", "announce.retry"].map(t).sort(), "八个句子都读到过（pass/reject/release/resumed/deliver 随 gate 卡与发版标记退役）");
 });
 

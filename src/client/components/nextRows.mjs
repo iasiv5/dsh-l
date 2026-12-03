@@ -237,8 +237,24 @@ function renderStartControl(host, { c, ctx, onStarted }) {
   const dir = el("div", "nxdirline");   // 目录行：开始按钮正下方一行
   const probeCache = new Map();  // 目录探测的结果（这一次展开期间有效）：点开目录行不重复探测
   const split = el("span", "split nxsplit");
-  split.append(btn(t("next.start.go"), () => begin()));
-  if (isItDoable) split.append(btn(t("it.do"), () => doIt()));   // D80：两个并排主按钮，无 ▾（一次性选择不需要菜单）
+  let picked = null;             // 开工选项（议题一）：null=未展开 / "menu"=选项展开 / "human"=HITL / "auto"=HOTL
+  const drawButtons = () => {
+    split.innerHTML = "";
+    if (!picked) {
+      split.append(btn(t("next.start.go"), () => { picked = "menu"; draw(); }));
+    } else if (picked === "menu") {
+      split.append(btn(t("next.start.human"), async () => {
+        picked = "human"; draw();
+        // 议题一规格：手动开始弹出选择目录的窗口（相关条件在弹窗内——记住的目录/托管/本地/换个目录）；取消不开工
+        const chosen = await ctx.pickDir?.(c, { t, view: ctx.view });
+        if (chosen === undefined) { picked = null; drawButtons(); return; }
+        pick = chosen; draw(); begin();
+      }));
+      if (isItDoable) split.append(btn(t("it.do"), () => { picked = "auto"; draw(); doIt(); }));   // HOTL：实话屏门控在 doIt 内
+      split.append(btn(t("next.start.cancel"), () => { picked = null; drawButtons(); }));
+    }
+    // picked==="human"/"auto"：按钮区清空——结果由 outcome/chip 接管
+  };
   const begin = async () => {
     const r = await ctx.startWork(c, { t, view: ctx.view, lang, pick });   // 选择器被取消返回 undefined：什么都不做
     if (r === undefined) return;
@@ -261,7 +277,7 @@ function renderStartControl(host, { c, ctx, onStarted }) {
     const r = await api.runStart(c.key);
     if (r?.ok) {
       const done = el("div", "nxoutcome nxacts");
-      done.append(el("b", null, t("it.started")));
+      done.append(el("b", null, r.queued ? t("it.queuedStart") : t("it.started")));   // 议题二：排队开工播「已排队」不冒充已开工（评审 Q-EX-3⑤）
       if (r.noCi) done.append(el("span", "chip muted", t("it.noci")));
       outcome = done;
       onStarted(done);
@@ -332,7 +348,10 @@ function renderStartControl(host, { c, ctx, onStarted }) {
     dirOpen = false;
     drawDir();
   };
-  const draw = () => { drawDir(); };
+  const draw = () => {
+    drawButtons();
+    if (picked === "human") drawDir(); else dir.innerHTML = "";   // 目录行只属于「我来做」（议题一）
+  };
   draw();
   return { split, dir };
 }
@@ -423,6 +442,7 @@ DETAIL_RENDERERS.failed = renderFailedDetail;
 // 进度一句取自 run 摘要的在途节点（currentNodeIds，按模板节点名显示）；克隆中还没有在途节点，沿用「工作区克隆中」。
 // 会话入口沿用清单行原有的做法：按候选汇总全部执行（新→旧）的会话，逐个「打开 · 节点名」。
 export function progressText(run, t) {
+  if (run?.status === "queued") return t("it.queuedLine");   // 议题二：排队中（位次省略——FIFO 顺序由组内 startedAt 排序呈现）
   if (run?.rounds !== undefined) return run.rounds > 1 ? "正在做：第 " + run.rounds + " 轮" : "正在做";   // 直线形状（§23）
   const names = (run?.currentNodeIds ?? []).map((id) => run.nodeStatuses?.find((n) => n.id === id)?.name ?? id);
   if (names.length === 0) return run?.status === "running" ? t("run.workspaceCloning") : "";

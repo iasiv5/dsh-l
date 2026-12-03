@@ -350,3 +350,28 @@ test("resume 首轮 prompt 回喂上一轮失败摘要（P0 Task 7 Step 6，D2(a
   const prompts = f.log.filter((x) => x[0] === "sent").map((x) => x[1]);
   assert.match(prompts[before], /上一轮尝试未能完成[^\n]*credentials-service/);   // 续跑首轮
 });
+
+test("并发满：第三条入队 queued 不占槽；槽位释放 FIFO 晋升（议题二 Q2-A）", async () => {
+  const f = mk({ hang: true });   // 两条 hang 占满 2 槽
+  f.store.cands["o/r#issue#3"] = { key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t3", stage: "triaged", triage: { validity: "high", urgency: "P1", action: "start", reason: "r" }, currentRunId: null, history: [], delivery: null };
+  const s1 = await f.runner.start("o/r#issue#1");
+  const s2 = await f.runner.start("o/r#issue#2");
+  const s3 = await f.runner.start("o/r#issue#3");
+  assert.equal(f.store.getRun(s3.run.id).status, "queued", "第三条入队 queued");
+  assert.equal(f.store.listRuns().filter((r) => r.status === "building").length, 2, "queued 不占 building 槽");
+  await f.runner.stop(s1.run.id, { reason: "user", final: "held" });   // 释放槽位 → promote FIFO
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(f.store.getRun(s3.run.id).status, "building", "queued 自动晋升 building");
+});
+
+test("queued 出队：stop 排队 run → 回 triaged 不开工（议题二 B5）", async () => {
+  const f = mk({ hang: true });
+  f.store.cands["o/r#issue#3"] = { key: "o/r#issue#3", repo: "o/r", type: "issue", number: 3, title: "t3", stage: "triaged", triage: { validity: "high", urgency: "P1", action: "start", reason: "r" }, currentRunId: null, history: [], delivery: null };
+  await f.runner.start("o/r#issue#1");   // hang 占槽 1
+  await f.runner.start("o/r#issue#2");   // hang 占槽 2 → 槽满
+  const s3 = await f.runner.start("o/r#issue#3");
+  assert.equal(f.store.getRun(s3.run.id).status, "queued", "前置：槽满第三条入队");
+  await f.runner.stop(s3.run.id, { reason: "user", final: "held" });
+  assert.equal(f.store.getRun(s3.run.id).status, "stopped", "queued stop → stopped");
+  assert.equal(f.store.cands["o/r#issue#3"].stage, "triaged", "出队回等你定");
+});

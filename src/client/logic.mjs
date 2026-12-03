@@ -93,6 +93,9 @@ export function workSessionSettingsPatch(initial, form, base = {}) {
   if (form.workPolicy !== undefined && form.workPolicy !== (initial.workSessionApprovalPolicy ?? "")) {
     patch.workSessionApprovalPolicy = form.workPolicy === "" ? null : form.workPolicy;
   }
+  if (form.engineConcurrency !== undefined && form.engineConcurrency !== initial.engineConcurrency) {
+    patch.engineConcurrency = form.engineConcurrency;   // 议题二#5：并发上限随面板保存透传（runner concurrencyOf 活消费）
+  }
   return patch;
 }
 
@@ -317,6 +320,7 @@ export function nextGroups({ candidates, runs = [] } = {}) {
     const put = (group, kind) => out[group].push({ kind, candidate: cand, run });
     if (stage === "shipped" || cand?.delivery?.merged) { put("done", "done"); continue; }   // 已合并永远出等你看（首例交付实录回归：run 终态 review 会把 merged 行永久钉回等你看）
     if (stage === "review" || run?.status === "review") { put("check", "review"); continue; }   // D69：草稿 PR 等你看
+    if (run?.status === "queued") { put("working", "run"); continue; }   // 议题二 Q6：kind 必须沿用 run——"queued" 会被 :334 working 重建过滤器整行丢弃（执行评审 Q-EX-3 实证）
     if (run?.status === "building" || run?.status === "ci-wait") { put("working", "run"); continue; }   // R3-4：ci-wait 在做的
     if (stage === "closed") { put("shelved", "shelved"); continue; }
     if (run?.status === "failed") { put("check", "failed"); continue; }

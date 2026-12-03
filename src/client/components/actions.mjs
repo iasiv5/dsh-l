@@ -145,6 +145,16 @@ export function openSettings(shadow, { t, current = {}, onSaved, deps = {} } = {
     row(t("settings2.labelPolicy"), policySel, t("settings2.policyHint"), "dshl-work-policy"),
   );
   more.append(work);
+
+  // 议题二#5：并发上限复位进面板（engineConcurrency 全链路已在——存储/校验/runner 活消费；12-01 蒸馏撤出的 UI 复位）
+  const auto = group(t("settings2.autoTitle"));
+  const concInput = document.createElement("input");
+  concInput.type = "number";
+  concInput.min = "1";
+  concInput.max = "4";
+  concInput.value = String(current.engineConcurrency ?? 2);
+  auto.append(row(t("settings2.concurrent"), concInput, t("settings2.concurrentHint"), "dshl-work-concurrent"));
+  more.append(auto);
   dialog.append(more, err);
 
   // 保存：开工对话三键，同一份 putSettings；'never' 二次确认（Q16a）保留。
@@ -156,7 +166,7 @@ export function openSettings(shadow, { t, current = {}, onSaved, deps = {} } = {
     save.disabled = true;
     err.style.display = "none";
     try {
-      const patch = workSessionSettingsPatch(current, { workModelValue: modelObj.select.value, workPreset: presetSel.value, workPolicy: policySel.value });
+      const patch = workSessionSettingsPatch(current, { workModelValue: modelObj.select.value, workPreset: presetSel.value, workPolicy: policySel.value, engineConcurrency: concInput.value === "" ? undefined : Number(concInput.value) });
       if (patch.workSessionApprovalPolicy === "never" && (current.workSessionApprovalPolicy ?? null) !== "never") {
         if (!window.confirm(t("settings.policyNeverConfirm"))) { save.disabled = false; return; }
       }

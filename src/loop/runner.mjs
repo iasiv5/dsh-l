@@ -25,7 +25,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
   const alive = (key) => {
     const c = store.getCandidate(key);
     const r = c?.currentRunId ? store.getRun(c.currentRunId) : null;
-    return r && ["building", "ci-wait"].includes(r.status) ? r : null;   // R3-3：ci-wait 同候选再 start 会双 drive 竞写
+    return r && ["building", "ci-wait", "queued"].includes(r.status) ? r : null;   // R3-3：ci-wait 同候选再 start 会双 drive 竞写；queued 同理（议题二 Q4）
   };
   const listBuilding = () => store.listRuns().filter((r) => r.status === "building").length;   // ci-wait 不占槽（D87）
   const log = (id, event, detail) => { try { store.appendRunHistory(id, event, detail); } catch {} };
@@ -148,15 +148,21 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     if (c.type !== "issue") throw Object.assign(new Error("issue only"), { status: 409, code: "issue-only" });
     if (c.stage !== "triaged") throw Object.assign(new Error("triaged only"), { status: 409, code: "triaged-only" });
     if (alive(key)) throw Object.assign(new Error("attempt already active"), { status: 409, code: "attempt-active" });
-    if (listBuilding() >= concurrencyOf()) throw Object.assign(new Error("concurrency cap"), { status: 429, code: "concurrency" });
+    const queued = listBuilding() >= concurrencyOf();   // 议题二 Q3：判定前移到 startAttempt 之前（新 run 不占 listBuilding 读数）
     const branch = "dsh-l/issue-" + c.number;
     // 跨次失败回喂（P0 Task 7）：取最近一轮 failed 的归码与详情，注入首轮 prompt（镜像 run 内 ciLog 回喂环）
     const prior = store.listRuns().filter((r) => r.key === key && r.status === "failed")
       .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
     const prevFail = prior ? [prior.error ?? "runner-error", (prior.history ?? []).filter((x) => x.event === "runner-error").at(-1)?.detail ?? ""].filter(Boolean).join(": ").slice(0, 300) : null;
     const run = store.startAttempt({ key, repo: c.repo, branch });
-    store.setStage(key, "building", "它做");
-    drive(run, c, false, "agent", null, false, prevFail).catch(() => {});   // fire-and-forget：HTTP 不等 drive 全程（R2-Ⅰ 同源）
+    store.setStage(key, "building", queued ? "它做（排队中）" : "它做");
+    if (queued) {   // 议题二 Q2-A：并发满入队（取代 429 拒绝），槽位释放由 promote FIFO 晋升
+      store.patchRun(run.id, { status: "queued" });
+      emit({ type: "queued", key });
+      promote();
+      return { run, queued: true };
+    }
+    drive(run, c, false, "agent", null, false, prevFail).catch(() => {}).finally(promote);   // fire-and-forget + 终态统一晋升（评审 Q2 结构式）
     return { run };
   }
 
@@ -195,7 +201,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
             // 首轮空轮：agent 看完判定无需改动（或上一轮修复已在分支里）——如实归因收线，不硬开 PR（实证 2026-12-02：gh pr create 撞已有 PR 报 already exists）
             store.patchRun(run.id, { status: "failed", error: "no-changes" });
             store.setStage(run.key, "building", "它看完说不用改——上一轮的修复可能还在分支上，你来拿主意");
-            emit({ type: "it-failed", key: run.key, reason: "no-changes", title: c.title });
+            emit({ type: "it-failed", key: run.key, reason: "no-changes", title: c.title, url: c.url });
             return;
           }
         }
@@ -217,26 +223,27 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
         }
         startAt = "agent";   // 后续迭代（回炉）都从 agent 段走
         store.patchRun(run.id, { sha, ci: { state: "pending", log: lastFailLog }, status: "ci-wait" });   // D87：等待不占并发槽；sha 落库（恢复地基）（listBuilding 只数 building）
+        promote();   // 议题二：agent 槽释放，FIFO 晋升下一个 queued
         const ci = await watchCi({ repo: run.repo, sha, runId: run.id });
         if (ci.state === "stopped") return;   // R1-11：已停，stop 自己收尾
         store.patchRun(run.id, { status: "building", ci: { state: ci.state, log: ci.detail ?? lastFailLog } });
         if (ci.state === "error") {   // R1-1：error ≠ none——绝不假绿进 review
           store.setStage(run.key, "building", "CI 查询失败：" + (ci.detail ?? ""));
           store.patchRun(run.id, { status: "failed" });
-          emit({ type: "it-failed", key: run.key, reason: "ci-error" });
+          emit({ type: "it-failed", key: run.key, reason: "ci-error", url: c.url, title: c.title });
           return;
         }
         if (ci.state === "success") {
           store.patchRun(run.id, { status: "review" });
           store.setStage(run.key, "review", "草稿 PR #" + run.pr.number + " 开好，CI 绿");
-          emit({ type: "review-ready", key: run.key, prNumber: run.pr.number });
+          emit({ type: "review-ready", key: run.key, prNumber: run.pr.number, prUrl: run.pr.url, url: c.url, title: c.title });
           return;
         }
         if (ci.state === "failure") {
           if (round >= MAX_ROUNDS) {
             store.patchRun(run.id, { status: "failed" });   // ci.log 已在上轮 patchRun 落库
             store.setStage(run.key, "building", "CI " + MAX_ROUNDS + " 轮没过");
-            emit({ type: "it-failed", key: run.key, reason: "ci-exhausted" });
+            emit({ type: "it-failed", key: run.key, reason: "ci-exhausted", url: c.url, title: c.title });
             return;
           }
           const failLog = await fetchFailLog({ repo: run.repo, sha, dir });
@@ -248,7 +255,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
         // none / timeout：没人验或等不到——照样进等你看，写明原因（软核对 D83 的运行时兜底）
         store.patchRun(run.id, { status: "review" });
         store.setStage(run.key, "review", "草稿 PR #" + run.pr.number + " 开好（" + (ci.state === "none" ? "该仓没有 CI" : "CI 等待超时") + "）");
-        emit({ type: "review-ready", key: run.key, prNumber: run.pr.number });
+        emit({ type: "review-ready", key: run.key, prNumber: run.pr.number, prUrl: run.pr.url, url: c.url, title: c.title });
         return;
       }
     } catch (e) {
@@ -265,7 +272,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
       store.patchRun(run.id, { status: "failed", error: errCode });
       store.setStage(run.key, "building", String(e?.message ?? e).slice(0, 160));
       log(run.id, code, detail.slice(0, 400));   // retro D：execFile 的 message 只有命令名，stderr/stdout 才是诊断主体
-      emit({ type: "it-failed", key: run.key, reason: code });
+      emit({ type: "it-failed", key: run.key, reason: code, url: c.url, title: c.title });
     }
   }
 
@@ -274,7 +281,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     if (!run) throw Object.assign(new Error("run not found"), { status: 404 });
     if (run.status !== "failed") throw Object.assign(new Error("only failed runs resume"), { status: 409 });
     if (alive(run.key)) throw Object.assign(new Error("attempt already active"), { status: 409, code: "attempt-active" });   // R1-18：双击防竞态
-    if (listBuilding() >= concurrencyOf()) throw Object.assign(new Error("concurrency cap"), { status: 429, code: "concurrency" });
+    const full = listBuilding() >= concurrencyOf();   // Q9 裁决②：resume 撞并发满也入队（与 start 同语义），不再 429
     // D2(a)（2026-12-03 裁定）：resume 与 start 同享跨次失败回喂——失败主因注入续跑首轮 prompt（round 门在 resume 轮为真，N8）。
     // prevFail 必须在 patchRun(building) **之前**算：fakeStore/真 store 的 run 都是活引用，先翻状态「failed」过滤就永远空（探针实录）。
     // 实现偏离记账（评审 R1-1）：计划原文写「drive(r, c, true, startAt, r.sha, …, prevFail）」（有 sha 走 ci 段）——但 startAt="ci"
@@ -282,9 +289,10 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     const prior = store.listRuns().filter((r) => r.key === run.key && r.status === "failed")
       .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
     const prevFail = prior ? [prior.error ?? "runner-error", (prior.history ?? []).filter((x) => x.event === "runner-error").at(-1)?.detail ?? ""].filter(Boolean).join(": ").slice(0, 300) : null;
-    store.patchRun(runId, { status: "building" });
-    store.setStage(run.key, "building", "再试一次");
-    drive(run, store.getCandidate(run.key), true, "agent", null, false, prevFail).catch(() => {});
+    store.patchRun(runId, { status: full ? "queued" : "building" });
+    store.setStage(run.key, "building", full ? "再试一次（排队中）" : "再试一次");
+    const resumedDrive = () => drive(run, store.getCandidate(run.key), true, "agent", null, false, prevFail).catch(() => {}).finally(promote);
+    if (full) promote(); else resumedDrive();
     return { run };
   }
 
@@ -292,6 +300,11 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
     stopped.add(runId);   // R1-11：先登记，drive 侧各复查点生效
     const r = getRunById(runId);
     if (!r) throw Object.assign(new Error("run not found"), { status: 404 });
+    if (r.status === "queued") {   // 议题二：排队中出队——没开工，回等你定
+      store.patchRun(runId, { status: "stopped" });
+      store.setStage(r.key, "triaged", "已出队（并发空出来了再点）");
+      return { ok: true };
+    }
     store.patchRun(runId, { status: "stopped" });
     if (r.pr) {
       const dir = workspace.dirOf(r.key);   // gh 要在仓库目录里跑（凭据 helper 与 remote 都在那份克隆的 .git 里）
@@ -305,6 +318,22 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
   // 孤儿恢复（§23 补；评审 R1-R3 三轮）：启动期扫 runs。
   // ci-wait 有 sha → 保持 ci-wait（D87 不占槽）重入 CI 轮询（startAt:"ci"，sha 走库里的）；红则回炉（无 handle → createTurn 带 round+ciLog）。
   // ci-wait 无 sha / building → 如实收线 failed "agent-interrupted"（僵尸获得 resume 可达终态，评审 R1-2），不 emit（启动期通知轰炸无益）。
+  function promote() {   // 议题二 Q2-A：并发槽释放时按 FIFO 晋升 queued（终态统一经 drive 调用点的 finally 钩子到达此处）
+    for (const q of store.listRuns().filter((r) => r.status === "queued")
+      .sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)))) {
+      if (stopped.has(q.id)) continue;
+      if (listBuilding() >= concurrencyOf()) break;
+      const c = store.getCandidate(q.key);
+      if (!c) { store.patchRun(q.id, { status: "failed", error: "candidate-gone" }); continue; }
+      const prior = store.listRuns().filter((r) => r.key === q.key && r.status === "failed")
+        .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+      const prevFail = prior ? [prior.error ?? "runner-error", (prior.history ?? []).filter((x) => x.event === "runner-error").at(-1)?.detail ?? ""].filter(Boolean).join(": ").slice(0, 300) : null;
+      store.patchRun(q.id, { status: "building" });
+      store.setStage(q.key, "building", "它做（排队晋升）");
+      drive(q, c, (q.rounds ?? 0) > 0, "agent", null, false, prevFail).catch(() => {}).finally(promote);   // N-B：rounds>0 走续跑语义（快败回喂 R1-15 / ci.log 回喂 R3）
+    }
+  }
+
   function recover() {
     let resumed = 0, interrupted = 0;
     for (const r of store.listRuns()) {
@@ -317,7 +346,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
           continue;
         }
         resumed += 1;
-        drive(r, c, true, "ci", r.sha).catch(() => {});   // fire-and-forget：与 start 同源
+        drive(r, c, true, "ci", r.sha).catch(() => {}).finally(promote);   // fire-and-forget：与 start 同源 + 终态统一晋升（评审 Q-EX-5）
       } else if (r.status === "ci-wait") {
         store.patchRun(r.id, { status: "failed", error: "agent-interrupted" });
         store.setStage(r.key, "building", "宿主重启打断了它的执行，点再试一次接着来");
@@ -328,6 +357,7 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
         interrupted += 1;
       }   // stopped/failed/review：终态跳过（评审 R2-3#3② 同理不 emit）
     }
+    promote();   // 议题二：恢复后晋升 queued（含存量）
     return { resumed, interrupted };
   }
 
