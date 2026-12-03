@@ -199,19 +199,22 @@ export function makeRunner({ store, workspace, world, ghBin, execFile, provider,
             return;
           }
         }
-        // push 段（P0 Task 6/N7：自 agent 块抽出——credentials 重试经 startAt="push" 从这里续走，HEAD 已提交无需重跑 agent）
-        if (stopped.has(run.id)) return;   // R1-11：push 前复查（三处承诺的第三处）
-        const base = await assertPushable(dir, run.branch);
-        if (!run.pr) {
-          const pr = await openPr({ dir, branch: run.branch, c, summary: summaryOf(last), run });
-          store.patchRun(run.id, { pr });
-          store.setDelivery(run.key, { prNumber: pr.number, prUrl: pr.url, merged: false, mergedAt: null }, "delivery.pr");   // R1-5：进对账集（merged→shipped / closed→triaged / CI 徽标全靠它）
-          log(run.id, "pr.opened", "draft #" + pr.number);
-        } else {
-          await sh("git", ["push", "origin", run.branch], dir);
-          log(run.id, "round.pushed", "round " + round);
+        // push 段（P0 Task 6/N7：自 agent 块抽出——credentials 重试经 startAt="push" 从这里续走，HEAD 已提交无需重跑 agent）。
+        // startAt="ci"（recover 的 ci-wait 重入）跳过本段：旧行为纯轮询不重推（不动面；sha 沿用 run.sha 传入值）。
+        if (startAt !== "ci") {
+          if (stopped.has(run.id)) return;   // R1-11：push 前复查（三处承诺的第三处）
+          const base = await assertPushable(dir, run.branch);
+          if (!run.pr) {
+            const pr = await openPr({ dir, branch: run.branch, c, summary: summaryOf(last), run });
+            store.patchRun(run.id, { pr });
+            store.setDelivery(run.key, { prNumber: pr.number, prUrl: pr.url, merged: false, mergedAt: null }, "delivery.pr");   // R1-5：进对账集（merged→shipped / closed→triaged / CI 徽标全靠它）
+            log(run.id, "pr.opened", "draft #" + pr.number);
+          } else {
+            await sh("git", ["push", "origin", run.branch], dir);
+            log(run.id, "round.pushed", "round " + round);
+          }
+          sha = (await sh("git", ["rev-parse", "HEAD"], dir)).stdout.trim();
         }
-        sha = (await sh("git", ["rev-parse", "HEAD"], dir)).stdout.trim();
         startAt = "agent";   // 后续迭代（回炉）都从 agent 段走
         store.patchRun(run.id, { sha, ci: { state: "pending", log: lastFailLog }, status: "ci-wait" });   // D87：等待不占并发槽；sha 落库（恢复地基）（listBuilding 只数 building）
         const ci = await watchCi({ repo: run.repo, sha, runId: run.id });
