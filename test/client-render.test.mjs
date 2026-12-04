@@ -1851,9 +1851,11 @@ test("workbench 清单分组（直线形状）：等你看(review+failed)→等�
   await new Promise((r) => setTimeout(r, 5));
   const secs = () => find(shadow, (n) => n.className === "group nxgroup");
   assert.deepEqual(secs().map((s) => s.dataset.group), ["check", "decide", "working"], "三个不折叠的组，次序固定");
-  assert.deepEqual(secs().map((s) => s.children[0].textContent), ["等你看 · 2", "等你定 · 1", "在做的 · 3"], "标题 = 组名 · 计数（review+failed=2 / triaged=1 / building+ci-wait+session=3）");
+  // 组头三段结构（2026-12-04 分区改版）：点 + 组名 + 计数胶囊；开组与折叠组共用同一 nxghead 块
+  assert.deepEqual(secs().map((s) => find(s, (n) => n.className === "nxglabel")[0].textContent), ["等你看", "等你定", "在做的"], "组头 = 组名（点 + 组名 + 计数胶囊三段）");
+  assert.deepEqual(secs().map((s) => find(s, (n) => n.className === "nxgcount")[0].textContent), ["2", "1", "3"], "计数胶囊 = 该组候选数（review+failed=2 / triaged=1 / building+ci-wait+session=3）");
   const folds = () => find(shadow, (n) => n.className === "nxfold");
-  assert.deepEqual(folds().map((f) => [f.dataset.group, f.children[0].textContent]), [["done", "做完了 · 1"], ["shelved", "先不做的 · 1"]], "做完了/先不做的各折一行");
+  assert.deepEqual(folds().map((f) => [f.dataset.group, find(f, (n) => n.className === "nxglabel")[0].textContent, find(f, (n) => n.className === "nxgcount")[0].textContent]), [["done", "做完了", "1"], ["shelved", "先不做的", "1"]], "做完了/先不做的各折一行（与开组同一组头结构）");
   assert.deepEqual(legacy, [], "新 run 状态不再走旧 rowActions");
 });
 

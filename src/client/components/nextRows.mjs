@@ -33,6 +33,17 @@ const FOLDED = new Set(["done", "shelved"]);   // 做完了、先不做的：各
 // 清单渲染入口：groups = nextGroups(...) 的输出。row(item) 给 renderRow 的选项，detail(item) 给展开区回调，
 // decorate(rowEl, item) 往折叠行上补东西；三者都由 workbench.mjs 的调用点注入，本函数不碰闭包状态。
 export function renderNextList(container, groups, { t, foldOpen = {}, row, detail, decorate = null } = {}) {
+  // 组头（2026-12-04 分区改版）：点 + 组名 + 计数胶囊，开组（h3）与折叠组（summary）共用同一块 nxghead——
+  // 吸顶成带的样式在 workbench.mjs 的 CSS 层统一，这里只管结构。textContent 由「组名」「计数」两段组成。
+  const groupHead = (g) => {
+    const head = el("span", "nxghead");
+    head.append(
+      stateDotEl(GROUP_STATE[g.id], t),
+      el("span", "nxglabel", nextGroupLabel(g.id, t)),
+      el("span", "nxgcount", String(g.items.length)),
+    );
+    return head;
+  };
   const renderItems = (host, items) => {
     for (const item of items) {
       const rowEl = renderRow(host, item.candidate, t, { ...row(item), actions: detail(item) });
@@ -41,12 +52,11 @@ export function renderNextList(container, groups, { t, foldOpen = {}, row, detai
   };
   for (const g of groups) {
     if (g.items.length === 0) continue;   // 空组不画标题
-    const title = nextGroupLabel(g.id, t) + " · " + g.items.length;
     if (FOLDED.has(g.id)) {
       const fold = el("details", "nxfold");
       fold.dataset.group = g.id;
       const sum = el("summary");
-      sum.append(stateDotEl(GROUP_STATE[g.id], t), el("span", null, title));
+      sum.append(groupHead(g));
       fold.append(sum);
       fold.open = Boolean(foldOpen[g.id]);
       fold.ontoggle = () => { foldOpen[g.id] = fold.open; };   // paint 全量重建后保留开合
@@ -57,7 +67,7 @@ export function renderNextList(container, groups, { t, foldOpen = {}, row, detai
     const sec = el("section", "group nxgroup");
     sec.dataset.group = g.id;
     const h3 = el("h3");
-    h3.append(stateDotEl(GROUP_STATE[g.id], t), el("span", null, title));
+    h3.append(groupHead(g));
     sec.append(h3);
     renderItems(sec, g.items);
     container.append(sec);

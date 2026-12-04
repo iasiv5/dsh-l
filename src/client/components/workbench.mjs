@@ -15,6 +15,9 @@ import { renderPeek } from "./peek.mjs";
 
 const CSS = [
   ":host{--dshl-dur-1:200ms;--dshl-dur-2:220ms;--dshl-ease:cubic-bezier(.22,1,.36,1);display:flex;flex-direction:column;height:100%;font-size:14px;line-height:1.45;color:inherit}",
+  // P0 滚动兜底（评审 r9 判例扩到全指针）：React 在宿主元素上的内联 overflow:hidden 会裁掉一切溢出；
+  // 内层滚动链正常时宿主永不溢出，链路万一回归时宿主层仍可达。桌面此前只在内层滚动，无兜底（2026-12-04 实录）。
+  ":host{overflow-y:auto !important;overscroll-behavior:contain}",
   "header{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid color-mix(in srgb,currentColor 14%,transparent)}",
   "h2{font-size:15px;margin:0 8px 0 0;font-weight:600}",
   "button,select,input{font:inherit;color:inherit;background:transparent;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:6px;padding:3px 10px;cursor:pointer}",
@@ -23,7 +26,14 @@ const CSS = [
   "button:disabled{opacity:.45;cursor:default}",
   ".meta{margin-left:auto;font-size:12px;color:color-mix(in srgb,currentColor 68%,transparent)}",
   ".bar{display:flex;gap:8px;padding:8px 16px;flex-wrap:wrap}",
-  "main{flex:1;overflow:auto;padding:0 16px 24px}",
+  // 清单滚动容器（P0）：surface 立起 flex 列后，main 拿到确定高度约束才会真正出内滚——
+  // 旧版 surface 是 block、main 无高度约束，内容多时整面板溢出被宿主裁掉（滚不动、无滚动条的根因）。
+  // overscroll-behavior:contain：滚到头不把滚轮串给宿主页面（嵌入式面板的连环滚动）。
+  "main{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 16px 24px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,currentColor 25%,transparent) transparent}",
+  "main::-webkit-scrollbar{width:12px}",
+  "main::-webkit-scrollbar-track{background:transparent}",
+  "main::-webkit-scrollbar-thumb{background-color:color-mix(in srgb,currentColor 22%,transparent);border-radius:999px;border:3px solid transparent;background-clip:padding-box}",
+  "main::-webkit-scrollbar-thumb:hover{background-color:color-mix(in srgb,currentColor 40%,transparent)}",
   ".group>h3{font-size:12px;font-weight:600;letter-spacing:.02em;margin:16px 0 4px;color:color-mix(in srgb,currentColor 72%,transparent)}",
   ".group.dim{opacity:.6}",
   ".row{display:flex;align-items:center;gap:8px;min-height:32px;border-bottom:1px solid color-mix(in srgb,currentColor 7%,transparent)}",
@@ -35,10 +45,23 @@ const CSS = [
   ".detail{padding:8px 0 12px 44px;display:flex;flex-direction:column;gap:8px}",
   ".detail .reason{margin:0;color:color-mix(in srgb,currentColor 75%,transparent)}",
   /* ── 新清单分组（design-v2 §21；A1 第一批）：分组头带六态点；做完了 / 先不做的 各折成一行；行内展开区的解释行、节点行、按钮行 ── */
-  ".nxgroup>h3{display:flex;align-items:center;gap:8px}",
-  ".nxfold{margin-top:12px}",
-  ".nxfold>summary{cursor:pointer;font-size:12px;font-weight:600;letter-spacing:.02em;color:color-mix(in srgb,currentColor 72%,transparent)}",
-  ".nxfold>summary .stdot{display:inline-block;vertical-align:middle;margin-right:6px}",
+  /* ── §21 分区改版（2026-12-04）：组头吸顶成带——点 + 组名 + 计数胶囊；开组（h3）与折叠组（summary）同一语言。
+     负 margin 把带铺满 main 全宽（消化 16px 内边距），行从带下半透明穿行；上方留白 > 下方（间距纪律）。
+     计数胶囊给每组一眼可见的量级； Host-Theme 合规：只走 canvas/currentColor 混合，无固定底值。 ── */
+  ".nxghead{display:flex;align-items:center;gap:8px;min-width:0}",
+  ".nxglabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+  ".nxgcount{flex:none;font-size:11px;font-weight:600;line-height:1;padding:3px 8px;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);background:color-mix(in srgb,currentColor 4%,transparent);color:color-mix(in srgb,currentColor 72%,transparent);font-variant-numeric:tabular-nums}",
+  ".nxgroup>h3,.nxfold>summary{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;margin:0 -16px;padding:14px 16px 8px;background:color-mix(in srgb,canvas 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent);font-size:12px;font-weight:650;letter-spacing:.05em;color:color-mix(in srgb,currentColor 78%,transparent)}",
+  ".nxfold>summary{cursor:pointer;list-style:none}",
+  ".nxfold>summary::-webkit-details-marker{display:none}",
+  /* 折叠组的箭头照 settings 语言用边框画（撤浏览器默认三角）：收起 ▸ 指右、展开 ▾ 指下（disclosure 惯例；
+     实测校准：-45° = ▾，故收起取 -135°）；reduced-motion 成对降级 */
+  ".nxfold>summary::before{content:'';width:6px;height:6px;flex:none;border:solid currentColor;border-width:0 0 1.5px 1.5px;transform:rotate(-135deg);transition:transform var(--dshl-dur-1) var(--dshl-ease);opacity:.7}",
+  ".nxfold[open]>summary::before{transform:rotate(-45deg)}",
+  "@media (prefers-reduced-motion:reduce){.nxfold>summary::before{transition:none}}",
+  /* 桌面行悬停定位 affordance（瞬态；持续行底色仍属 coarse 层红线，不进桌面常态） */
+  "@media (pointer:fine){.row:hover{background:color-mix(in srgb,currentColor 4%,transparent)}}",
+  ".nxgroup>.row:last-child,.nxfold>.row:last-child{border-bottom:none}",   /* 组尾行不压下一组的带 */
   ".nxline{color:color-mix(in srgb,currentColor 75%,transparent)}",
   ".nxerrtext{overflow-wrap:anywhere}",
   ".nxacts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}",
@@ -75,7 +98,7 @@ const CSS = [
   ".nxhistdetail{font-size:12px;color:color-mix(in srgb,currentColor 72%,transparent)}",
   ".empty,.error{padding:24px 0;color:color-mix(in srgb,currentColor 68%,transparent)}",
   ".chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-height:24px}",
-  ".intake>h3,.triage>h3{font-size:12px;font-weight:600;letter-spacing:.02em;margin:16px 0 6px;color:color-mix(in srgb,currentColor 72%,transparent)}",
+  ".intake>h3,.triage>h3{font-size:12px;font-weight:650;letter-spacing:.05em;margin:14px 0 8px;color:color-mix(in srgb,currentColor 78%,transparent)}",
   /* 登录闸：遮罩只盖插件主区（absolute）——侧栏始终可退回；flex 列 + margin:auto：
      空间够→居中，空间不够→顶对齐随容器自然滚动（手机上不出现内层拖动条） */
   ".gateWrap{position:absolute;inset:0;z-index:60;display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;padding:24px;background:color-mix(in srgb,canvas 78%,transparent)}",
@@ -189,7 +212,7 @@ const CSS = [
   ".credCompact{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12.5px;padding:10px 12px;border-radius:10px;border:1px solid color-mix(in srgb,currentColor 10%,transparent);background:color-mix(in srgb,currentColor 3%,transparent)}",
   ".degradedBanner{margin:0 0 12px;padding:10px 14px;border-radius:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;border:1px solid color-mix(in srgb,#d1242f 32%,transparent);background:color-mix(in srgb,#d1242f 8%,canvas)}",
   // ── 工作台统一可读表面（用户反馈：内容直接浮在宿主壁纸上不可读）——玻璃面板语言与登录卡一致 ──
-  ".workSurface{box-sizing:border-box;margin:12px;padding:12px 16px 14px;border-radius:14px;background:color-mix(in srgb,canvas 90%,transparent);backdrop-filter:blur(12px);border:1px solid color-mix(in srgb,currentColor 10%,transparent);box-shadow:0 18px 40px -20px rgb(0 0 0/.35)}",
+  ".workSurface{box-sizing:border-box;display:flex;flex-direction:column;flex:1;min-height:0;margin:12px;padding:12px 16px 14px;border-radius:14px;background:color-mix(in srgb,canvas 90%,transparent);backdrop-filter:blur(12px);border:1px solid color-mix(in srgb,currentColor 10%,transparent);box-shadow:0 18px 40px -20px rgb(0 0 0/.35)}",
   ".degradedBanner.is-limited{border-color:color-mix(in srgb,#d29922 40%,transparent);background:color-mix(in srgb,#d29922 10%,canvas)}",
   ".bannerAct{border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:7px;background:transparent;color:inherit;font-size:12.5px;padding:4px 10px;cursor:pointer}",
   ".bannerAct:focus-visible{outline:2px solid color-mix(in srgb,#324DE2 60%,transparent);outline-offset:1px}",
@@ -212,8 +235,8 @@ const CSS = [
   ".settings details{border-top:1px solid color-mix(in srgb,currentColor 10%,transparent)}",
   ".settings summary{cursor:pointer;padding:12px 0;list-style:none;display:flex;align-items:center;gap:8px}",
   ".settings summary::-webkit-details-marker{display:none}",
-  ".settings summary::before{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 0 1.5px 1.5px;transform:rotate(-45deg);transition:transform var(--dshl-dur-1) var(--dshl-ease);opacity:.7}",
-  ".settings details[open]>summary::before{transform:rotate(45deg)}",
+  ".settings summary::before{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 0 1.5px 1.5px;transform:rotate(-135deg);transition:transform var(--dshl-dur-1) var(--dshl-ease);opacity:.7}",
+  ".settings details[open]>summary::before{transform:rotate(-45deg)}",
   "@media (prefers-reduced-motion:reduce){.settings summary::before{transition:none}}",
   ".setrow{display:grid;grid-template-columns:88px minmax(0,1fr);column-gap:12px;row-gap:4px;align-items:center}",
   ".setrow>label{font-size:13px}",
