@@ -86,7 +86,7 @@ test("i18n 动态前缀键白名单守护（M5 T6，评审 R-3）：源码动态
   const drill = (obj, dotted) => dotted.split(".").reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), obj);
   // 白名单表（评审 R-3：7 前缀显式值域；新动态前缀出现 → 本用例红，提示补表）
   const WHITELIST = {
-    groups: ["inbox", "triaged", "gating", "building", "shipped", "closed"],
+    groups: ["inbox", "triaged", "review", "building", "shipped", "closed"],
     urgency: ["P0", "P1", "P2", "P3"],
     gates: ["G1", "G2", "G3"],
     validity: ["high", "medium", "low", "none"],

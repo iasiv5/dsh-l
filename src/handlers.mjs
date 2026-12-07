@@ -1,4 +1,4 @@
-import { candidateKey, makeRunId } from "./store.mjs";
+import { candidateKey, makeRunId, MANUAL_STAGES } from "./store.mjs";
 import { scopesOk } from "./github.mjs";   // scope 规则单一来源（纯函数；provider 命名空间之外的规范引用）
 // runs 摘要（G 直线形状，§23 D89）：R3-5——按新形状投影，不再读节点式字段。
 function summarizeRun(r) {
@@ -10,7 +10,6 @@ import { computeLoopHealth } from "./loop/health.mjs";
 
 const REPO_RE = /^[\w.-]+\/[\w.-]+$/;
 const ACCOUNT_RE = /^[A-Za-z0-9-]{1,39}$/;
-const MANUAL_STAGES = new Set(["inbox", "triaged", "closed", "held", "review"]);   // D67+D78：shipped 由 PR 证明；review 由 runner 写   // D67：shipped 只能由 PR 证明，手动不许写
 const VALIDITY = new Set(["high", "medium", "low"]);
 const URGENCY = new Set(["P0", "P1", "P2", "P3"]);
 const ACTION = new Set(["start", "feedback", "close", "hold"]);

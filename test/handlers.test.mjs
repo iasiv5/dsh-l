@@ -694,7 +694,7 @@ const fakeStartWork = (out = null) => {
 };
 const wsHome = () => mkdtempSync(join(tmpdir(), "dsh-l-wsh-"));
 
-test("postWorkStart：未登录 401；stage 非 gating 且无活跃行 409", async () => {
+test("postWorkStart：未登录 401；stage 非 triaged 且无活跃行 409", async () => {
   const store = openStore(); seed(store);
   const h = makeHandlers({ store, provider: PROVIDER(), triage: noTriage, startWork: fakeStartWork() });
   assert.equal((await h.postWorkStart({ key: "o/r#issue#1" })).error, "auth-required");

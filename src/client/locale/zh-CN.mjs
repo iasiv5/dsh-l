@@ -81,7 +81,7 @@ export const zhCN = {
   groups: {
     inbox: "待分诊",
     triaged: "已分诊",
-    gating: "待拍板",
+    review: "等你看",
     building: "进行中",
     shipped: "已交付",
     closed: "已关闭 / 挂起",

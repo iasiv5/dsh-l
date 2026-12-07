@@ -81,7 +81,7 @@ export const en = {
   groups: {
     inbox: "Inbox",
     triaged: "Triaged",
-    gating: "Awaiting decision",
+    review: "Awaiting your review",
     building: "In progress",
     shipped: "Shipped",
     closed: "Closed & held",

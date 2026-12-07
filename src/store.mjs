@@ -23,6 +23,12 @@ export const makeRunId = (now = () => new Date()) =>
 export const EMPTY_CREDENTIAL = {
   source: null, scopes: null, verifiedAt: null, healthy: true, ghWrittenAt: null,
 };
+
+// v5 stage 枚举单一真源（design-v2 §23 D78/D79）：服务端全量枚举；客户端 logic.mjs GROUPS 字面量数组
+// 须与此同步（client 不能 import store.mjs——node:fs 破坏 bundle），一致性由 test/logic.test.mjs 钉。
+export const STAGES = ["inbox", "triaged", "building", "review", "shipped", "closed", "held"];
+// 手动可写阶段（handlers postStage 白名单）：shipped 只能由 PR 证明，review 由 runner 写。
+export const MANUAL_STAGES = new Set(["inbox", "triaged", "closed", "held", "review"]);
 const normalizeCredential = (base, patch = {}) => {
   const c = { ...base };
   if ("source" in patch) c.source = patch.source === "device-flow" || patch.source === "manual-pat" ? patch.source : null;

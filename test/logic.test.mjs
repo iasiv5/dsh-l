@@ -2,16 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { groupCandidates, filterCandidates, pickTriageBatch, settingsPatch } from "../src/client/logic.mjs";
 import { runBlock, badgeLabel } from "../src/client/logic.mjs";
+import { STAGES } from "../src/store.mjs";
 
 const t = (k) => k;
 let seq = 0;
 const c = (stage, over = {}) => ({ key: "k" + seq++, stage, type: "issue", repo: "o/r", triage: null, ...over });
 
 test("六组归位：building+verifying 并入 building；held/closed/未知并入 closed", () => {
-  const g = groupCandidates([c("inbox"), c("triaged"), c("gating"), c("building"), c("verifying"), c("shipped"), c("held"), c("closed"), c("weird")], t);
+  const g = groupCandidates([c("inbox"), c("triaged"), c("review"), c("building"), c("verifying"), c("shipped"), c("held"), c("closed"), c("weird")], t);
   const n = (id) => g.find((x) => x.id === id).items.length;
-  assert.deepEqual(["inbox", "triaged", "gating", "building", "shipped", "closed"].map(n), [1, 1, 1, 2, 1, 3]);
+  assert.deepEqual(["inbox", "triaged", "review", "building", "shipped", "closed"].map(n), [1, 1, 1, 2, 1, 3]);
   assert.deepEqual(g.filter((x) => x.dim).map((x) => x.id), ["building", "shipped", "closed"]);
+});
+
+test("GROUPS 与 store.STAGES 一致：枚举单一真源同步守卫", async () => {
+  const { GROUPS } = await import("../src/client/logic.mjs");
+  const groupIds = GROUPS.map((g) => g[0]);
+  assert.deepEqual(groupIds, STAGES.filter((s) => s !== "held"), "GROUPS 须与 STAGES 同步（held 折叠入 closed，不单列）");
 });
 
 test("过滤组合：类型 × 仓 × 紧急度", () => {
@@ -51,13 +58,12 @@ test("badgeLabel：计数前缀格式（i18n 模板注入，logic 层零 i18n �
   assert.equal(badgeLabel({ count: 0, label: "DSH Loop Forge", template: "待确认 ({n})" }), "DSH Loop Forge");
 });
 
-// ---- 开工可见性（design-v2 §20 第 19、28 条）：可开工阶段 = gating 或 triaged；引导文案随「待拍板」退场一并删除 ----
+// ---- 开工可见性（design-v2 §20 第 19、28 条）：可开工阶段 = triaged；gating 已退役 ----
 // 新导出用动态导入引入（实施计划 Task 6 硬规则）：红态下符号为 undefined，红落在调用行。
-test("startable：gating 与 triaged 为真，其余为假", async () => {
+test("startable：triaged 为真，其余为假", async () => {
   const { startable } = await import("../src/client/logic.mjs");
-  assert.equal(startable({ stage: "gating" }), true);
   assert.equal(startable({ stage: "triaged" }), true);
-  for (const st of ["inbox", "building", "verifying", "shipped", "held", "closed"]) assert.equal(startable({ stage: st }), false, st);
+  for (const st of ["inbox", "review", "building", "verifying", "shipped", "held", "closed"]) assert.equal(startable({ stage: st }), false, st);
   assert.equal(startable(null), false);
 });
 

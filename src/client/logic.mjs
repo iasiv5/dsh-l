@@ -1,9 +1,11 @@
-const GROUPS = [
-  ["inbox", false], ["triaged", false], ["gating", false],
-  ["building", true], ["shipped", true], ["closed", true],
+// v5 stage 枚举（与 store.mjs STAGES 同步；client 不能 import store.mjs——node:fs 破坏 bundle，
+// 一致性由 test/logic.test.mjs 钉）。gating/verifying 已退役，review 为 v5 新增。
+export const GROUPS = [
+  ["inbox", false], ["triaged", false], ["building", true],
+  ["review", false], ["shipped", true], ["closed", true],
 ];
 const bucketOf = (stage) => {
-  if (stage === "inbox" || stage === "triaged" || stage === "gating" || stage === "shipped") return stage;
+  if (stage === "inbox" || stage === "triaged" || stage === "review" || stage === "shipped") return stage;
   if (stage === "building" || stage === "verifying") return "building";
   return "closed";
 };
@@ -45,7 +47,7 @@ export function pickTriageBatch(list, filters = {}) {
 
 // 可开工阶段（design-v2 §20 第 19、28 条）：待拍板或已分诊。取消执行后候选回已分诊，可直接再次开工；
 // 「暂无待拍板候选」的引导文案随之退场（开工按钮出现在每一个可开工行上）。
-export const startable = (c) => c?.stage === "gating" || c?.stage === "triaged";
+export const startable = (c) => c?.stage === "triaged";
 // 执行目录名的客户端镜像（design-v2 §20 第 28 条）：与 src/engine/workspace.mjs 的 sanitizeKey 同构——非 A-Za-z0-9._- 一律换 _。
 export const runDirName = (key) => String(key ?? "").replace(/[^A-Za-z0-9._-]/g, "_");
 

@@ -507,11 +507,11 @@ test("pickWorkspace：三选项渲染 + 本地默认 null + 取消 undefined + �
   assert.equal(await p3, "managed");
 });
 
-test("rowActions：gating 且已有活跃 work 行 → 打开会话在、我来开不渲染（复用入口去重）", async () => {
+test("rowActions：triaged 且已有活跃 work 行 → 打开会话在、我来开不渲染（复用入口去重）", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
   const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [] });
   const detail = new FakeElement("div");
-  const c = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "gating",
+  const c = { key: "o/r#issue#1", repo: "o/r", type: "issue", number: 1, title: "t", stage: "triaged",
     gates: { G1: null, G2: null, G3: null }, taskPackage: null, work: { sessionId: "dsh-l:work-x", cwd: "/w", approvalPolicy: null, updatedAt: 1 },
     triage: null, labels: [], history: [], meta: {}, pull: null };
   hooks.rowActions(detail, c, { t, view: { reload: async () => {}, shadow: new FakeElement("shadow") }, lang: "zh-CN" });
@@ -521,11 +521,11 @@ test("rowActions：gating 且已有活跃 work 行 → 打开会话在、我来�
   assert.equal(find(detail, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.includes(t("work.startBtn"))).length, 0, "开工按钮不渲染（避免弹选择器后被复用快路径忽略）");
 });
 
-test("rowActions：gating 无活跃行 → 开工在（fresh 正常入口不受影响）", async () => {
+test("rowActions：triaged 无活跃行 → 开工在（fresh 正常入口不受影响）", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
   const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [] });
   const detail = new FakeElement("div");
-  const c = { key: "o/r#issue#2", repo: "o/r", type: "issue", number: 2, title: "t", stage: "gating",
+  const c = { key: "o/r#issue#2", repo: "o/r", type: "issue", number: 2, title: "t", stage: "triaged",
     gates: { G1: null, G2: null, G3: null }, taskPackage: null, work: null,
     triage: null, labels: [], history: [], meta: {}, pull: null };
   hooks.rowActions(detail, c, { t, view: { reload: async () => {}, shadow: new FakeElement("shadow") }, lang: "zh-CN" });
@@ -542,13 +542,13 @@ const mkCandidate = (stage, work = null, runId = null) => ({
 
 const rowBtnTexts = (detail) => [...detail.children].filter((n) => String(n.tagName).toUpperCase() === "DIV" && n.className.includes("ux-narrow")).flatMap((n) => [...n.children[0].children].filter((x) => String(x.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent));
 
-test("rowActions 状态映射：待拍板=开工；活跃行=打开会话唯一；重试态=开工（A-6：自动执行已删）", async () => {
+test("rowActions 状态映射：triaged=开工；活跃行=打开会话唯一；重试态=开工（A-6：自动执行已删）", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
   const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [] });
   const view = { reload: async () => {}, shadow: new FakeElement("shadow") };
-  // 待拍板 fresh
+  // triaged fresh
   let detail = new FakeElement("div");
-  hooks.rowActions(detail, mkCandidate("gating"), { t, view, lang: "zh-CN" });
+  hooks.rowActions(detail, mkCandidate("triaged"), { t, view, lang: "zh-CN" });
   let btns = rowBtnTexts(detail);
   assert.ok(btns.some((x) => x.includes(t("work.startBtn"))), "待拍板有开工");
   assert.equal(btns.some((x) => x.includes("G1 ")), false, "G1 放行 / 驳回按钮对不再渲染");
@@ -566,7 +566,7 @@ test("rowActions 状态映射：待拍板=开工；活跃行=打开会话唯一�
   assert.ok(btns.some((x) => x.includes(t("work.startBtn"))), "重试态有开工");
 });
 
-test("rowActions 开工路径映射（disc Task 1）：inbox/held/closed/shipped 首位=移到 待拍板；triaged 首位=开工；building/gating 不含", async () => {
+test("rowActions 开工路径映射（disc Task 1）：triaged 首位=开工；building/gating 已退役；无移到待拍板按钮", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
   const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [] });
   const view = { reload: async () => {}, shadow: new FakeElement("shadow") };
@@ -576,24 +576,18 @@ test("rowActions 开工路径映射（disc Task 1）：inbox/held/closed/shipped
     const narrow = [...d.children].find((n) => n.className.includes("ux-narrow"));
     const primary = [...narrow.children].find((n) => n.className.includes("primary-actions"));
     const btns = [...primary.children].filter((x) => String(x.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
-    return { first: btns[0] ?? null, hasMove: btns.some((x) => x.includes(t("groups.gating")) && x.includes(t("actions.moveTo"))) };
+    return { first: btns[0] ?? null, hasMove: btns.some((x) => x.includes(t("groups.review")) && x.includes(t("actions.moveTo"))) };
   };
-  for (const st of ["inbox", "held", "closed", "shipped"]) {
-    const r = firstBtn(st);
-    assert.equal(r.first, t("actions.moveTo") + " " + t("groups.gating"), st + " 首位应为移到 待拍板");
-  }
   assert.equal(firstBtn("triaged").first, t("work.startBtn"), "triaged 首位=开工（design-v2 §20 第 28 条：已分诊可直接开工）");
   const rb = firstBtn("building");
-  assert.equal(rb.hasMove, false, "building 不含移到 待拍板（disc#1）");
-  const rg = firstBtn("gating");
-  assert.equal(rg.hasMove, false, "gating 不含移到 待拍板（我来开已是主动作）");
+  assert.equal(rb.hasMove, false, "building 不含移到 等你看（disc#1）");
 });
 
 test("rowActions 窄视口结构：details 折叠人工推翻 + stage-chips 组", async () => {
   const { installActions } = await import("../src/client/components/actions.mjs");
   const hooks = installActions({ getLang: () => "zh-CN", openWorkSession: () => true, pickDirectory: null, sessionsFeed: () => [] });
   const detail = new FakeElement("div");
-  hooks.rowActions(detail, mkCandidate("gating"), { t, view: { reload: async () => {}, shadow: new FakeElement("shadow") }, lang: "zh-CN" });
+  hooks.rowActions(detail, mkCandidate("triaged"), { t, view: { reload: async () => {}, shadow: new FakeElement("shadow") }, lang: "zh-CN" });
   const narrow = [...detail.children].find((n) => n.className.includes("ux-narrow"));
   assert.ok(narrow, "ux-narrow 容器在");
   const detailsEl = [...narrow.children].find((n) => String(n.tagName).toUpperCase() === "DETAILS");
@@ -601,7 +595,7 @@ test("rowActions 窄视口结构：details 折叠人工推翻 + stage-chips 组"
   const sum = detailsEl.children.find((n) => String(n.tagName).toUpperCase() === "SUMMARY");
   assert.ok(sum && sum.textContent.includes(t("actions.overrideGroup")), "summary 为折叠摘要键");
   const chips = [...narrow.children].find((n) => n.className.includes("stage-chips"));
-  assert.equal(chips.children.filter((x) => String(x.tagName).toUpperCase() === "BUTTON").length, 4, "阶段迁移 4 chips");
+  assert.equal(chips.children.filter((x) => String(x.tagName).toUpperCase() === "BUTTON").length, 3, "阶段迁移 3 chips（gating 已退役）");
 });
 
 test("样式表触控层断言：:active 反馈 + 44px + 16px 表单 + :host 滚动修复（P0）", async () => {
@@ -725,14 +719,14 @@ test("rowActions 吞错就地呈现：stage 失败写 errLine 且不被重绘抹
   });
   const view = { reload: async () => { reloads++; }, shadow: new FakeElement("shadow") };
   const d = new FakeElement("div");
-  hooks.rowActions(d, mkCandidate("triaged"), { t, view, lang: "zh-CN" });
+  hooks.rowActions(d, mkCandidate("inbox"), { t, view, lang: "zh-CN" });
   const settle = () => new Promise((r) => setTimeout(r, 0));
   const errLine = () => find(d, (n) => n.className === "rowerr")[0];
   assert.ok(errLine(), "errLine 就位（detail 顶部）");
   assert.equal(errLine().style.display, "none", "初始不可见");
   const narrow = [...d.children].find((n) => n.className.includes("ux-narrow"));
   const chipsRow = [...narrow.children].find((n) => n.className.includes("stage-chips"));
-  const moveBtn = [...chipsRow.children].find((b) => b.textContent.includes(t("groups.gating")));
+  const moveBtn = [...chipsRow.children].find((b) => b.textContent.includes(t("groups.triaged")));
   moveBtn.onclick();
   await settle();
   assert.equal(errLine().style.display, "block", "失败后可见");
@@ -921,7 +915,7 @@ test("rowActions run 行：按候选汇总全部 run 的会话（run 新→旧�
   const runOld = { ...run, id: "run-0", status: "failed", sessions: [{ nodeId: "verify", nodeName: "verify", sessionId: "dsh-l:run-0:verify:2" }, { nodeId: "build", nodeName: "build", sessionId: "dsh-l:run-1:build:2" }] };   // 末项与 run 重复，钉去重
   hooks.strip(new FakeElement("div"), { t, state: { candidates: [], runs: [runOld, run], workflow: { templates: [] } } });
   const d = new FakeElement("div");
-  hooks.rowActions(d, { ...mkCandidate("gating"), currentRunId: "run-1" }, { t, view: { reload: async () => {} }, lang: "zh-CN" });
+  hooks.rowActions(d, { ...mkCandidate("triaged"), currentRunId: "run-1" }, { t, view: { reload: async () => {} }, lang: "zh-CN" });
   const btns = find(d, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent.startsWith(t("sessions.open") + " · "));
   assert.deepEqual(btns.map((b) => b.textContent), ["打开 · 发起 MR", "打开 · build", "打开 · verify"]);
   btns[1].onclick();
@@ -1437,17 +1431,17 @@ test("mkStart：有记忆目录 → 不弹选择器直接 workStart；managed �
     return { d, pending, shadow: view.shadow };
   };
   // 1) 有记忆目录：不弹选择器，直接带目录调用
-  let r = await run({ "o/r": "/home/u/workspace/r" }, mkCandidate("gating"));
+  let r = await run({ "o/r": "/home/u/workspace/r" }, mkCandidate("triaged"));
   assert.deepEqual(calls.pop(), { key: "o/r#issue#1", cwd: "/home/u/workspace/r", another: false, lang: "zh-CN", workspace: undefined });
   assert.equal(r.shadow.children.length, 0, "有记忆目录不弹选择器");
   // 2) 记忆为 managed
-  r = await run({ "o/r": "managed" }, mkCandidate("gating"));
+  r = await run({ "o/r": "managed" }, mkCandidate("triaged"));
   assert.deepEqual(calls.pop(), { key: "o/r#issue#1", cwd: null, another: false, lang: "zh-CN", workspace: "managed" });
   // 3) 重试态（building + G1 pass，无活跃行）→ another:true
   r = await run({ "o/r": "/home/u/workspace/r" }, mkCandidate("building", null, { decision: "pass", note: "", via: "workbench-ui", at: "t" }));
   assert.equal(calls.pop().another, true);
   // 4) 记住的目录已不存在（422 workspace-not-found）→ 回落选择器并说明原因；取消 → 不再调用
-  r = await run({ "o/r": "/gone" }, mkCandidate("gating"));
+  r = await run({ "o/r": "/gone" }, mkCandidate("triaged"));
   assert.equal(calls.length, 1);   // 只有那次失败的调用
   await settle();
   assert.ok(view.shadow.textContent.includes(t("work.dirGone")), "回落选择器并显示原因");
@@ -1500,7 +1494,7 @@ test("存活执行行：无开工与自动执行，只有打开会话与取消�
     sessions: [{ nodeId: "build", nodeName: "build", sessionId: "dsh-l:run-1:build:2" }] };
   hooks.strip(new FakeElement("div"), { t, state: { candidates: [], runs: [run], workflow: { templates: [] } } });
   const d = new FakeElement("div");
-  hooks.rowActions(d, { ...mkCandidate("gating"), currentRunId: "run-1" }, { t, view, lang: "zh-CN" });
+  hooks.rowActions(d, { ...mkCandidate("triaged"), currentRunId: "run-1" }, { t, view, lang: "zh-CN" });
   const texts = find(d, (n) => String(n.tagName).toUpperCase() === "BUTTON").map((b) => b.textContent);
   assert.ok(!texts.some((x) => x === t("work.startBtn")), "无开工（design-v2 §20 第 19 条）");
   assert.ok(!texts.some((x) => x === t("work.autoRun")), "无自动执行");
@@ -1524,9 +1518,9 @@ test("更多折叠：可开工或有会话时在场；『换个目录开工…�
   let d = new FakeElement("div");
   hooks.rowActions(d, mkCandidate("inbox"), { t, view, lang: "zh-CN" });
   assert.equal(moreOf(d), undefined, "inbox 行无「更多」");
-  // gating（可开工）：有「更多」与「换个目录开工…」，无「另开会话」
+  // triaged（可开工）：有「更多」与「换个目录开工…」，无「另开会话」
   d = new FakeElement("div");
-  hooks.rowActions(d, mkCandidate("gating"), { t, view, lang: "zh-CN" });
+  hooks.rowActions(d, mkCandidate("triaged"), { t, view, lang: "zh-CN" });
   let more = moreOf(d);
   assert.ok(more, "可开工行有「更多」");
   assert.ok(btnIn(more, t("work.changeDir")), "有换个目录开工");
@@ -1540,7 +1534,7 @@ test("更多折叠：可开工或有会话时在场；『换个目录开工…�
   const run = { id: "run-1", candidateKey: "o/r#issue#1", status: "waiting", waitingGate: "g2", waitingGateId: "G2", currentNodeIds: ["g2"], failedNodeIds: [], cancelledNodeIds: [], models: {}, templateId: "loop-v1", error: null, waitingSince: null, history: [], nodeStatuses: [], sessions: [] };
   hooks.strip(new FakeElement("div"), { t, state: { candidates: [], runs: [run], workflow: { templates: [] }, settings: { workDirs: { "o/r": "/home/u/workspace/r" } } } });
   d = new FakeElement("div");
-  hooks.rowActions(d, { ...mkCandidate("gating"), currentRunId: "run-1" }, { t, view, lang: "zh-CN" });
+  hooks.rowActions(d, { ...mkCandidate("triaged"), currentRunId: "run-1" }, { t, view, lang: "zh-CN" });
   more = moreOf(d);
   assert.ok(more, "存活执行行有「更多」");
   assert.equal(btnIn(more, t("work.changeDir")), undefined, "存活执行无换目录开工");
@@ -1549,7 +1543,7 @@ test("更多折叠：可开工或有会话时在场；『换个目录开工…�
   // 无记忆 → 另开不出现（服务端对空目录会回退到用户的本地检出、审批 never；前端不给这个入口——评审 M9 / 第 5 轮，主人 2026-11-24 定：隐藏）
   hooks.strip(new FakeElement("div"), { t, state: { candidates: [], runs: [run], workflow: { templates: [] }, settings: { workDirs: {} } } });
   d = new FakeElement("div");
-  hooks.rowActions(d, { ...mkCandidate("gating"), currentRunId: "run-1" }, { t, view, lang: "zh-CN" });
+  hooks.rowActions(d, { ...mkCandidate("triaged"), currentRunId: "run-1" }, { t, view, lang: "zh-CN" });
   assert.equal(find(d, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("sessions.another")).length, 0, "无记忆不出现另开");
   assert.equal(calls.length, 0, "无记忆也不发起调用");
 });
@@ -1564,7 +1558,7 @@ test("另开的目录守卫（评审 M9 / 第 5 轮，主人 2026-11-24 定：�
   // 记住托管、存活执行 → 行内无另开
   hooks.strip(new FakeElement("div"), { t, state: { candidates: [], runs: [run], workflow: { templates: [] }, settings: { workDirs: { "o/r": "managed" } } } });
   const d = new FakeElement("div");
-  hooks.rowActions(d, { ...mkCandidate("gating"), currentRunId: "run-1" }, { t, view, lang: "zh-CN" });
+  hooks.rowActions(d, { ...mkCandidate("triaged"), currentRunId: "run-1" }, { t, view, lang: "zh-CN" });
   assert.equal(find(d, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("sessions.another")).length, 0, "记住托管 → 无另开");
   // startAnother：无目录不发起调用；有目录照常发起
   hooks.startAnother("o/r#issue#1", null);
@@ -1637,7 +1631,7 @@ test("「更多」里的「结束会话」：有活跃开工会话时出现；�
     const h3 = mkHooks({ workStart: async () => ({ error: "work-cwd-conflict", status: 409 }) });
     hooks_strip_dir(h3, { "o/r": "/home/u/workspace/r" });
     const d3 = new FakeElement("div");
-    h3.rowActions(d3, mkCandidate("gating"), { t, view: { reload: async () => {}, shadow: new FakeElement("shadow") }, lang: "zh-CN" });
+    h3.rowActions(d3, mkCandidate("triaged"), { t, view: { reload: async () => {}, shadow: new FakeElement("shadow") }, lang: "zh-CN" });
     find(d3, (n) => String(n.tagName).toUpperCase() === "BUTTON" && n.textContent === t("work.startBtn"))[0].onclick(); await settle();
     const e3 = d3.textContent;
     assert.ok(e3.includes(t("work.startFailed") + "：" + t("errors.codes.work-cwd-conflict")) && !e3.includes("(work-cwd-conflict)"), "开工失败翻译（动作失败：人话）：" + e3);
