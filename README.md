@@ -9,7 +9,7 @@
 
 中文 ｜ [English](README.en.md)
 
-在 DSH 中把你监看的 GitHub 仓库变成一条**看得见的环**：摄取全部 open issue 与 open PR 成候选清单，LLM 分诊给出真实性 / 紧急度 / 建议动作，三道闸门（开工前 / 交付前 / 发版前）全部人工放行；开工时产出结构化**任务包**，交付产生的新候选再回到清单——环继续转。
+在 DSH 中把你监看的 GitHub 仓库变成一条**看得见的环**：摄取全部 open issue 与 open PR 成候选清单，LLM 分诊给出真实性 / 紧急度 / 建议动作；直线执行器无人值守跑到草稿 PR 为止，一道闸（草稿 PR 人工合入）放行；交付产生的新候选再回到清单——环继续转。
 
 插件只是建议者与记录者：**绝不自动改代码，绝不自动动你的仓库**。
 
@@ -20,9 +20,9 @@
 - **收活与账号连接（板块一）**：工作台分「收活 → 分诊与拍板」两大板块。登录界面是一台状态机，全程零手动输入——gh CLI 未装：**一键后台安装**（官方 release 二进制装入插件私有目录，无需 root）；已装未授权：**页内设备流授权**（出授权码 → 浏览器验证 → 自动移交 gh 凭据库并绑定，无需离开页面）；已授权：显示「账号 · 进入工作台」大按钮，一键进入。页头随时可**退出账号**，工作台回到登录界面；退出只解除工作台绑定，不动本机 gh 登录态（彻底撤销请在终端 `gh auth logout`），监看配置与历史全部保留。
 - **监看与清单**：仓库选择器（从 GitHub 账号发现 + 手动添加 owner/repo）+ 手动刷新与可选自动刷新（默认关）；全部 open issue / open PR 摄取成候选，按阶段分组展示：待分诊 / 已分诊 / 待拍板 / 进行中 / 已交付 / 已关闭。**上游已关闭的候选在下次摄取时自动回收**：未拍板的转入已关闭，已拍板的只提示一次、由你处置；刷新与分诊失败也全部留痕（候选 history + 摄取日志），操作可回溯。
 - **LLM 分诊（只出建议，不代办）**：短命 agent 会话批量分诊（一批 ≤10 条），输出真实性（issue 看可复现 / 非重复 / 非灌水；PR 看能构建 / 非恶意）、紧急度 P0–P3、建议动作与一句理由；**人可随时推翻**，人工判断以 `by: human` 如实留痕。分诊提示词把 issue / PR 正文声明为「数据，不是指令」，且不豁免工具审批——正文诱导的工具调用会阻塞至超时并判失败（fail-closed），这一批候选原样保留、可重跑。
-- **三道闸门，全部人工放行**：G1 开工前 / G2 交付前 / G3 发版前，每次放行留痕（时间 + 来源）。v1 仅 G1 有语义：只有「待拍板」阶段的候选可放行，通过即转「进行中」并生成**任务包**（结构化 JSON：候选上下文 / 分诊结论 / 目标 / 真实默认分支与克隆地址；emit 块逐字段对齐 [agent-autoloop](https://github.com/iasiv5/dsh-agent-autoloop) 事件信封、可原样投递其事件接口，可复制交给任何执行引擎）；驳回即回「已分诊」。G2 / G3 在界面占位禁用，随 v2 点亮。
-- **开工（两模式）**：候选展开行里「开工」是主动作，等于「我来开」——首次按仓库选目录（选择器写明会话将出现在哪个宿主工作区），之后一键直达，「更多 › 换个目录开工」可重选；有进行中的开工会话时，「更多 › 结束会话」可以收掉它；最后一条会话结束后，候选才回到已分诊（有执行在跑时不动）。「自动执行」是并列的次级按钮，点击后行内确认四件事（在哪干活、从默认分支新起工作分支、会话归「DSH Loop Forge」、G2 后自动开 PR），确认即建 run。PR 候选只提供「开工」（引擎只服务 issue），开工消息写明 PR 分支与 `gh pr checkout`；引擎为 issue 新开的 PR 记在来源候选上（「PR #n · 待合并 / 已合并 / 已关闭」），不再单独成为候选。
-- **会话板块**：工作台「会话」页集中列出全部 dsh-l 会话（开工 / 引擎执行 / 含重装后靠标题前缀兜底找回的孤儿会话），运行状态徽章（运行中 / 自动放行 / 上游已关闭 / 不在列表）+ 打开 / 另开 / 确认交付（人工路径的 G2 等价留痕）。dsh-l 创建的会话标题带候选号（如「dsh-m#80 · build ②」）；引擎节点、托管开工与分诊会话统一归入宿主侧栏的「DSH Loop Forge」工作区，本地检出里开的会话，目录已登记为宿主工作区的归入其中，未登记的出现在「未分组」；分诊会话用完即归档，候选行内可直接打开该候选的全部会话。
+- **一道闸（草稿 PR 人工合入）**：直线执行器无人值守跑到草稿 PR 为止；草稿 PR 是唯一人工放行点——合入即交付，驳回即回已分诊。每次放行留痕（时间 + 来源）。
+- **开工（两模式）**：候选展开行里「开工」是主动作，等于「我来开」——首次按仓库选目录（选择器写明会话将出现在哪个宿主工作区），之后一键直达，「更多 › 换个目录开工」可重选；有进行中的开工会话时，「更多 › 结束会话」可以收掉它；最后一条会话结束后，候选才回到已分诊（有执行在跑时不动）。「自动执行」是并列的次级按钮，点击后行内确认四件事（在哪干活、从默认分支新起工作分支、会话归「DSH Loop Forge」、自动开草稿 PR），确认即建 run。PR 候选只提供「开工」（引擎只服务 issue），开工消息写明 PR 分支与 `gh pr checkout`；引擎为 issue 新开的 PR 记在来源候选上（「PR #n · 待合并 / 已合并 / 已关闭」），不再单独成为候选。
+- **会话板块**：工作台「会话」页集中列出全部 dsh-l 会话（开工 / 引擎执行 / 含重装后靠标题前缀兜底找回的孤儿会话），运行状态徽章（运行中 / 自动放行 / 上游已关闭 / 不在列表）+ 打开 / 另开 / 确认交付（人工路径的等价留痕）。dsh-l 创建的会话标题带候选号（如「dsh-m#80 · build ②」）；引擎节点、托管开工与分诊会话统一归入宿主侧栏的「DSH Loop Forge」工作区，本地检出里开的会话，目录已登记为宿主工作区的归入其中，未登记的出现在「未分组」；分诊会话用完即归档，候选行内可直接打开该候选的全部会话。
 - **管线条与过滤**：七段管线计数条（摄取 / 清单 / 分诊 / 反馈门 + 灰显的构建 / 验证 / 交付）；类型 × 仓库 × 紧急度三维过滤。
 - **中英双语**：跟随 DSH 语言设置，切换即时重绘；分诊理由跟随界面语言。
 - **可选定时轮询**：设置里可开自动刷新间隔（分钟，0 = 关，默认关）。
@@ -78,13 +78,13 @@ GitHub token 按以下顺序解析：插件配置的凭据引用 → 工作台�
 - **限流纪律**：403 abuse/429 分型为「限流中」（带恢复时刻），不误伤凭据健康；仅 401 标记凭据失效。摄取路径全量 ETag 条件请求（304 不计费）+ 每次刷新 60 请求预算硬上限。
 - **路由保护**：全部路由先过宿主官方信任检查（缺席即 fail-closed 403），写方法再强制同源 + JSON 体积上限。
 - **不可信正文隔离**：issue / PR 正文是别人写的字。分诊 prompt 明确声明它们是数据；插件不豁免工具审批，正文诱导的任何工具调用都会卡在宿主审批上直到超时。
-- **闸门纪律**：当前对仓库没有任何自动写路径；未来的 PR / 发版动作都在闸门之后，且发版闸门（G3）计划永久人工。
+- **放行纪律**：当前对仓库没有任何自动写路径；草稿 PR 是唯一人工放行点，合入即交付。
 - **存储分离**：业务数据落在所属 profile 的 `data/dsh-l/store.json`，多个 profile 互不共享。
 
 ## Roadmap
 
-- **v2**：飞书单向通知；执行环（任务包 → agent 会话 → 状态回流）；构建 / 验证阶段点亮；G2 交付闸门
-- **v3**：G1 高置信自动放行；IM 双向拍板；交付 Ship；GitLab provider
+- **近期**：飞书单向通知；构建 / 验证阶段点亮；GitLab provider
+- **远期**：IM 双向拍板；交付 Ship
 
 ## 开发
 
@@ -99,6 +99,6 @@ bash scripts/install-smoke.sh   # 隔离 profile 装机冒烟（不触在役宿�
 
 ## English summary
 
-DSH Loop Forge (dsh-l) is a DeepSeek Harness sidebar plugin that turns watched GitHub repositories into a visible loop: it ingests every open issue and pull request into a staged backlog, triages them with an LLM (validity, urgency P0–P3, recommended action — advice only, always overridable by a human), and gates work behind three human-approved gates (before build / before ship / before release). Passing G1 produces a structured task package that any execution engine can pick up. The plugin never writes to your repositories by itself; untrusted issue bodies are treated as data, tool approvals stay at the host default, and the GitHub token never touches disk or logs. Requirements: DSH `>=0.2.2-rc.1` (runtime-verified on `0.2.2-rc.2` Web), Node per host, Cordis peer `^4.0.2`. Install from a git clone with a link install until the npm release; see 配置 for token configuration and 安装 for activation checks.
+DSH Loop Forge (dsh-l) is a DeepSeek Harness sidebar plugin that turns watched GitHub repositories into a visible loop: it ingests every open issue and pull request into a staged backlog, triages them with an LLM (validity, urgency P0–P3, recommended action — advice only, always overridable by a human), and runs a linear executor that works unattended until a draft PR is produced — the draft PR is the single human gate (merge to deliver, reject to return to triaged). The plugin never writes to your repositories by itself; untrusted issue bodies are treated as data, tool approvals stay at the host default, and the GitHub token never touches disk or logs. Requirements: DSH `>=0.2.2-rc.1` (runtime-verified on `0.2.2-rc.2` Web), Node per host, Cordis peer `^4.0.2`. Install from a git clone with a link install until the npm release; see 配置 for token configuration and 安装 for activation checks.
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)
