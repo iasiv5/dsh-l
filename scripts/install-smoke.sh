@@ -37,7 +37,8 @@ if [ -z "$SMOKE_GH" ] && [ -x "$HOME/.dsh/profiles/web/data/dsh-l/bin/gh" ]; the
   SMOKE_GH="$HOME/.dsh/profiles/web/data/dsh-l/bin/gh"
 fi
 [ -n "$SMOKE_GH" ] && [ -x "$SMOKE_GH" ] || fail "本机无可用 gh（PATH 与 ~/.dsh/profiles/web/data/dsh-l/bin/gh 皆无）——先在 DSH 工作台一键安装 gh 或本机安装 gh 并 gh auth login"
-export PATH="$(dirname "$SMOKE_GH"):$PATH"
+SMOKE_GH_DIR="$(dirname "$SMOKE_GH")"
+export PATH="$SMOKE_GH_DIR:$PATH"
 
 # 1. 官方模板建 profile（3080 被在役宿主占用 → 模板首启 EADDRINUSE 退出属预期，049 步骤 1）
 timeout 60 "$DSH" "$PROFILE" --from-default-profile web --no-open > "$EVID/profile-create.log" 2>&1 || true
