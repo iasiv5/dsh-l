@@ -31,6 +31,56 @@ test("createTrustGuard：connection 服务缺席 fail-closed 403；存在则委�
   assert.equal(createTrustGuard(ctx, { warn() {} })({ headers: {} }), 401);
 });
 
+test("createTrustGuard 四分支：① 0.2.x seam 委派返回其状态码", () => {
+  const ctx = { get: (n) => (n === "connection" ? { requestRejection: () => 401 } : undefined) };
+  assert.equal(createTrustGuard(ctx, { warn() {} })({ headers: {} }, undefined), 401);
+});
+
+test("createTrustGuard ②：0.3.0+ 代际——seam 缺席 + 对象 peer → undefined（框架已准入）", () => {
+  const guard = createTrustGuard({ get: () => undefined }, { warn() {} });
+  const peer = { id: "browser-peer" };
+  assert.equal(guard({ headers: {} }, peer), undefined);
+  assert.equal(guard({ headers: {} }, Object.create(null)), undefined);
+});
+
+test("createTrustGuard ③：peer 缺席 → 403（宿主管道没跑，fail-closed 不回落同源放行）", () => {
+  const warnings = [];
+  const guard = createTrustGuard({ get: () => undefined }, { warn: (...a) => warnings.push(a.join(" ")) });
+  assert.equal(guard({ headers: {} }, undefined), 403);
+  assert.equal(warnings.some((line) => line.includes("框架未交付准入 peer")), true, `应打 ③ 文案告警，实际 ${JSON.stringify(warnings)}`);
+});
+
+test("createTrustGuard ④：假值 peer（null/false/0/空串）一律 403", () => {
+  const guard = createTrustGuard({ get: () => undefined }, { warn() {} });
+  for (const peer of [null, false, 0, ""]) {
+    assert.equal(guard({ headers: {} }, peer), 403, `peer=${String(peer)} 必须 403`);
+  }
+});
+
+test("makeHttpHandler 同源前移到全方法：跨站 Origin 的 GET → 403 origin-rejected", async () => {
+  const r = res();
+  await makeHttpHandler({ methods: { GET: async () => ({ ok: 1 }) }, trust: allow })(
+    req("GET", { headers: { origin: "https://evil.example" } }), r);
+  assert.equal(r.status, 403);
+  assert.deepEqual(r.body, { error: "origin-rejected" });
+});
+
+test("makeHttpHandler 同源前移到全方法：sec-fetch-site cross-site 的 GET → 403", async () => {
+  const r = res();
+  await makeHttpHandler({ methods: { GET: async () => ({ ok: 1 }) }, trust: allow })(
+    req("GET", { headers: { "sec-fetch-site": "cross-site" } }), r);
+  assert.equal(r.status, 403);
+  assert.deepEqual(r.body, { error: "origin-rejected" });
+});
+
+test("makeHttpHandler 同源前移：无 Origin 无 SFS 的 GET（curl 本机形态）→ 200 放行", async () => {
+  const r = res();
+  await makeHttpHandler({ methods: { GET: async () => ({ ok: 1 }) }, trust: allow })(
+    req("GET", { headers: {} }), r);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { ok: 1 });
+});
+
 test("GET 分派与 405 Allow", async () => {
   const h = makeHttpHandler({ methods: { GET: async () => ({ ok: 1 }) }, trust: allow });
   const ok = res(); await h(req("GET"), ok);

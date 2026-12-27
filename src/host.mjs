@@ -233,7 +233,7 @@ export function apply(ctx, config = {}) {
     });
     const trust = createTrustGuard(ctx, ctx.logger ?? console);
     const disposers = Object.entries(runtime.table).map(([path, methods]) =>
-      ctx.webServer.register({ kind: "exact", path, handler: makeHttpHandler({ methods, trust }) }));
+      ctx.webServer.register({ kind: "exact", path, auth: "required", handler: makeHttpHandler({ methods, trust }) }));
     return () => {
       poll.dispose();
       try { sweeper?.dispose?.(); } catch {}

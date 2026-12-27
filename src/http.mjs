@@ -30,23 +30,35 @@ export async function readJsonBody(req, maxBytes = BODY_MAX) {
   }
 }
 
-// stock-kanban src/access.mjs:10-33 同款：非抛式 ctx.get 查 connection，缺席/抛错 fail-closed 403。
+// dsh-m core/host-api.ts createDelegatedTrustCheck（0.12.28 模式）同款判据：路由
+// 以 auth:"required" 注册时，宿主 webserver/authorize 管道完成准入并把准入 peer
+// 作为 handler 第三参交付——插件不再自查宿主栅栏。0.2.x 遗留路径
+// （connection.requestRejection seam）保留委派；peer 缺席＝宿主管道没跑，
+// 鉴权敏感面（/dsh-l/credential、/dsh-l/auth/*）fail-closed 403，不回落同源放行。
 export function createTrustGuard(ctx, logger = console) {
   let warned = false;
-  const warnOnce = (err) => {
+  const warnOnce = (message, err) => {
     if (warned) return;
     warned = true;
-    logger?.warn?.("dsh-l: connection.requestRejection 不可用，全路由 fail-closed 403");
+    logger?.warn?.(message);
     if (err) logger?.warn?.(err);
   };
-  return (req) => {
+  return (req, peer) => {
     try {
+      // ① 0.2.x 遗留路径：requestRejection seam 在场时委派它（宿主自查栅栏）。
       const connection = ctx?.get?.("connection");
       const reject = connection?.requestRejection;
-      if (typeof reject !== "function") { warnOnce(undefined); return 403; }
-      return reject.call(connection, { headers: req.headers }) ?? undefined;
+      if (typeof reject === "function") {
+        return reject.call(connection, { headers: req.headers }) ?? undefined;
+      }
+      // ② 0.3.0+ 代际：requestRejection 已随 BrowserAuth 迁出 connection 包，
+      //    准入由宿主 authorize 管道完成——框架交付准入 peer 即放行。
+      if (peer !== null && typeof peer === "object") return undefined;
+      // ③④ peer 缺席或假值（null/false/0/""）：宿主管道没跑，fail-closed。
+      warnOnce("dsh-l: 框架未交付准入 peer（路由 auth:required 缺席或宿主无 authorize listener），全路由 fail-closed 403");
+      return 403;
     } catch (err) {
-      warnOnce(err);
+      warnOnce("dsh-l: connection.requestRejection 不可用，全路由 fail-closed 403", err);
       return 403;
     }
   };
@@ -71,9 +83,12 @@ export function isSameOriginRequest(req) {
 
 export function makeHttpHandler({ methods, trust }) {
   const allow = Object.keys(methods).join(", ");
-  return async (req, res) => {
-    const rejection = trust(req);
+  return async (req, res, peer) => {
+    const rejection = trust(req, peer);
     if (rejection !== undefined) return sendJson(res, rejection, { error: "untrusted" });
+    // 同源校验前移到全方法（含 GET/HEAD）：准入解决「请求来自可信浏览器会话」，
+    // 同源解决「页面来源可发起本插件 API」——两道独立，读端点同样适用。
+    if (!isSameOriginRequest(req)) return sendJson(res, 403, { error: "origin-rejected" });
     const fn = methods[req.method];
     if (!fn) {
       res.setHeader("Allow", allow);
@@ -81,7 +96,6 @@ export function makeHttpHandler({ methods, trust }) {
     }
     let body = null;
     if (req.method !== "GET" && req.method !== "HEAD") {
-      if (!isSameOriginRequest(req)) return sendJson(res, 403, { error: "origin-rejected" });
       try { body = await readJsonBody(req); } catch (e) { return sendJson(res, e.status ?? 400, { error: String(e.message ?? e) }); }
     }
     try {

@@ -131,3 +131,31 @@ test("040-④：文档投影——README 与源注释记载 0.4.0-rc.1 适配与
   assert.ok(hostSrc.includes('"std:timer"'), "源 inject 迁移到 std:timer");
   assert.ok(hostSrc.includes("0.3.x 宿主无 \"std:timer\" 服务"), "源注释记载 0.3.x 不激活边界");
 });
+
+test("040-⑤：全部路由以 auth:\"required\" 注册、handler 三参（宿主 authorize 管道准入的静态前提）", () => {
+  const restore = setupEnv();
+  try {
+    const routes = [];
+    const ctx = {
+      credentials: { set: async () => {}, resolve: async () => null },
+      workingDirectory: { set: async () => {} },
+      approval: { setPolicy: async () => {} },
+      agents: { create: async () => { throw new Error("not used"); } },
+      interval: () => ({ dispose: () => {} }),
+      llm: {}, webServer: { register: (route) => { routes.push(route); return () => {}; } }, agentDefaultModel: null,
+      on: () => () => {},
+      effect: (fn) => fn(),
+    };
+    // 路由注册发生在 apply（buildRuntime 只产路由表）：apply 的 webServer.register
+    // 捕获面直接对宿主注册实体断言。
+    const rt = buildRuntime(ctx, {});
+    apply(ctx, {});
+    assert.equal(routes.length, Object.keys(rt.table).length, "每条路由各注册一次");
+    for (const route of routes) {
+      assert.equal(route.kind, "exact");
+      assert.equal(route.auth, "required", `路由 ${route.path} 必须显式 auth:"required"`);
+      assert.equal(typeof route.handler, "function");
+      assert.equal(route.handler.length, 3, `路由 ${route.path} 的 handler 必须 (req, res, peer) 三参（arity=3）`);
+    }
+  } finally { restore(); }
+});
