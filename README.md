@@ -5,7 +5,7 @@
 > 角色与工作台面板的 UI 交互参考 [Tencent LoopForge](https://github.com/Tencent/LoopForge) 的 agents.js 信息架构（MIT License）——仅借鉴交互模式，实现为本仓自有的 vanilla DOM。
 
 [![License](https://img.shields.io/github/license/iasiv5/dsh-l?label=License)](./LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.2.2--rc.1-22d3ee)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.4.0--rc.1-22d3ee)](https://github.com/deepseek-ai/deepseek-harness)
 
 中文 ｜ [English](README.en.md)
 
@@ -31,7 +31,7 @@
 
 | 项目 | 要求或声明 |
 |---|---|
-| DSH | `>=0.2.2-rc.1`（包元数据声明）；已在 DSH Web `0.2.2-rc.2` 实例运行时实测 |
+| DSH | **`0.4.0-rc.1` 起**（2026-12-27 适配 `std:timer` 服务键迁移，见 `src/host.mjs` inject 注释）；此前版本线声明为 `>=0.2.2-rc.1` 并在 `0.2.2-rc.2` 实测——**0.3.x 及更早宿主不再激活**（timer 服务键代际分叉，声明式 inject 无法双形态；插件当前 disabled，0.3.x 无服役面） |
 | Node.js | 随 DSH 宿主（宿主要求 Node ≥24） |
 | Cordis | peer dependency `^4.0.2` |
 | 客户端平台 | 包元数据声明 `web` |

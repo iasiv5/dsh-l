@@ -59,7 +59,13 @@ export const name = "dsh-l";
 // 评审 R1-12：approval/workingDirectory 为 runtime rc.2/rc.3 的 cordis 声明式服务（类型声明实证），
 // M2 执行器的审批策略与工作目录注入依赖二者——不声明 inject 则 ctx 访问即抛错（fail-fast，非静默降级）。
 // K0：tools 是命令闸门的挂点（dsh-tools 服务名，dsh-tools/lib/index.js 的 super(ctx, "tools")）。
-export const inject = ["webServer", "credentials", "agents", "agentDefaultModel", "timer", "llm", "approval", "workingDirectory", "agentPresets", "tools"];
+// A3（DSH 0.4.0，上游 cordis 官方服务迁入 std: 命名空间）：timer 服务键改为
+// "std:timer"（docs/COMPATIBILITY 0.4.0 适配，2026-12-27）——注入裸 "timer" 的
+// 插件在 0.4.0 宿主上不再激活；0.3.x 宿主无 "std:timer" 服务，本插件在 0.3.x
+// 上不激活（声明式 inject 无法双形态，代际分叉由此一刀切；dsh-l 当前 disabled，
+// 0.3.x 兼容无实际服役面）。ctx.interval() 混入 helper 的名称与用法不变
+// （上游指南明文：混入方法保留，调用插件只须注入 std:timer）。
+export const inject = ["webServer", "credentials", "agents", "agentDefaultModel", "std:timer", "llm", "approval", "workingDirectory", "agentPresets", "tools"];
 
 export const makeTriage = (ctx, sessionRoot) => {
   const sessions = makeHostSessions({
